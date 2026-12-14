@@ -9,13 +9,29 @@ const Particle = struct {
     spread: f32,
     speed: f32,
     size: f32,
-    required: u32,
-    failed: u32,
+    rank: f32,
+    orbit: f32,
+    second: bool,
 };
 
 var particles: [max_count]Particle = undefined;
 var vertices: [max_count + 76000]Vertex = undefined;
-var counts: [3]u32 = undefined;
+// Exact audit results. Tracers sample the two unresolved cohorts only after
+// these integers are known. No simulation state enters the calculation.
+const Audit = extern struct {
+    total: u32 = 0,
+    ambiguous: u32 = 0,
+    joint: u32 = 0,
+    pairs: u32 = 0,
+    calls: u32 = 0,
+    gift_calls: u32 = 0,
+};
+var audit: Audit = .{};
+var primary: f32 = 0;
+var secondary: f32 = 1;
+var offered = false;
+var ghost: f32 = 0;
+var first_frame = true;
 var cursor: usize = 0;
 var lines_end: usize = 0;
 var seed: u32 = 37;
@@ -62,17 +78,38 @@ fn polar(angle: f32, r: f32, y: f32) Vec {
     return .{ .x = cos(angle) * r, .y = y, .z = sin(angle) * r };
 }
 
-fn evidence(p: *Particle) void {
-    // Some requests need all three observations, others only a subset.
-    p.required = 1 + @as(u32, @intFromFloat(random() * 7));
-    p.failed = 0;
-    inline for (0..3) |bit| {
-        if (random() < 0.095) p.failed |= 1 << bit;
+// Airline rows indexed by the *required* checks, C=1, T=2, G=4.
+// A bundle stays mixed if even one of its required checks is missing.
+const logged = [_]u32{ 48, 18, 21, 34, 0, 0, 0, 0 };
+const reachable = [_]u32{ 1272, 1072, 927, 642, 307, 0, 89, 0 };
+
+export fn configure(population: u32, mask: u32) usize {
+    audit = .{};
+    offered = population == 2 and mask & 1 != 0;
+    if (population == 2) {
+        // Retail: bit 0 offers the second rail, bit 1 verifies customer choice.
+        const alternatives: u32 = if (offered) 43 else 0;
+        audit.total = 373;
+        audit.pairs = audit.total + alternatives;
+        audit.calls = 456; // All logged calls used the original method.
+        if (mask & 2 == 0) audit.ambiguous = alternatives;
+    } else {
+        const cohorts = if (population == 0) logged else reachable;
+        for (cohorts, 0..) |n, required| {
+            audit.total += n;
+            if (required & ~mask == 0) continue;
+            audit.ambiguous += n;
+            if (required == 6) audit.joint = n; // T + G braid
+        }
     }
-    p.failed &= p.required;
+    primary = number(audit.ambiguous - audit.joint) / number(audit.total);
+    secondary = 1 - number(audit.joint) / number(audit.total);
+    return @intFromPtr(&audit);
 }
 
 export fn init() usize {
+    first_frame = true;
+    _ = configure(0, 3);
     for (&sine, 0..) |*s, i| s.* = @sin(number(i) * (6.28318530718 / 2048.0));
     for (&particles, 0..) |*p, i| {
         const grain = random();
@@ -82,15 +119,12 @@ export fn init() usize {
             .spread = random() * 2 - 1,
             .speed = 0.17 + random() * 0.09,
             .size = 0.75 + 2.25 * grain * grain * grain * grain,
-            .required = 0,
-            .failed = 0,
+            .rank = random(),
+            .orbit = 0,
+            .second = false,
         };
-        evidence(p);
     }
     return @intFromPtr(&vertices);
-}
-export fn stats() usize {
-    return @intFromPtr(&counts);
 }
 export fn lineEnd() usize {
     return lines_end;
@@ -139,52 +173,55 @@ fn source(p: *const Particle, h: f32) Vec {
     return lens(polar(theta, r, y));
 }
 
+fn scale() f32 {
+    return 1 - ghost * 0.37;
+}
+
 fn destination(lane: f32, depth: f32, s: f32) Vec {
     const outer = @mod(lane, 3);
-    const end = 1.36 + outer * 0.34;
+    const end = (1.36 + outer * 0.34) * scale();
     const r = @sqrt(aperture * aperture * (1 - depth * depth) + end * end * depth * depth);
     const theta = lane / lanes - 0.31 * depth * (2 - depth) - time * 0.031;
     const grain = s * (1 - depth);
     return lens(polar(theta + grain * 0.012, r * (1 + grain * 0.12 + pulse(-depth) * 0.25), -1.81 * depth));
 }
 
-fn routed(p: *const Particle, d: f32, route: usize) Vec {
-    if (route == 0) return destination(p.lane, d, p.spread);
-    const s = p.spread;
-    const u = p.lane / lanes - time * 0.031;
-    if (route == 1) {
-        // A tilted review orbit, distinct from the flat instrument rings.
-        const a = u - d * 1.56;
-        return lens(polar(a, aperture + smooth(d * 5) * (0.61 + 0.14 * s), (0.22 * sin(a * 2 + time * 0.07) + 0.07 * s) * smooth(d * 6)));
-    }
-    return lens(polar(u - d * 0.19 + s * 0.05 * d, aperture + d * (2.48 + 0.26 * s), d * (0.65 + s * 0.24 - d * 1.12)));
+fn mix(a: Vec, b: Vec, t: f32) Vec {
+    return .{ .x = a.x + (b.x - a.x) * t, .y = a.y + (b.y - a.y) * t, .z = a.z + (b.z - a.z) * t };
 }
 
-fn classify(p: *const Particle, checks: u32) usize {
-    if (p.failed & checks != 0) return 2;
-    if (p.required & checks != p.required) return 1;
-    return 0;
+fn routed(p: *const Particle, d: f32) Vec {
+    if (p.orbit == 0) return destination(p.lane, d, p.spread);
+    // Two counter-tilted braids. The smaller, outer one needs both T and G.
+    const a = p.lane / lanes - time * 0.031 - d * 1.56;
+    const tilt: f32 = if (p.second) -0.47 else 0.47;
+    const radius: f32 = if (p.second) 1.38 else 1.15;
+    const r = aperture + smooth(d * 4) * (radius + 0.085 * p.spread);
+    const y = (tilt * sin(a + time * 0.055) + 0.052 * p.spread) * smooth(d * 5);
+    const loop = lens(polar(a, r, y));
+    if (p.orbit == 1) return loop;
+    return mix(destination(p.lane, d, p.spread), loop, smooth(p.orbit));
+}
+
+fn inkFor(p: *const Particle) f32 {
+    if (p.orbit < 0.5) return jade;
+    return if (p.second) copper else blue;
 }
 
 // Reconstruct filaments upstream along the same field as the moving grains.
 // No frame history is needed, even on the first frame or after a camera cut.
-fn filaments(checks: u32) void {
+fn filaments() void {
     for (particles[0..420], 0..) |*p, i| {
         const h = p.height;
-        const route = classify(p, checks);
-        const ink: f32 = if (h > 0) (if (i % 13 == 0) copper else blue) else switch (route) {
-            0 => jade,
-            1 => blue,
-            else => copper,
-        };
-        var prev = if (h > 0) source(p, h) else routed(p, -h, route);
+        const ink: f32 = if (h > 0) (if (i % 13 == 0) copper else blue) else inkFor(p);
+        var prev = if (h > 0) source(p, h) else routed(p, -h);
         const span: f32 = if (h > 0) 0.46 else 0.32;
         const fade = smooth(@abs(h) * 10) * smooth((1 - @abs(h)) * 10);
         for (1..41) |j| {
             const u = number(j) / 40;
             const next = h + span * u;
             if (next > 1 or (h <= 0 and next > 0)) break;
-            const pos = if (h > 0) source(p, next) else routed(p, -next, route);
+            const pos = if (h > 0) source(p, next) else routed(p, -next);
             line(prev, pos, ink, fade * (1 - u) * (0.16 + 0.15 * p.size) * smooth((1 - next) * 9));
             prev = pos;
         }
@@ -226,6 +263,29 @@ fn ring(radius: f32, y: f32, ink: f32, alpha: f32, tilt: f32, rotation: f32, tic
     }
 }
 
+// A hollow, dashed outer track. It has no point emitters: the audit
+// counts orders with multiple options, not traffic through this track.
+fn giftRail(turn: f32) void {
+    if (ghost == 0) return;
+    const rim = 2.38;
+    const start = @sqrt(aperture * aperture * (1 - 0.19 * 0.19) + 0.34 * 0.34);
+    for (0..lanes) |i| {
+        const lane = number(i);
+        var prev = destination(lane, 0.19, 0);
+        for (1..49) |j| {
+            const u = number(j) / 48 * ghost;
+            const angle = turn + lane / lanes + 0.203 * (1 - u) * (1 - u);
+            const pos = lens(polar(angle, start + (rim - start) * u, -0.344 - 1.466 * u));
+            if (j % 4 != 0) line(prev, pos, copper, 0.72 * ghost);
+            prev = pos;
+        }
+    }
+    const radius = start + (rim - start) * ghost;
+    const y = -0.344 - 1.466 * ghost;
+    ring(radius, y, copper, 0.95 * ghost, 0, turn, true);
+    ring(radius - 0.12, y, copper, 0.68 * ghost, 0, turn, false);
+}
+
 fn lattice() void {
     const turn = -time * 0.031 - 0.31;
     for (0..lanes) |i| {
@@ -238,13 +298,13 @@ fn lattice() void {
         }
         const angle = turn + n / lanes;
         for (0..3) |k| {
-            const r = 1.36 + 0.34 * number(k);
+            const r = (1.36 + 0.34 * number(k)) * scale();
             const a = polar(angle, r, -1.81);
             const b = polar(angle + 1.0 / number(lanes), r, -1.81);
             line(a, b, jade, 0.45);
             if (k < 2) {
-                line(a, polar(angle, r + 0.34, -1.81), jade, 0.32);
-                line(a, polar(angle + 1.0 / number(lanes), r + 0.34, -1.81), jade, 0.19);
+                line(a, polar(angle, r + 0.34 * scale(), -1.81), jade, 0.32);
+                line(a, polar(angle + 1.0 / number(lanes), r + 0.34 * scale(), -1.81), jade, 0.19);
             }
             if (i % 3 == k) {
                 for (0..4) |j| {
@@ -256,8 +316,9 @@ fn lattice() void {
             }
         }
     }
-    ring(2.15, -1.81, jade, 0.47, 0, turn, true);
-    ring(1.23, -1.81, jade, 0.32, 0, turn, false);
+    giftRail(turn);
+    ring(2.15 * scale(), -1.81, jade, 0.47, 0, turn, true);
+    ring(1.23 * scale(), -1.81, jade, 0.32, 0, turn, false);
 }
 
 fn throatPoint(i: usize, j: usize) Vec {
@@ -296,7 +357,7 @@ fn instrument() void {
     }
 }
 
-export fn step(dt: f32, count: usize, width: f32, entropy: f32, checks: u32, burst: bool, x: f32, y: f32, z: f32, pull: f32) usize {
+export fn step(dt: f32, count: usize, width: f32, entropy: f32, paused: bool, burst: bool, x: f32, y: f32, z: f32, pull: f32) usize {
     time += dt;
     if (burst) wave = 1;
     wave = @max(-2, wave - dt * 1.27);
@@ -304,13 +365,19 @@ export fn step(dt: f32, count: usize, width: f32, entropy: f32, checks: u32, bur
     turbulence = entropy;
     magnet = .{ .x = x, .y = y, .z = z };
     strength = pull;
-    counts = .{ 0, 0, 0 };
+    // Ease changes over half a second, but snap on first paint and on pause.
+    const change: f32 = if (paused or first_frame) 1 else dt * 2;
+    first_frame = false;
+    ghost = if (offered) @min(1, ghost + change) else @max(0, ghost - change);
     cursor = 0;
     for (particles[0..@min(count, max_count)], 0..) |*p, i| {
         p.height -= dt * p.speed * (1 + pulse(p.height) * 1.7);
-        if (p.height < -1) {
-            p.height += 2;
-            evidence(p);
+        if (p.height < -1) p.height += 2;
+        if (p.rank < primary or p.rank >= secondary) {
+            p.second = p.rank >= secondary;
+            p.orbit = @min(1, p.orbit + change);
+        } else {
+            p.orbit = @max(0, p.orbit - change);
         }
         const h = p.height;
         const flash = pulse(h);
@@ -319,19 +386,12 @@ export fn step(dt: f32, count: usize, width: f32, entropy: f32, checks: u32, bur
         if (h > 0) {
             vertex(source(p, h), if (i % 13 == 0) copper else blue, size, alpha);
         } else {
-            // Also re-evaluate in-flight decisions when a check is switched.
-            const route = classify(p, checks);
-            counts[route] += 1;
-            const ink: f32 = switch (route) {
-                0 => jade,
-                1 => blue,
-                else => copper,
-            };
-            vertex(routed(p, -h, route), ink, size, alpha * (if (route == 1) @as(f32, 0.35) else 1));
+            const emphasis: f32 = if (p.second) 1 + p.orbit * 0.75 else 1;
+            vertex(routed(p, -h), inkFor(p), size * emphasis, alpha * emphasis);
         }
     }
     ribbons();
-    filaments(checks);
+    filaments();
     lattice();
     instrument();
     return cursor;

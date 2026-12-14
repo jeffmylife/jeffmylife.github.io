@@ -47,7 +47,7 @@ export default function SkillsIndexPage() {
             {
               step: "02",
               title: "Sweep & Falsify",
-              desc: "Anti-scooping sweeps and pre-registered empirical kill-tests.",
+              desc: "Check prior work, then write down the result that would kill the idea before testing it.",
             },
             {
               step: "03",

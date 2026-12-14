@@ -2,22 +2,22 @@ export const SITE = {
   name: "Jeffrey Lemoine",
   url: "https://jeffreylemoine.com",
   tagline: "Software builder and independent researcher.",
-  bio: "I build AI-native software and research the interface boundaries that make agentic systems trustworthy — where programs nobody reads meet actions that cannot be undone.",
+  bio: "I build AI-native software and study where agent-written programs nobody reads meet actions that can't be undone — and what the systems underneath must check to stay trustworthy anyway.",
   location: "San Diego, CA",
   now: [
     {
       label: "Research",
-      text: "Writing papers and interactive explainers on interface guarantees, observation sufficiency, and multiplayer agent authorization (The Action Waist).",
+      text: "Papers and interactive demos on one question: what must a service check for itself before an AI agent can safely act through it?",
       href: "/research",
     },
     {
       label: "Building",
-      text: "Designing AI-native GTM software and workflow systems through Out Nurture and independent engineering projects.",
+      text: "Conversational AI that engages and qualifies sales leads at Out Nurture, plus independent engineering projects.",
       href: "/projects",
     },
     {
       label: "Systems",
-      text: "Refining an agent-driven research knowledge base and publishing reusable Agent Skills for literature sweeps and falsifiable testing.",
+      text: "Running my research through an agent-assisted knowledge base, and publishing its reusable workflows (literature sweeps, falsification tests) as Agent Skills.",
       href: "/skills",
     },
   ],

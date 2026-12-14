@@ -1,31 +1,28 @@
 import { createCamera } from "./camera";
 import { createRenderer } from "./renderer";
+import type { Experiment } from "./studies";
 
 export const defaults = {
   aperture: 34,
   turbulence: 70,
-  checks: 3,
   count: 32000,
   paused: false,
 };
 export type Readout = {
   fps: number;
   ms: number;
-  committed: number;
-  held: number;
-  rejected: number;
 };
 
 interface Engine extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   init(): number;
-  stats(): number;
+  configure(population: number, mask: number): number;
   step(
     dt: number,
     count: number,
     radius: number,
     turbulence: number,
-    checks: number,
+    paused: number,
     burst: number,
     x: number,
     y: number,
@@ -50,7 +47,6 @@ export async function openField(
   signal.throwIfAborted();
   const wasm = instance.exports as Engine;
   const vertices = new Float32Array(wasm.memory.buffer, wasm.init());
-  const counts = new Uint32Array(wasm.memory.buffer, wasm.stats(), 3);
   const gl = canvas.getContext("webgl2", {
     alpha: false,
     antialias: true,
@@ -109,7 +105,7 @@ export async function openField(
     request = 0;
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
-    const { count, checks, aperture, turbulence, paused } = settings;
+    const { count, aperture, turbulence, paused } = settings;
     const moving = camera.update(dt, now, !paused, motion.matches);
     if (!paused || moving) request = requestAnimationFrame(frame);
     const m = camera.magnet;
@@ -119,7 +115,7 @@ export async function openField(
       count,
       0.1 + aperture * 0.0055,
       turbulence / 100,
-      checks,
+      Number(paused),
       Number(burst),
       m[0],
       m[1],
@@ -130,13 +126,9 @@ export async function openField(
     frames++;
     renderer.draw(camera, vertices, count, wasm.lineEnd(), end, dpr);
     if (now - since >= 600 || (paused && dirty)) {
-      const total = counts[0] + counts[1] + counts[2];
       onReadout({
         fps: paused ? 0 : Math.round((frames * 1000) / (now - since)),
         ms: elapsed / frames,
-        committed: (counts[0] * 100) / total,
-        held: (counts[1] * 100) / total,
-        rejected: (counts[2] * 100) / total,
       });
       since = now;
       frames = elapsed = 0;
@@ -179,6 +171,10 @@ export async function openField(
     },
     pulse() {
       burst = true;
+    },
+    configure({ population, mask }: Experiment) {
+      wasm.configure({ logged: 0, reachable: 1, orders: 2 }[population], mask);
+      invalidate();
     },
     set(next: typeof defaults) {
       if (settings.paused !== next.paused) schedule();

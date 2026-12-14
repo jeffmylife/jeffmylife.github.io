@@ -24,10 +24,11 @@ export default function ResearchIndexPage() {
           Papers, Notes &amp; Explainers
         </h1>
         <p className="mt-3 font-serif text-lg leading-relaxed text-muted">
-          Formal work on interface boundaries, observation sufficiency,
-          multiplayer disclosure, and combinatorics of local decision conflicts.
-          Every paper is published HTML-first with equations, citations, and
-          companion interactive models.
+          AI agents can now write software nobody reviews. This research asks
+          what the systems underneath — payment services, stores, shared team
+          workspaces — must check for themselves to stay safe anyway. Each paper
+          opens in plain language; the proofs come after. Some come with
+          interactive models.
         </p>
       </header>
 

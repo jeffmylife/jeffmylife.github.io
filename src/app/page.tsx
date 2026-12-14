@@ -27,7 +27,7 @@ export default function HomePage() {
       {/* Masthead / Editorial Intro */}
       <section className="max-w-3xl">
         <div className="font-mono text-xs uppercase tracking-wider text-subtle">
-          Personal Research Press &amp; Engineering Hub
+          {SITE.location} · Software &amp; research
         </div>
         <h1 className="mt-3 font-serif text-4xl font-semibold leading-[1.12] tracking-tight text-ink sm:text-5xl">
           {SITE.tagline}
@@ -52,24 +52,41 @@ export default function HomePage() {
         </div>
       </section>
 
-      <Link
-        href="/lab"
-        className="group mt-10 flex items-center gap-4 border-y border-rule py-3 hover:bg-surface/50 sm:gap-6"
+      <section
+        className="mt-10 flex items-center gap-4 border-y border-rule py-4 sm:gap-6"
+        aria-label="Interactive lab"
       >
-        <Plate className="h-16 w-20 shrink-0" />
+        <Plate className="hidden h-20 w-24 shrink-0 sm:block" />
         <div>
           <div className="font-mono text-[11px] uppercase tracking-wider text-signal">
-            Lab · Interactive 3D field
+            Lab · Interactive
           </div>
-          <div className="mt-1 font-serif text-xl font-semibold tracking-tight group-hover:text-accent">
-            The Action Waist
+          <h2 className="mt-1 font-serif text-xl font-semibold tracking-tight">
+            <Link href="/lab" className="hover:text-accent">
+              What can an agent do that the logs never show?
+            </Link>
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            Two 3D audits on real benchmark data. Watch requests the logs said
+            were safe turn out not to be.
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-accent">
+            <Link
+              href="/lab?study=observation&population=logged&checks=CT"
+              className="inline-flex items-center gap-1 hover:underline"
+            >
+              Airline: 396 bookings the logs never showed{" "}
+              <ArrowRight size={14} />
+            </Link>
+            <Link
+              href="/lab?study=reach&rail=original&choice=off"
+              className="inline-flex items-center gap-1 hover:underline"
+            >
+              Retail: a refund option nobody used <ArrowRight size={14} />
+            </Link>
           </div>
         </div>
-        <span className="ml-auto flex items-center gap-2 pr-2 font-mono text-xs text-accent">
-          <span className="hidden sm:inline">Explore the field</span>
-          <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
-        </span>
-      </Link>
+      </section>
 
       {/* Now Strip */}
       <section className="border-b border-rule py-7">

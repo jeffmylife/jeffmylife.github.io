@@ -1,19 +1,19 @@
 ---
 title: "Multiplayer Agent Authorization"
-subtitle: "Revocable disclosure, label lattices, and the Filter's Dilemma"
+subtitle: "Who may see what an agent knows, and how to take it back"
 kind: paper
 status: in-progress
 date: "2026-12-08"
 authors:
   - Jeffrey Lemoine
-summary: "Why access control for shared agent workspaces breaks under copyable context, and how free distributive lattices and incremental revocation close the gap."
+summary: "A shared team AI sees more than any one teammate is allowed to. Filter what it reads and it stops being useful; filter what it says and data leaks. A working paper on labeling context by who may see it, and on taking access back."
 abstract: "Single-player agents mostly need capability boundaries around irreversible external actions. Multiplayer agents — operating across shared workspaces, CRMs, and team memory — face a second irreversible boundary: disclosure to a human viewer. Once sensitive context enters a prompt or derived artifact, naive filtering either leaks data through side channels or blinds the agent. We analyze the Filter's Dilemma, formalize exact Galois adjoints over label lattices for governed two-tier storage, and examine declassification UX under revocation."
 topics:
   - agents
   - authorization
   - formal-methods
   - systems
-featured: false
+featured: true
 draft: false
 bibtex: |
   @misc{lemoine2026multiplayer,

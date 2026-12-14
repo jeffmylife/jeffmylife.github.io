@@ -1,374 +1,261 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useSyncExternalStore } from "react";
+import Link from "next/link";
 import { Button } from "@base-ui/react/button";
-import { Slider } from "@base-ui/react/slider";
 import { Toggle } from "@base-ui/react/toggle";
+import { ArrowUpRight, Check } from "lucide-react";
+import { Sculpture } from "./Sculpture";
 import {
-  Activity,
-  Check,
-  Maximize2,
-  Minimize2,
-  Pause,
-  Play,
-  Rotate3D,
-} from "lucide-react";
-import { views, type View } from "./camera";
-import { defaults, openField, type Readout } from "./field";
-import { Plate } from "./Plate";
+  airline,
+  caps,
+  explain,
+  parseStudy,
+  result,
+  retail,
+  studyQuery,
+  type Experiment,
+} from "./studies";
+import { orders } from "./audit.json";
 
-const small = "font-mono text-[11px] tracking-wider uppercase text-muted";
-const button =
-  "inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-sm border border-rule bg-paper px-2 font-mono text-xs text-ink sm:px-3 transition-colors hover:border-rule-strong hover:bg-surface disabled:opacity-50";
-const option =
-  "cursor-pointer rounded-sm px-2.5 py-1.5 text-xs text-muted hover:text-ink aria-pressed:bg-accent-soft aria-pressed:text-accent";
+const eyebrow = "font-mono text-[11px] uppercase tracking-wider text-muted";
 
-function Parameter({
-  name,
-  value,
+function subscribe(update: () => void) {
+  window.addEventListener("popstate", update);
+  window.addEventListener("studychange", update);
+  return () => {
+    window.removeEventListener("popstate", update);
+    window.removeEventListener("studychange", update);
+  };
+}
+
+function show(next: Experiment) {
+  const query = studyQuery(next);
+  if (query === window.location.search) return;
+  window.history.pushState(null, "", query);
+  window.dispatchEvent(new Event("studychange"));
+}
+
+function Options({
+  label,
+  names,
+  selected,
   change,
+  disabled = false,
 }: {
-  name: string;
-  value: number;
-  change: (n: number) => void;
+  label: string;
+  names: string[];
+  selected: number;
+  change: (index: number) => void;
+  disabled?: boolean;
 }) {
   return (
-    <Slider.Root value={value} onValueChange={change} className="min-w-0">
-      <div className="flex items-center justify-between gap-1 max-[370px]:min-h-8">
-        <Slider.Label className={small}>{name}</Slider.Label>
-        <span className="font-mono text-xs text-accent">{value}%</span>
-      </div>
-      <Slider.Control className="mt-1 flex h-7 w-full touch-none cursor-pointer items-center">
-        <Slider.Track className="h-px w-full bg-rule-strong">
-          <Slider.Indicator className="h-0.5 bg-accent" />
-          <Slider.Thumb className="size-3 rounded-full border-2 border-paper bg-accent outline outline-accent focus-visible:outline-2 focus-visible:outline-offset-2" />
-        </Slider.Track>
-      </Slider.Control>
-    </Slider.Root>
+    <div
+      role="group"
+      aria-label={label}
+      className="inline-flex rounded-sm border border-rule p-0.5"
+    >
+      {names.map((name, i) => (
+        <Button
+          key={name}
+          disabled={disabled}
+          aria-pressed={selected === i}
+          className="cursor-pointer rounded-xs px-3 py-2 text-xs font-medium text-muted hover:text-ink aria-pressed:bg-accent aria-pressed:text-paper disabled:cursor-default disabled:opacity-50 sm:text-sm"
+          onClick={() => {
+            if (selected !== i) change(i);
+          }}
+        >
+          {name}
+        </Button>
+      ))}
+    </div>
   );
 }
 
-function Legend({ data }: { data: Readout | null }) {
-  return (
-    <dl className="flex justify-between gap-3 font-mono text-xs tabular-nums lg:flex lg:flex-col lg:w-44 lg:gap-2.5">
-      {(["Committed", "Held", "Rejected"] as const).map((name, index) => {
-        const value = data && [data.committed, data.held, data.rejected][index];
-        return (
+function Controls({ population, mask }: Experiment) {
+  if (population === "orders") {
+    return (
+      <div className="divide-y divide-rule text-sm">
+        {["Offer gift-card refunds", "Record the customer’s choice"].map((label, i) => (
           <div
-            key={name}
-            className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:justify-between"
+            className="flex items-center justify-between gap-3 py-2"
+            key={label}
           >
-            <dt className="flex items-center gap-2 text-muted">
-              <span
-                className={`size-2 ${["rounded-full bg-ok", "rotate-45 bg-accent", "bg-signal"][index]}`}
-              />
-              {name}
-            </dt>
-            <dd>{value == null ? "—" : value.toFixed(1) + "%"}</dd>
+            {label}
+            <Options
+              label={label}
+              names={["Off", "On"]}
+              selected={Number(Boolean(mask & (1 << i)))}
+              disabled={i === 1 && mask === 0}
+              change={(on) =>
+                show({ population, mask: i === 0 ? on : 1 + 2 * on })
+              }
+            />
           </div>
-        );
-      })}
-    </dl>
+        ))}
+        <div className="flex flex-wrap justify-between gap-1 pt-3 text-xs tabular-nums text-muted">
+          <span>{orders.pairs[mask]} valid refund destinations</span>
+          <span className="font-medium text-signal">
+            {orders.giftCalls} of {orders.calls} past refunds used a gift card
+          </span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm">Show</span>
+        <Options
+          label="Show"
+          names={["Past bookings", "All possible"]}
+          selected={Number(population === "reachable")}
+          change={(i) => show({ population: i ? "reachable" : "logged", mask })}
+        />
+      </div>
+      <fieldset className="mt-3 border-t border-rule pt-3">
+        <legend className="sr-only">
+          Payment limits checked before booking
+        </legend>
+        <div className={eyebrow}>What the airline checks before booking</div>
+        {caps.map((label, i) => {
+          const bit = 1 << i;
+          const enabled = Boolean(mask & bit);
+          return (
+            <Toggle
+              key={label}
+              pressed={enabled}
+              onPressedChange={() => show({ population, mask: mask ^ bit })}
+              className="flex min-h-9 w-full cursor-pointer items-center gap-3 text-sm text-muted hover:text-accent aria-pressed:text-ink"
+            >
+              <span
+                className={`grid size-4 place-items-center rounded-xs border ${enabled ? "border-accent bg-accent text-paper" : "border-rule-strong"}`}
+              >
+                {enabled && <Check size={12} strokeWidth={3} />}
+              </span>
+              {label}
+            </Toggle>
+          );
+        })}
+      </fieldset>
+    </>
   );
 }
 
 export function WaistField() {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const field = useRef<Awaited<ReturnType<typeof openField>> | null>(null);
-  const [settings, set] = useState(defaults);
-  const [view, select] = useState<View | null>("Overview");
-  const [expanded, expand] = useState(false);
-  const [status, setStatus] = useState<"loading" | "ready" | "failed">(
-    "loading",
+  const query = useSyncExternalStore(
+    subscribe,
+    () => window.location.search,
+    () => "",
   );
-  const [data, report] = useState<Readout | null>(null);
-  const ready = status === "ready";
-  const { paused, count, checks } = settings;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    function preference() {
-      set((prev) => ({ ...prev, paused: motion.matches }));
-    }
-    function failed() {
-      if (signal.aborted) return;
-      controller.abort();
-      expand(false);
-      setStatus("failed");
-    }
-    motion.addEventListener("change", preference, { signal });
-    openField(canvas.current!, signal, () => select(null), report, failed)
-      .then((engine) => {
-        if (signal.aborted) return;
-        field.current = engine;
-        preference();
-        setStatus("ready");
-      })
-      .catch(failed);
-    return () => {
-      controller.abort();
-      field.current = null;
-    };
-  }, []);
-  useEffect(() => {
-    field.current?.set(settings);
-  }, [settings, ready]);
-  useEffect(() => {
-    if (!expanded) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") expand(false);
-    }
-    window.addEventListener("keydown", escape);
-    return () => {
-      document.body.style.overflow = previous;
-      window.removeEventListener("keydown", escape);
-    };
-  }, [expanded]);
-
+  const experiment = parseStudy(new URLSearchParams(query));
+  const { population, mask } = experiment;
+  const returns = population === "orders";
+  const steps = returns ? retail : airline;
+  const { ambiguous, total, unit } = result(experiment);
   return (
     <section
-      aria-label="The Action Waist, interactive 3D field"
-      className={`border-b border-rule bg-paper ${expanded ? "fixed inset-0 z-50 overflow-hidden" : "relative"}`}
+      className="mx-auto max-w-[1440px] px-4 pb-4 pt-3 sm:px-8 sm:pt-5 lg:px-12"
+      aria-label="Interactive audit"
     >
-      <div
-        className={`relative mx-auto flex flex-col px-5 pb-5 pt-6 sm:px-8 lg:px-12 lg:pt-10 ${expanded ? "min-h-dvh" : "max-w-[1680px] lg:min-h-[calc(100svh-3.5rem)]"}`}
-      >
-        <div
-          className={`pointer-events-none z-10 flex justify-between gap-3 ${expanded ? "absolute right-5 top-5" : "lg:absolute lg:inset-x-12 lg:top-10"}`}
-        >
-          <div hidden={expanded}>
-            <div className="flex items-center gap-2 whitespace-nowrap font-mono text-[10px] uppercase tracking-wider text-signal sm:gap-3 sm:text-[11px] sm:tracking-widest">
-              Lab <span className="h-px w-4 bg-signal sm:w-7" /> 01 / 3D field
-            </div>
-            <div className="mt-3 font-serif text-[clamp(1.45rem,7vw,1.875rem)] font-semibold leading-[0.99] tracking-tight sm:text-4xl lg:mt-5 lg:max-w-[5.4em] lg:text-[clamp(2.5rem,4vw,4.5rem)]">
-              The Action Waist
-            </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3 sm:pb-4">
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-xs uppercase tracking-wider text-signal">
+            Lab
+          </span>
+          <span className="h-px w-6 bg-signal" />
+          <Link
+            href="/research/free-above-sufficient-below"
+            className="inline-flex items-center gap-1 font-serif italic text-accent hover:underline"
+          >
+            From the paper: Free Above, Sufficient Below <ArrowUpRight size={15} />
+          </Link>
+        </div>
+        <Options
+          label="Study"
+          names={["01  Airline bookings", "02  Retail returns"]}
+          selected={Number(returns)}
+          change={(i) => show(i ? retail[0] : airline[0])}
+        />
+      </div>
+      <div className="border-b border-rule py-3.5 sm:py-4">
+        <div className="flex flex-col gap-1.5 lg:flex-row lg:items-baseline lg:gap-8">
+          <h1 className="shrink-0 font-serif text-lg font-semibold tracking-tight text-ink">
+            The Action Waist
+          </h1>
+          <p className="max-w-4xl text-sm leading-relaxed text-muted">
+            An AI agent can write its own checkout screen in minutes, and nobody
+            will review that code. The service underneath has to judge every
+            request itself at the narrow point where a request becomes a real
+            action — the <em className="text-ink">waist</em>. Each strand is one
+            request: strands the service can decide fall through in green;
+            strands it can&apos;t tell apart from a bad request circle the waist.
+          </p>
+        </div>
+      </div>
+      <div className="grid gap-y-3 pt-3 sm:gap-y-4 sm:pt-5 lg:grid-cols-[minmax(23rem,34%)_1fr] lg:grid-rows-[auto_auto_1fr_auto] lg:gap-x-8 xl:gap-x-14">
+        <div>
+          <div className={eyebrow}>
+            {returns
+              ? "A refund option nobody used"
+              : "Airline bookings the logs never showed"}
           </div>
-          {status !== "failed" && (
-            <div className="pointer-events-auto flex h-fit items-center gap-1.5">
+          <h2 className="mt-1 font-serif text-4xl font-semibold leading-none tracking-tight sm:text-5xl lg:text-[clamp(2.5rem,3.5vw,3.25rem)]">
+            {returns ? "The Ghost Rail" : "The Invisible 396"}
+          </h2>
+          <p className="mt-2 max-w-lg font-serif text-base leading-snug text-muted sm:mt-3 sm:text-lg">
+            {returns
+              ? "Can a refund option nobody uses make the customer’s choice harder to verify?"
+              : "Do the checks that worked for past bookings cover every payment combination an agent could submit?"}
+          </p>
+          <div
+            className="mt-3 grid grid-cols-3 gap-1.5 sm:mt-5"
+            role="group"
+            aria-label="Guided steps"
+          >
+            {steps.map((step, i) => (
               <Button
-                className={button}
-                disabled={!ready}
-                onClick={() => set({ ...settings, paused: !paused })}
-                aria-label={paused ? "Play" : "Pause"}
+                key={step.name}
+                aria-pressed={
+                  population === step.population && mask === step.mask
+                }
+                onClick={() => show(step)}
+                className="flex min-h-12 cursor-pointer items-center gap-1.5 rounded-lg border border-rule px-2 text-left text-xs font-medium leading-tight text-muted transition-colors hover:border-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
               >
-                {paused ? <Play size={14} /> : <Pause size={14} />}
-                <span className="hidden sm:inline">
-                  {paused ? "Play" : "Pause"}
+                <span className="grid size-5 shrink-0 place-items-center rounded-full border border-current font-mono text-[11px]">
+                  {i + 1}
                 </span>
+                {step.name}
               </Button>
-              <Button
-                className={button}
-                disabled={!ready || paused}
-                onClick={() => field.current?.pulse()}
-                aria-label="Pulse"
-                title={
-                  paused
-                    ? "Play to send a pulse"
-                    : "Send a wave through the field"
-                }
-              >
-                <Activity size={15} />
-                <span className="hidden sm:inline">Pulse</span>
-              </Button>
-              <Button
-                className={button}
-                onClick={() => expand(!expanded)}
-                aria-label={
-                  expanded ? "Exit full viewport" : "Expand to full viewport"
-                }
-              >
-                {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-              </Button>
-            </div>
-          )}
+            ))}
+          </div>
         </div>
+
         <div
-          className={
-            expanded
-              ? "absolute inset-0"
-              : "relative min-h-[min(91vw,55svh)] grow lg:-mt-8 lg:min-h-[490px]"
-          }
+          role="status"
+          aria-atomic="true"
+          className="rounded-sm border border-rule bg-surface/60 p-3 sm:p-4 lg:col-start-1 lg:row-start-2"
         >
-          <canvas
-            ref={canvas}
-            tabIndex={ready ? 0 : -1}
-            aria-label="Particle field. Drag or use arrow keys to orbit, hold Shift to pan, use the wheel or plus and minus keys to zoom."
-            className={`absolute left-1/2 top-0 h-full ${expanded ? "w-full" : "w-[calc(100%+2.5rem)] sm:w-full"} -translate-x-1/2 touch-none cursor-grab outline-accent active:cursor-grabbing ${ready ? "" : "invisible"}`}
-          />
-          {!ready && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
-              <Plate className="h-3/5 max-w-full" />
-              <div
-                role="status"
-                className="text-center font-mono text-xs text-muted"
-              >
-                {status === "failed"
-                  ? "Static study · The live field requires WebGL2 and WebAssembly."
-                  : "Preparing the field…"}
-              </div>
-            </div>
-          )}
-          {ready && !expanded && view === "Overview" && (
-            <div className="pointer-events-none hidden lg:block">
-              {["Free above", "Observation boundary", "Sufficient below"].map(
-                (label, i) => (
-                  <div
-                    key={label}
-                    style={{ top: 21 + i * 29 + "%" }}
-                    className="absolute right-0 flex w-[18%] -translate-y-1/2 items-center gap-3"
-                  >
-                    <span
-                      className={`absolute right-full mr-3 h-px bg-rule-strong before:absolute before:-top-0.5 before:left-0 before:size-[5px] before:rounded-full before:bg-current ${["w-[24%] text-accent", "w-[78%] text-signal", "w-[36%] text-ok"][i]}`}
-                    />
-                    <span className="font-serif text-lg italic leading-tight text-muted">
-                      {label}
-                    </span>
-                  </div>
-                ),
-              )}
-            </div>
-          )}
-          {ready && !expanded && (
-            <div className="pointer-events-none absolute bottom-[9%] left-0 hidden lg:block">
-              <div className={`mb-3 border-b border-rule pb-2 ${small}`}>
-                At the boundary
-              </div>
-              <Legend data={data} />
-            </div>
-          )}
+          <h3 className={eyebrow}>What you are seeing</h3>
+          <div className="my-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 sm:my-2">
+            <strong
+              className={`whitespace-nowrap font-serif text-2xl font-semibold tracking-tight tabular-nums sm:text-4xl ${ambiguous ? "text-signal" : "text-ok"}`}
+            >
+              {ambiguous.toLocaleString("en-US")} /{" "}
+              {total.toLocaleString("en-US")}
+            </strong>
+            <span className="text-xs sm:text-sm font-medium text-muted">
+              {unit}
+            </span>
+          </div>
+          <p className="text-sm leading-normal sm:leading-relaxed">
+            {explain(experiment)}
+          </p>
         </div>
-        {status !== "failed" && (
-          <>
-            <div
-              className={
-                expanded
-                  ? "absolute bottom-5 left-1/2 -translate-x-1/2 bg-paper"
-                  : "relative mb-4 grid items-center gap-4 lg:grid-cols-[1fr_auto_1fr]"
-              }
-            >
-              <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-between lg:contents">
-                <div
-                  className={
-                    expanded
-                      ? "hidden"
-                      : "flex w-fit items-center gap-2 rounded-full border border-rule px-3 py-1.5 font-mono text-[11px] tabular-nums text-muted"
-                  }
-                >
-                  <span
-                    className={`size-1.5 rounded-full ${paused ? "bg-signal" : "bg-ok"}`}
-                  />
-                  WASM {data?.ms.toFixed(2) ?? "—"} ms{" "}
-                  <span className="text-rule-strong">/</span>{" "}
-                  {paused ? "Paused" : (data?.fps ?? "—") + " fps"}{" "}
-                  <span className="text-rule-strong">/</span> {count / 1000}k
-                </div>
-                <div
-                  className="flex items-center rounded-sm border border-rule p-0.5 font-mono"
-                  role="group"
-                  aria-label="Camera"
-                >
-                  {views.map((name) => (
-                    <Button
-                      key={name}
-                      className={option}
-                      aria-pressed={name === view}
-                      title={name === "Waist" ? "Waist close-up" : name}
-                      disabled={!ready}
-                      onClick={() => {
-                        field.current?.view(name);
-                        select(name);
-                      }}
-                    >
-                      {name}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div
-                className={
-                  expanded
-                    ? "hidden"
-                    : "hidden items-center justify-end gap-2 text-xs text-muted lg:flex"
-                }
-              >
-                <Rotate3D size={16} /> Drag to orbit · Shift to pan · Scroll to
-                zoom
-              </div>
-              <div className={expanded ? "hidden" : "lg:hidden"}>
-                <Legend data={data} />
-              </div>
-            </div>
-            <fieldset
-              disabled={!ready}
-              className={
-                expanded
-                  ? "hidden"
-                  : "grid grid-cols-2 items-center gap-x-4 gap-y-3 rounded-sm border border-rule bg-surface/50 p-3 sm:p-4 lg:grid-cols-[1fr_1fr_auto_auto] lg:gap-x-6 lg:px-6"
-              }
-            >
-              <legend className="sr-only">Simulation controls</legend>
-              <Parameter
-                name="Waist aperture"
-                value={settings.aperture}
-                change={(aperture) => set({ ...settings, aperture })}
-              />
-              <Parameter
-                name="Turbulence"
-                value={settings.turbulence}
-                change={(turbulence) => set({ ...settings, turbulence })}
-              />
-              <div className="col-span-2 lg:col-span-1 lg:border-l lg:border-rule lg:pl-6">
-                <div className={small}>Observation checks</div>
-                <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-2 sm:gap-x-4">
-                  {["Balance", "Eligibility", "Signed choice"].map(
-                    (name, i) => {
-                      const bit = 1 << i;
-                      return (
-                        <Toggle
-                          key={name}
-                          pressed={Boolean(checks & bit)}
-                          onPressedChange={() =>
-                            set({ ...settings, checks: checks ^ bit })
-                          }
-                          className="flex h-7 cursor-pointer items-center gap-1 text-[11px] sm:gap-1.5 sm:text-xs text-muted aria-pressed:text-ink"
-                        >
-                          <span
-                            className={`grid size-4 place-items-center rounded-xs border ${checks & bit ? "border-accent bg-accent text-paper" : "border-rule-strong bg-paper"}`}
-                          >
-                            {Boolean(checks & bit) && (
-                              <Check size={12} strokeWidth={2.5} />
-                            )}
-                          </span>
-                          {name}
-                        </Toggle>
-                      );
-                    },
-                  )}
-                </div>
-              </div>
-              <div className="col-span-2 flex items-center gap-3 lg:col-span-1 lg:block lg:border-l lg:border-rule lg:pl-6">
-                <div className={small}>Particles</div>
-                <div className="mt-1 flex w-fit rounded-sm border border-rule bg-paper p-0.5 font-mono">
-                  {[12000, 32000, 64000].map((n) => (
-                    <Button
-                      key={n}
-                      className={option}
-                      aria-pressed={count === n}
-                      onClick={() => set({ ...settings, count: n })}
-                    >
-                      {n / 1000}k
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </fieldset>
-          </>
-        )}
+        <div className="order-1 lg:order-none lg:col-start-1 lg:row-start-3">
+          <Controls {...experiment} />
+        </div>
+        <Sculpture experiment={experiment} />
       </div>
     </section>
   );

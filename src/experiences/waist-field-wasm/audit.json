@@ -1,0 +1,14 @@
+{
+  "logged": { "total": 121, "ambiguous": [73, 55, 52, 0, 73, 55, 52, 0] },
+  "reachable": {
+    "total": 4309,
+    "ambiguous": [3037, 1965, 2110, 396, 2730, 1658, 1714, 0]
+  },
+  "orders": {
+    "total": 373,
+    "ambiguous": [0, 43, 0, 0],
+    "pairs": [373, 416, 373, 416],
+    "calls": 456,
+    "giftCalls": 0
+  }
+}

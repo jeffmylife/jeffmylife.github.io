@@ -1,18 +1,18 @@
 ---
 title: "How Large Can a Local Decision Conflict Be?"
-subtitle: "Research note for comment — signed extremal bounds on local observation conflicts"
+subtitle: "A short math note, seeking references"
 kind: working-note
 status: seeking-feedback
 date: "2026-12-13"
 authors:
   - Jeffrey Lemoine
-summary: "A tight Fibonacci bound F(m+2) characterizing when minimal unsatisfiable local observation conflicts have finite size across Boolean decision rules."
+summary: "When a yes/no rule sees only part of each request, how many requests can contradict each other with no redundant one? For one class of rules the answer is finite and follows the Fibonacci numbers; for every other rule it's unbounded. Looking for prior work."
 abstract: "Fix a nonconstant Boolean function $f$ of $m$ essential inputs. When rows share local observation names per coordinate, how large can a minimally unsatisfiable conflict family be? We show that the supremum $H(f)$ is finite if and only if $f$ is a unate cascade (nested canalyzing function), give an exact signed recurrence with largest finite bound $F_{m+2}$, and note an exact weight identity $H = 1 + \\min W$ within this class."
 topics:
   - formal-methods
   - combinatorics
   - interfaces
-featured: true
+featured: false
 draft: false
 bibtex: |
   @misc{lemoine2026conflicts,

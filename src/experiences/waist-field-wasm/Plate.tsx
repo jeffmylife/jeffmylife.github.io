@@ -11,8 +11,9 @@ export function Plate({ className }: { className: string }) {
     >
       {Array.from({ length: 32 }, (_, i) => {
         const angle = (i * Math.PI) / 16;
-        const x = Math.cos(angle),
-          y = Math.sin(angle);
+        // Keep the SVG identical across server and browser math libraries.
+        const x = Number(Math.cos(angle).toFixed(6)),
+          y = Number(Math.sin(angle).toFixed(6));
         return (
           <g key={i}>
             <path

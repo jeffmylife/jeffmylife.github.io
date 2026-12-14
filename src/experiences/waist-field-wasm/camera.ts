@@ -6,7 +6,7 @@ const clamp = (n: number, low: number, high: number) =>
 
 // Camera-space offsets keep panning and pointer picking in the same coordinate system.
 export function createCamera(canvas: HTMLCanvasElement, onManual: () => void) {
-  const initial = { yaw: 0.4, pitch: 0.24, zoom: 1, x: 0, y: 0 };
+  const initial = { yaw: 0.4, pitch: 0.24, zoom: 1, x: 0, y: 0.18 };
   const target = { ...initial };
   const pose = { ...initial };
   const keys = Object.keys(pose) as (keyof typeof pose)[];
@@ -143,6 +143,7 @@ export function createCamera(canvas: HTMLCanvasElement, onManual: () => void) {
       Object.assign(target, initial);
       target.yaw +=
         Math.round((pose.yaw - target.yaw) / (2 * Math.PI)) * (2 * Math.PI);
+      if (name !== "Overview") target.y = 0;
       if (name === "Waist") target.zoom = 2.45;
       if (name === "Top-down") {
         target.pitch = Math.PI / 2;
@@ -176,9 +177,7 @@ export function createCamera(canvas: HTMLCanvasElement, onManual: () => void) {
       eye[0] = b * c;
       eye[1] = d;
       eye[2] = a * c;
-      unit =
-        Math.min(width / (width >= 920 ? 10.7 : 6.65), height / 5.78) *
-        pose.zoom;
+      unit = Math.min(width / 6.35, height / 5.86) * pose.zoom;
       const mx = (mouseX - width / 2) / unit - pose.x;
       const my = (height / 2 - mouseY) / unit - pose.y;
       for (let i = 0; i < 3; i++) magnet[i] = mx * right[i] + my * up[i];

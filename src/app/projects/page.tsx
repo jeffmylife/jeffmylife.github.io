@@ -24,8 +24,8 @@ export default function ProjectsIndexPage() {
         </h1>
         <p className="mt-3 font-serif text-lg leading-relaxed text-muted">
           Ventures, software platforms, and ongoing technical systems — spanning
-          conversational AI for GTM, formal authorization research, and personal
-          research infrastructure.
+          conversational AI for sales and marketing (GTM), formal authorization
+          research, and personal research infrastructure.
         </p>
       </header>
 

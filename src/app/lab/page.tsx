@@ -4,52 +4,92 @@ import { ArrowUpRight } from "lucide-react";
 import { WaistField } from "@/experiences/waist-field-wasm/Experience";
 
 export const metadata: Metadata = {
-  title: "The Action Waist — 3D Field",
+  title: "The Action Waist: what a service must check when AI agents act",
   description:
-    "Steer thousands of simulated requests through a narrow observation boundary in an interactive WebAssembly and WebGL2 sculpture.",
+    "Two interactive 3D audits on public benchmark data: 396 airline bookings the logs never showed, and a refund option nobody used that still breaks verification.",
 };
 
 export default function LabPage() {
   return (
     <>
-      <h1 className="sr-only">The Action Waist — 3D Field</h1>
       <WaistField />
-      <section className="mx-auto grid max-w-5xl gap-8 px-6 pt-12 sm:grid-cols-2 sm:gap-14">
-        <div>
-          <h2 className="font-serif text-2xl font-semibold tracking-tight">
-            Reading the field
+      <section className="border-t border-rule">
+        <div className="mx-auto max-w-5xl px-6 py-12">
+          <h2 className="font-serif text-3xl font-semibold tracking-tight">
+            What must the service know?
           </h2>
-          <p className="mt-3 font-serif text-lg leading-relaxed text-muted">
-            Each grain represents a refund request. A failed check sends it
-            outward in copper. Switch off a check and requests that need that
-            evidence circle the waist in blue. Only verified requests descend
-            along the green rails.
-          </p>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            The requests are synthetic. The percentages describe the particles
-            currently at or beyond the boundary.
+          <p className="mt-4 max-w-3xl font-serif text-lg leading-relaxed">
+            An agent can build its own checkout or refund screen. The service
+            underneath still has to keep its promises when the agent acts. The{" "}
+            <em>waist</em> is that decision point. If two requests look the same
+            there but need different answers, the service can&apos;t decide, and
+            they circle. Once it can tell them apart, they fall through in
+            green. Green means <em>decided</em>, not <em>approved</em>: a
+            correct &ldquo;no&rdquo; falls through too.
           </p>
           <Link
-            className="mt-4 inline-flex items-center gap-1 font-serif italic text-accent hover:underline"
             href="/research/free-above-sufficient-below"
+            className="mt-4 inline-flex items-center gap-1 font-serif italic text-accent hover:underline"
           >
-            Free Above, Sufficient Below <ArrowUpRight size={15} />
+            Read Free Above, Sufficient Below <ArrowUpRight size={15} />
           </Link>
-        </div>
-        <div>
-          <h2 className="font-serif text-2xl font-semibold tracking-tight">
-            Colophon
-          </h2>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            A Zig simulation compiled to WebAssembly advances the particles,
-            bends their paths through a curl field and checks each request. It
-            writes six 32-bit floats per vertex into linear memory, three for
-            position and one each for color index, size and opacity.
-          </p>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            WebGL2 reads the points, filaments and facets from one reusable
-            buffer. The WASM timer measures the simulation and geometry work
-            before the GPU upload.
+          <div className="mt-9 grid gap-8 sm:grid-cols-2 sm:gap-12">
+            <article>
+              <h3 className="font-serif text-2xl font-semibold tracking-tight">
+                01 · The Invisible 396
+              </h3>
+              <p className="mt-3 leading-relaxed text-muted">
+                One booking can use at most one credit card, one travel
+                certificate, and three gift cards. Checking the first two limits
+                decides all 121 past bookings in the logs. Yet across the 4,309
+                legal payment mixes an agent could submit, 396 still look
+                identical to bookings that break a limit.
+              </p>
+              <p className="mt-3 leading-relaxed text-muted">
+                In the logs, the gift-card limit never decided anything, so it
+                looked optional. Across every payment mix an agent could submit,
+                307 bookings need only that check (blue). 89 need it together
+                with the certificate check (copper): neither check settles them
+                alone. With certificates already counted, adding gift cards
+                settles both groups.
+              </p>
+              <p className="mt-4 break-words font-mono text-xs leading-relaxed text-muted">
+                τ-bench (a public benchmark of customer-service agents) ·
+                Airline · bundles.json
+                <br />
+                book_reservation
+              </p>
+            </article>
+            <article>
+              <h3 className="font-serif text-2xl font-semibold tracking-tight">
+                02 · The Ghost Rail
+              </h3>
+              <p className="mt-3 leading-relaxed text-muted">
+                All 456 past returns went back to the original payment method.
+                Offer a gift-card refund and 43 of 373 delivered orders — the
+                ones whose customer already holds a gift card — gain a second
+                valid destination. That creates 416 valid refund destinations,
+                even with zero past gift-card refunds.
+              </p>
+              <p className="mt-3 leading-relaxed text-muted">
+                For those 43 orders, knowing that a refund is allowed no longer
+                tells the store which destination the customer asked for. A
+                trustworthy record of the customer&apos;s choice settles all 43.
+                Adding an option can make a promise harder to verify even when
+                nobody uses it.
+              </p>
+              <p className="mt-4 break-words font-mono text-xs leading-relaxed text-muted">
+                τ-bench · Retail · reach.json
+                <br />
+                return_delivered_order_items
+              </p>
+            </article>
+          </div>
+          <p className="mt-8 border-t border-rule pt-4 text-sm leading-relaxed text-muted">
+            Built with Zig compiled to WebAssembly (the audit and the motion)
+            and WebGL2 (the drawing). The display sliders change only the
+            picture; the counts always cover every case in the selected study.
+            Data from τ-bench, a public benchmark of AI customer-service agents.
           </p>
         </div>
       </section>

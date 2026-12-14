@@ -6,7 +6,7 @@ status: preprint
 date: "2026-12-01"
 authors:
   - Jeffrey Lemoine
-summary: "A method for finding the exact distinctions a service must preserve at its action boundary when unreviewed, ephemeral agent-built software sits above it."
+summary: "When AI agents build throwaway apps on your API, you can't review them all. A method for finding what the API itself must check to keep its promises, and why a refund option nobody uses can still break one."
 abstract: "An agent can build a refund dashboard for a single afternoon. Which guarantees can a store make without reviewing the code of every such dashboard? Even displaying a customer record raises a question that a successful sign-in or a tool permission alone may leave open: which fields may this employee see? A payment service can compute the balance itself. It can check which destinations are eligible. To guarantee that a refund goes where the customer asked, it also needs a trustworthy record of that choice. We give a method for finding the distinctions a service must preserve. It searches the interface for requests that look identical to the decision maker but require different verdicts, then uses traffic to measure how often a better informed decision is needed. We prove that a new option can change this rate even if nobody uses it, and that two checks can be worthless separately and decisive together. In a controlled study of retail returns, one check resolved all 456 eligible logged requests but left ten eligible destinations unresolved. Changing the promise to honor a specific choice exposed a different ambiguity on 43 of 373 orders. The method lets a team test the guarantees of an interface before handing it to programs that do not yet exist."
 topics:
   - agents
@@ -42,7 +42,7 @@ Even displaying a customer record raises a question that sign-in or tool-level O
 
 ## Interactive model: what the waist must observe
 
-Toggle the active service promise and the distinctions preserved below the waist to inspect how ambiguity behaves in the retail returns study:
+Change what the store promises and what it checks, and watch which returns it can still decide:
 
 ::experience{id="action-waist-simulator" width="wide"}
 
@@ -58,6 +58,12 @@ Adding a new option to an interface can increase the ambiguity rate of existing 
 There exist pairs of observation checks $(c_1, c_2)$ such that neither $c_1$ nor $c_2$ alone reduces the unresolved rate on any request in a workload, yet their conjunction $(c_1, c_2)$ resolves the entire workload.
 :::
 
+## Airline bookings beyond the log
+
+In the airline audit, a booking may use one credit card, one certificate and up to three gift cards. Checking the credit-card and certificate limits resolves all 121 eligible logged calls. The same checks leave 396 of 4,309 eligible payment bundles ambiguous across the combinations an agent can submit.
+
+[Explore The Invisible 396 in the lab](/lab?study=observation&population=logged&checks=CT) and switch from logged calls to reachable bundles without changing the checks.
+
 ## Controlled study: retail returns
 
 In a controlled replay study over retail return workflows:
@@ -67,5 +73,7 @@ In a controlled replay study over retail return workflows:
 | Eligible destination only | Server balance + eligibility | `0 / 456` | `10` eligible destinations left unresolved without direct rail check |
 | Honor customer's exact choice | Without signed choice record | `0 / 456` | `43 / 373` orders ambiguous at commit time |
 | Honor customer's exact choice | With trustworthy choice record | `0 / 456` | `0 / 373` orders ambiguous |
+
+All 456 logged returns used the original payment method. In [The Ghost Rail](/lab?study=reach&rail=original&choice=off), offer a gift-card destination and watch 43 orders become ambiguous without a single gift-card call. Then verify the customer’s choice.
 
 The practical takeaway is direct: **test the guarantees of an interface before handing it to programs that do not yet exist.** This work connects directly to [Multiplayer Agent Authorization](ref:research/multiplayer-agent-authorization) on the disclosure boundary and grew out of engineering lessons documented in [From Out Nurture to the Action Waist](ref:writing/from-out-nurture-to-the-action-waist).
