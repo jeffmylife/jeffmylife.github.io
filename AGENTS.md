@@ -15,3 +15,25 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Repository Architecture (`jeffreylemoine.com`)
+
+This site is built to be **100% maintained by coding agents**. Follow these boundaries strictly:
+
+- **No MDX.** Prose lives in plain Markdown (`content/{research,writing,projects,skills}/`) validated by Zod (`src/content/schemas.ts`) and compiled at build time via `src/content/markdown.tsx` (`unified` + `remark-math` + `rehype-katex` + `@shikijs/rehype` + `remark-directive`).
+- **Allowed Markdown directives:** `:::theorem`, `:::lemma`, `:::definition`, `:::proposition`, `:::claim`, `:::proof`, `:::callout`, `:::sidenote`, `::figure{src="..."}`, `::experience{id="..."}`, `::media{asset="..."}`. Unknown directives fail validation.
+- **Internal cross-references:** Use `[Title](ref:<collection>/<slug>)` (e.g. `ref:research/free-above-sufficient-below`) for validated links with hover preview cards.
+- **Interactive experiences:** Build first-class React/TSX modules under `src/experiences/<id>/` and register them in `src/experiences/registry.ts`.
+- **Heavy assets (PDFs, videos, audio):** Host on Cloudflare R2 and register entries in `assets.lock.json` rather than committing large binaries to Git.
+- **Design rules:** Read `DESIGN.md` before changing any UI. Keep every page statically prerendered (do not use `export const dynamic = 'force-static'` under Next 16 `cacheComponents`, and avoid uncached `new Date()` calls in Server Components).
+- **Privacy boundary:** Never reference, mount, or copy directly from private repositories (`knowledge-base`) without explicit sanitization.
+
+## Commands
+
+```bash
+pnpm new <paper|working-note|essay|note|project|skill> <slug> ["Title"]
+pnpm check        # content:validate + typecheck + lint + production build
+pnpm dev          # local dev server (shows draft: true entries)
+```
+
+Always run `pnpm check` before committing or opening a PR.

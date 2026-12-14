@@ -1,14 +1,26 @@
 # jeffreylemoine.com
 
-Personal website for Jeffrey Lemoine, built with Next.js (App Router), TypeScript, and Tailwind CSS, deployed on Vercel.
+Personal research press, engineering hub, and Agent Skills catalog for Jeffrey Lemoine.
 
-## Development
+- **Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 (locked semantic tokens) · `@base-ui/react` · `motion` · `unified` + `KaTeX` + `Shiki` + `Zod`
+- **Hosting:** Vercel (`main` → `https://jeffreylemoine.com`), heavy assets via Cloudflare R2 (`assets.lock.json`)
+- **Archived legacy site:** Preserved on `master`
+
+## Workflow
 
 ```bash
+# Scaffold new content (creates draft: true)
+pnpm new paper my-new-paper "My New Paper"
+pnpm new essay my-essay "My Essay"
+pnpm new note quick-thought "Quick Thought"
+pnpm new project my-project "My Project"
+pnpm new skill my-skill "My Skill"
+
+# Full verification gate (Zod + KaTeX + ref graph + leak scan + typecheck + lint + build)
+pnpm check
+
+# Local dev (includes drafts & /specimen)
 pnpm dev
-pnpm lint
-pnpm build
 ```
 
-- `main`: Active Vercel site (`jeffreylemoine.com`)
-- `master`: Archived legacy GitHub Pages site
+See [AGENTS.md](./AGENTS.md) and [DESIGN.md](./DESIGN.md) for architecture and design-system guardrails.

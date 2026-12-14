@@ -1,26 +1,353 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Semantic Editorial Design Tokens ("Contemporary Research Press")
+ * Default Tailwind color/shadow scales are intentionally cleared so future
+ * agent edits stay strictly within the site's visual language.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #faf8f4;
+  --surface: #f2eee6;
+  --surface-raised: #ffffff;
+  --ink: #191815;
+  --muted: #5c574e;
+  --subtle: #857f74;
+  --rule: #e2dcd0;
+  --rule-strong: #c8bfb0;
+  --accent: #1d4e6b;
+  --accent-soft: #e6eff4;
+  --signal: #9b4a24;
+  --signal-soft: #f6ebe4;
+  --ok: #266041;
+  --ok-soft: #e6f2eb;
+}
+
+.dark {
+  --paper: #111110;
+  --surface: #191816;
+  --surface-raised: #201f1c;
+  --ink: #ebe7df;
+  --muted: #a39c90;
+  --subtle: #787268;
+  --rule: #2a2824;
+  --rule-strong: #3d3a34;
+  --accent: #7cb6d9;
+  --accent-soft: #172733;
+  --signal: #e29166;
+  --signal-soft: #2e1d14;
+  --ok: #68b88a;
+  --ok-soft: #14281d;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-signal: var(--signal);
+  --color-signal-soft: var(--signal-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+
+  --font-serif: var(--font-source-serif), Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --shadow-*: initial;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px -12px rgb(0 0 0 / 0.14);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  background-color: var(--paper);
+  color: var(--ink);
+  scroll-behavior: smooth;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+::selection {
+  background-color: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* Signature Tufte / Distill Editorial Grid */
+.article-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 2.5rem;
+}
+
+@media (min-width: 1120px) {
+  .article-grid {
+    grid-template-columns:
+      minmax(11rem, 13.5rem)
+      minmax(0, 42rem)
+      minmax(12rem, 15.5rem);
+    justify-content: center;
+  }
+}
+
+.article-grid > * {
+  grid-column: 1;
+}
+
+@media (min-width: 1120px) {
+  .article-grid > * {
+    grid-column: 2;
+  }
+
+  .article-grid > .breakout-wide {
+    grid-column: 2 / 4;
+  }
+
+  .article-grid > .breakout-full {
+    grid-column: 1 / 4;
+  }
+
+  .article-grid > .margin-left {
+    grid-column: 1;
+  }
+
+  .article-grid > .margin-right {
+    grid-column: 3;
+  }
+}
+
+/* Sidenote positioning on wide viewports */
+.sidenote-margin {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+@media (min-width: 1120px) {
+  .sidenote-margin {
+    float: right;
+    clear: right;
+    width: 15rem;
+    margin-right: -17.5rem;
+    margin-top: 0.25rem;
+    margin-bottom: 1rem;
+  }
+}
+
+/* Editorial Prose Styling */
+.editorial-prose {
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  line-height: 1.75;
+  color: var(--ink);
+}
+
+.editorial-prose > :first-child {
+  margin-top: 0;
+}
+
+.editorial-prose p {
+  margin-top: 0;
+  margin-bottom: 1.35em;
+}
+
+.editorial-prose h2 {
+  font-family: var(--font-serif);
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  margin-top: 2.5rem;
+  margin-bottom: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: 5rem;
+}
+
+.editorial-prose h3 {
+  font-family: var(--font-serif);
+  font-size: 1.275rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin-top: 1.9rem;
+  margin-bottom: 0.65rem;
+  scroll-margin-top: 5rem;
+}
+
+.editorial-prose h4 {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.editorial-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+  transition: text-decoration-color 150ms ease, color 150ms ease;
+}
+
+.editorial-prose a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.editorial-prose ul,
+.editorial-prose ol {
+  margin-bottom: 1.35em;
+  padding-left: 1.4rem;
+}
+
+.editorial-prose ul {
+  list-style-type: disc;
+}
+
+.editorial-prose ol {
+  list-style-type: decimal;
+}
+
+.editorial-prose li {
+  margin-bottom: 0.45em;
+}
+
+.editorial-prose li > p {
+  margin-bottom: 0.45em;
+}
+
+.editorial-prose blockquote {
+  margin: 1.75rem 0;
+  padding: 0.15rem 0 0.15rem 1.25rem;
+  border-left: 2px solid var(--rule-strong);
+  color: var(--muted);
+  font-style: italic;
+}
+
+.editorial-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.editorial-prose hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 2.5rem 0;
+}
+
+.editorial-prose strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.editorial-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  background-color: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 0.25rem;
+  padding: 0.1rem 0.35rem;
+  color: var(--ink);
+}
+
+/* Shiki dual-theme code blocks */
+.editorial-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.65;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 0.375rem;
+  padding: 1rem 1.15rem;
+  margin: 1.6rem 0;
+  background-color: var(--surface) !important;
+}
+
+.editorial-prose pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+.shiki,
+.shiki span {
+  color: var(--shiki-light) !important;
+  background-color: transparent !important;
+}
+
+.dark .shiki,
+.dark .shiki span {
+  color: var(--shiki-dark) !important;
+  background-color: transparent !important;
+}
+
+/* Tables */
+.editorial-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.75rem 0;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.editorial-prose th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1.5px solid var(--rule-strong);
+}
+
+.editorial-prose td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+/* KaTeX math display */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.65rem 0;
+  margin: 1.35rem 0 !important;
+}
+
+.katex {
+  font-size: 1.03em;
+}
+
+/* Print stylesheet for research papers */
+@media print {
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
 }
