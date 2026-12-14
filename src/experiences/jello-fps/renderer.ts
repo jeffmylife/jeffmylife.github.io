@@ -1,4 +1,4 @@
-import { floatsPerVertex, Phase, S, Sound, T } from "./abi.mjs";
+import { floatsPerVertex, Hazard, Phase, S, Sound, T } from "./abi.mjs";
 import { makeDecals } from "./decals";
 import type { Simulation } from "./engine";
 import { gel, room, vertex } from "./shaders";
@@ -56,6 +56,8 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       texel: loc("texel"),
       effects: loc("effects"),
       instrument: loc("instrument"),
+      storm: loc("storm"),
+      flash: loc("flash"),
       dark: loc("dark"),
       bodies: loc("bodies[0]"),
     };
@@ -160,6 +162,7 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       glowW = 0,
       glowH = 0;
     let night = false;
+    let warmupTime = 0;
     function resize() {
       width = gl.drawingBufferWidth;
       height = gl.drawingBufferHeight;
@@ -198,8 +201,12 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       gl.uniform3f(p.forward, sin * cp, sp, -cos * cp);
       gl.uniform4f(p.lens, fx, fy, shiftX, shiftY);
       gl.uniform1i(p.dark, Number(night));
-      gl.uniform4f(p.effects, s[S.time], focus, s[S.kick] * (reduced ? 0.32 : 1), s[S.damage]);
+      gl.uniform4f(p.effects, s[S.time] + warmupTime, focus, s[S.kick] * (reduced ? 0.32 : 1), s[S.damage]);
       gl.uniform4f(p.instrument, sway, rise, s[S.seal], sealFlash);
+      gl.uniform4f(p.storm, s[S.markX], s[S.markZ], s[S.radius], s[S.hazard]);
+      const time = s[S.clock];
+      const arc = s[S.hazard] === Hazard.discharge ? Math.max(0, time / 0.58) : 0;
+      gl.uniform4f(p.flash, time / Math.max(0.01, s[S.duration]), arc, s[S.danger], reduced ? 0 : 1);
     }
     function bindPass(p: ReturnType<typeof pipeline>, vao: WebGLVertexArrayObject, pass: number) {
       gl.useProgram(p.program);
@@ -248,21 +255,23 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
         gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, sim.indices, 0, s[S.end]);
       }
       const menu = s[S.phase] === Phase.gallery;
+      if (menu) warmupTime = 0;
+      else if (!s[S.shots] && !reduced) warmupTime += dt;
       const aspect = width / height;
       fy = menu
         ? portrait
           ? Math.min(1.24, aspect * 1.92)
           : Math.min(1.86, 1.13 * aspect)
-        : 1.49 + focus * 0.16;
+        : Math.min(1.49, Math.max(0.76, aspect * 1.56)) * (1 + focus * 0.107);
       fx = fy / aspect;
       shiftX = menu && !portrait ? 0.365 : 0;
       shiftY = menu && portrait ? 0.48 : 0;
       prepare(architecture, reduced);
       prepare(liquid, reduced);
       for (let i = 0, j = 0; i < sim.targets.length; i += T.length, j += 4) {
-        bodies[j] = sim.targets[i + T.x];
-        bodies[j + 1] = sim.targets[i + T.y];
-        bodies[j + 2] = sim.targets[i + T.z];
+        bodies[j] = sim.targets[i + T.coreX];
+        bodies[j + 1] = sim.targets[i + T.coreY];
+        bodies[j + 2] = sim.targets[i + T.coreZ];
         bodies[j + 3] = sim.targets[i + T.radius];
       }
       gl.uniform4fv(liquid.bodies, bodies);

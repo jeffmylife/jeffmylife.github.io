@@ -7,11 +7,15 @@ const soft = @import("soft.zig");
 const Ray = @import("hit.zig").Ray;
 const fx = @import("effects.zig");
 const mesh = @import("mesh.zig");
+const storm = @import("storm.zig");
 
 pub const capacity = 12;
+pub const crown_hp = 42;
+pub const critical_radius = 0.405;
 const final_wave = 5;
 const seal_delay = 2.6;
 const focus_seconds = 3.0;
+const focus_rate = 0.24;
 const blast = 5.5;
 pub const Phase = enum(u8) { gallery, playing, breached, clear };
 pub const Event = struct {
@@ -24,6 +28,13 @@ pub const Event = struct {
     pub const wave = 64;
     pub const jump = 128;
     pub const focus = 256;
+    pub const core = 512;
+    pub const warning = 1024;
+    pub const impact = 2048;
+    pub const dodge = 4096;
+    pub const sweep = 8192;
+    pub const crown = 16384;
+    pub const armor = 32768;
 };
 
 pub const Target = struct {
@@ -37,6 +48,16 @@ pub const Target = struct {
     phase: f32 = 0,
     lane: f32 = 0,
     anchor: Vec = .{},
+    age: f32 = 0,
+
+    pub fn core(self: *const Target) Vec {
+        const center = self.body.center;
+        if (self.color != 0) return center;
+        // The armored carrier's core travels through its gel. This position
+        // is published with the target so the shader and hit test agree.
+        const a = self.age * 2.14;
+        return center.add(v(0.53 * @sin(a), 0.37 * @sin(1.74 * a), 0.17 * @cos(a)).mul(self.body.radius));
+    }
 
     fn spawn(t: *Target, pos: Vec, color: u8, radius: f32, hp: u8, speed: f32, yaw: f32, pitch: f32) void {
         t.active = true;
@@ -45,6 +66,7 @@ pub const Target = struct {
         t.speed = speed;
         t.seal = 0;
         t.flash = 0;
+        t.age = 0;
         t.lane = pos.x;
         t.phase = yaw * 5;
         t.anchor = pos;
@@ -71,15 +93,29 @@ pub const Target = struct {
             return;
         }
         // Steering is an acceleration, so hits can knock a runner off course.
-        const progress = m.clamp((body.center.z + 4) / 14, 0, 1);
-        const sway: f32 = if (t.color == 2) 1.85 else 0.72;
-        const x = (1 - 0.88 * progress) * (t.lane + sway * @sin(time * 1.9 + t.phase));
+        t.age += soft.dt;
+        const p = body.center;
+        const boss = t.color == 0;
+        const skater = t.color == 2;
+        const airborne = t.color == 3;
+        // Stay in the entrance channel until clear of the pylons. Beyond
+        // them the skaters cut across, while the fliers bank above the deck.
+        const progress = m.clamp((p.z + 0.8) / 9, 0, 1);
+        const a = t.age * (if (skater) @as(f32, 3.15) else 1.93) + t.phase;
+        const sway: f32 = if (boss) 0.82 else if (skater) 1.38 else 0.94;
+        const x = t.lane * (1 - progress * (if (skater) @as(f32, 1.25) else 0.63)) +
+            (sway + progress * 1.56) * @sin(a);
+        const altitude = if (boss) 3.45 + @sin(a) * 1.02 else 3.22 + 1.46 * @sin(a * 1.3);
+        const z_speed = if (skater) t.speed * (1.0 + 0.55 * @cos(a)) else t.speed;
         const accel = v(
-            m.clamp((x - body.center.x) * 7 - body.speed.x * 3.2, -13, 13),
-            -arena.gravity,
-            m.clamp((t.speed - body.speed.z) * 2.9, -15, 15),
+            m.clamp((x - p.x) * 14 - body.speed.x * 4.5, -23, 23),
+            if (airborne or boss)
+                (altitude + arena.floor(p.x) - p.y) * 17 - 4.1 * body.speed.y
+            else
+                -arena.gravity,
+            m.clamp((z_speed - body.speed.z) * 4.2, -22, 22),
         );
-        body.integrate(accel, 5.15 + 1.68 * @sin(time * 2.1 + t.phase));
+        body.integrate(accel, if (airborne or boss) 0 else if (skater) 3.6 else 5.44 + 1.67 * @sin(a));
     }
 };
 
@@ -111,6 +147,15 @@ pub const Game = struct {
     alert: f32 = 0,
     last_points: u32 = 0,
     kills: u8 = 0,
+    storm: storm.Storm = .{},
+    critical: f32 = 0,
+    cores: u16 = 0,
+    shots: u16 = 0,
+    hits: u16 = 0,
+    dodges: u16 = 0,
+    evade_time: f32 = 0,
+    last_damage: u8 = 0,
+    deflected: f32 = 0,
 
     pub fn reset(self: *Game, gallery: bool) void {
         self.* = .{ .targets = self.targets };
@@ -124,29 +169,52 @@ pub const Game = struct {
             self.targets[2].spawn(v(-2.55, 2.75, -1.87), 3, 0.87, 4, 0, 0.42, -0.41);
             return;
         }
-        self.targets[0].spawn(v(0, 1.5, -1.5), 1, 0.95, 3, 1.16, 0.44, -0.23);
-        self.targets[1].spawn(v(-4.4, 2.3, -5.25), 2, 0.79, 2, 1.65, -0.58, 0.31);
-        self.targets[2].spawn(v(4.9, 1.9, -7.75), 3, 1.08, 4, 1.12, 0.63, -0.19);
+        self.targets[0].spawn(v(0, 1.5, -1.5), 1, 0.95, 4, 1.42, 0.44, -0.23);
+        self.targets[1].spawn(v(-6.65, 2.72, -2.54), 2, 0.77, 3, 1.59, -0.58, 0.31);
+        self.targets[2].spawn(v(6.32, 3.42, -4.16), 3, 0.99, 6, 1.4, 0.63, -0.19);
         self.remaining = 2;
-        self.next = 3;
+        self.next = 4.1;
     }
 
     fn spawn(self: *Game) void {
         for (self.targets) |*t| {
             if (t.active) continue;
             const w = num(self.wave);
+            const index = waveSize(self.wave) - self.remaining;
+            // Alternating sides in volleys, with an occasional middle runner.
+            const lanes = [_]f32{ -1, 1, 0, 1, -1, 0, -1, 1, 0, 1 };
+            const side = lanes[(index + self.wave) % lanes.len];
+            const boss = self.wave == final_wave and index == 0;
             const roll = self.rng.random();
-            const kind: u8 = if (roll < 0.34) 2 else if (roll < 0.6) 3 else 1;
-            const base = 1.06 + w * 0.39;
-            const speed = base * @as(f32, if (kind == 2) 1.42 else if (kind == 3) 0.86 else 1);
-            const r: f32 = if (kind == 2) 0.69 else if (kind == 3) 1.12 else 0.9;
-            const x = self.rng.signed() * 6.8;
-            const pos = v(x, r + 0.55 + 1.6 * self.rng.random(), arena.intake + r + 0.8);
-            t.spawn(pos, kind, r, if (kind == 2) 2 else if (kind == 3) 5 else 3, speed, self.rng.signed(), self.rng.signed() * 0.43);
+            const kind: u8 = if (boss) 0 else if (roll < 0.37) 2 else if (roll < 0.66) 3 else 1;
+            const base = 1.52 + w * 0.47;
+            const speed = if (boss) 1.37 else base * @as(f32, if (kind == 2) 1.36 else if (kind == 3) 0.92 else 1);
+            const r: f32 = switch (kind) {
+                0 => 1.66,
+                2 => 0.69,
+                3 => 1.0,
+                else => 0.9,
+            };
+            const hp: u8 = switch (kind) {
+                0 => crown_hp,
+                2 => 3,
+                3 => 6,
+                else => 4,
+            };
+            const x = if (boss) 0 else side * 7.25 + self.rng.signed() * 0.5;
+            const y = arena.floor(x) + r + 0.54 + 1.51 * self.rng.random();
+            const pos = v(x, y, arena.intake + r + 0.9);
+            t.spawn(pos, kind, r, hp, speed, self.rng.signed(), self.rng.signed() * 0.43);
+            if (boss) self.event |= Event.crown;
             self.remaining -= 1;
-            self.next = (2.3 - w * 0.32) * (0.83 + self.rng.random() * 0.34);
+            const group: u8 = if (self.wave < 3) 2 else if (self.wave < 5) 3 else 4;
+            self.next = if ((index + 1) % group == 0) 3.54 - w * 0.25 else 0.76 - w * 0.076;
             return;
         }
+    }
+
+    fn waveSize(wave: u8) u8 {
+        return 2 + 3 * wave;
     }
 
     fn removed(self: *Game, t: *Target, reward: u32) void {
@@ -154,7 +222,7 @@ pub const Game = struct {
         self.kills += 1;
         self.streak = @min(5, self.streak + 1);
         self.streak_time = 2.75;
-        self.last_points = reward * self.streak;
+        self.last_points = (if (t.color == 0) @as(u32, 900) else reward) * self.streak;
         self.score += self.last_points;
         self.alert = 0.72;
         self.hitstop = 0.048;
@@ -164,16 +232,24 @@ pub const Game = struct {
 
     fn shatter(self: *Game, t: *Target) void {
         const origin = t.body.center;
-        self.removed(t, 175);
+        if (t.color == 0 and t.hp > 7) {
+            // The Crown sheds a glass layer. A single seal can't end the fight.
+            t.hp -= 7;
+            t.seal = 0;
+            self.event |= Event.glass;
+            fx.burst(origin, .{}, 32, 4, 2.1);
+        } else {
+            self.removed(t, 175);
+        }
         fx.shockwave(origin, blast, &self.player);
         for (self.targets) |*other| {
-            if (!other.active or other.seal > 0) continue;
+            if (other == t or !other.active or other.seal > 0) continue;
             const d = other.body.center.sub(origin);
             if (d.length2() > blast * blast) continue;
             const normal = d.unit();
             other.body.punch(other.body.center.sub(normal.mul(other.body.radius)), normal.mul(29));
             other.flash = 1;
-            other.hp -|= 3;
+            other.hp -|= 4;
             if (other.hp == 0) self.removed(other, 125);
         }
     }
@@ -199,6 +275,7 @@ pub const Game = struct {
     }
 
     fn fire(self: *Game, seal: bool) void {
+        self.shots +|= 1;
         const eye = self.player.eye;
         const aim = self.player.forward();
         var ray = Ray{ .origin = eye, .direction = aim, .distance = 80 };
@@ -207,30 +284,52 @@ pub const Game = struct {
         const at = ray.point();
         fx.bolt(at, seal);
         if (seal) self.seal_timer = seal_delay;
-        self.pulse_delay = if (seal) 0.2 else 0.145;
+        self.pulse_delay = if (seal) 0.2 else 0.169;
         self.kick = 1;
         self.event |= if (seal) @as(u16, Event.seal) else Event.pulse;
         const t = closest orelse {
+            self.streak = 0;
             if (hit_deck) fx.burst(at, aim.mul(-1.6), 5, 7, 0.28);
             return;
         };
+        self.hits +|= 1;
         self.aim_hit = 1;
         self.event |= Event.hit;
         t.flash = 1;
         if (seal) {
             t.seal = 2.15;
-            t.body.center.y = @max(t.body.center.y, 1.36 * t.body.radius);
+            t.body.center.y = @max(t.body.center.y, arena.floor(t.body.center.x) + 1.36 * t.body.radius);
             fx.burst(at, aim.mul(-1), 16, 4, 0.6);
         } else if (t.seal > 0) {
             self.shatter(t);
         } else {
-            t.body.punch(at, aim.mul(26));
-            t.hp -= 1;
+            // Test only after the shell intersection, so cover and foreground
+            // targets still block the core. Match the luminous inner volume.
+            const delta = t.core().sub(eye);
+            const radius = t.body.radius * critical_radius;
+            const core = delta.sub(aim.mul(@max(0, aim.dot(delta)))).length2() <= radius * radius;
+            if (core) {
+                self.critical = 0.37;
+                self.cores +|= 1;
+                self.focus = @min(1, self.focus + (if (self.focusing) @as(f32, 0.022) else 0.065));
+                self.event |= Event.core;
+                self.deflected = 0;
+            } else if (t.color == 0) {
+                t.body.punch(at, aim.mul(10));
+                t.flash = 0.21;
+                self.critical = 0;
+                self.deflected = 0.48;
+                self.event |= Event.armor;
+                fx.burst(at, aim.mul(-3.8), 9, 7, 0.65);
+                return;
+            }
+            t.body.punch(at, aim.mul(if (core) 28 else 22));
+            t.hp -|= if (core) @as(u8, 3) else 1;
             self.hitstop = 0.019;
             if (t.hp == 0) {
-                self.removed(t, 100);
+                self.removed(t, if (core) 165 else 100);
             } else {
-                fx.burst(at, aim.mul(-2.4), 9, num(t.color), 0.54);
+                fx.burst(at, aim.mul(-2.4), if (core) 14 else 8, num(t.color), 0.54);
             }
         }
     }
@@ -254,6 +353,75 @@ pub const Game = struct {
         }
     }
 
+    fn damageGate(self: *Game, cause: u8, amount: u8) void {
+        self.integrity -|= amount;
+        self.last_damage = cause;
+        self.damage = 1;
+        self.streak = 0;
+        self.event |= Event.breach;
+        if (self.integrity == 0) self.phase = .breached;
+    }
+
+    // The player jumps in real time, even when the storm is slowed. Account
+    // for the remaining focus charge and the brief pause on a hit.
+    fn secondsUntil(self: *const Game, duration: f32) f32 {
+        const slow = if (self.focusing) @min(self.focus * focus_seconds, duration / focus_rate) else 0;
+        return self.hitstop + duration + slow * (1 - focus_rate);
+    }
+
+    pub fn arrival(self: *const Game) f32 {
+        const hazard = &self.storm;
+        if (!hazard.pending()) return -1;
+        if (hazard.phase == .mark) return self.secondsUntil(hazard.clock);
+        const start = @max(0, hazard.clock);
+        const z = self.player.eye.z;
+        const speed = self.player.velocity.z;
+        if (@abs(speed) < 0.1)
+            return self.secondsUntil(start + (z - hazard.point.z) / hazard.pace);
+        // Find where the player and wave meet, including a change in speed
+        // when focus expires or the player reaches either end of the deck.
+        var low: f32 = start;
+        var high = start + (arena.back_limit - hazard.point.z) / hazard.pace;
+        for (0..10) |_| {
+            const mid = (low + high) * 0.5;
+            const predicted = m.clamp(z + speed * self.secondsUntil(mid), arena.front_limit, arena.back_limit);
+            if (predicted > hazard.point.z + hazard.pace * (mid - start)) low = mid else high = mid;
+        }
+        return self.secondsUntil(high);
+    }
+
+    fn weather(self: *Game) void {
+        const result = self.storm.tick(self.wave, self.player.eye);
+        switch (result) {
+            .none => return,
+            .warning => {
+                self.event |= if (self.storm.phase == .mark) @as(u16, Event.warning) else Event.sweep;
+                return;
+            },
+            .hit => self.damageGate(if (self.storm.phase == .sweep) 2 else 1, 1),
+            .evade => {
+                self.dodges +|= 1;
+                self.evade_time = 0.72;
+                self.focus = @min(1, self.focus + 0.28);
+                self.event |= Event.dodge;
+            },
+        }
+        if (self.storm.phase != .discharge) return;
+        self.event |= Event.impact;
+        const point = self.storm.point;
+        fx.burst(point, v(0, 3.5, 0), 38, 7, 1.32);
+        if (self.integrity == 0) return;
+        // The marked column also fries payloads. Lead a group into it.
+        for (self.targets) |*t| {
+            if (!t.active) continue;
+            const d = t.body.center.sub(point);
+            if (d.x * d.x + d.z * d.z > storm.radius * storm.radius) continue;
+            t.hp -|= 8;
+            t.flash = 1;
+            if (t.hp == 0) self.removed(t, 225);
+        }
+    }
+
     fn tick(self: *Game) void {
         self.time += soft.dt;
         if (self.phase == .gallery) {
@@ -265,7 +433,8 @@ pub const Game = struct {
             self.intermission -= soft.dt;
             if (self.intermission <= 0) {
                 self.wave += 1;
-                self.remaining = 3 + 2 * self.wave;
+                self.remaining = waveSize(self.wave);
+                self.storm = .{ .clock = if (self.wave == 2) 2.25 else 1.3 };
                 self.event |= Event.wave;
                 self.next = 0;
             }
@@ -273,13 +442,19 @@ pub const Game = struct {
         }
         self.next -= soft.dt;
         if (self.remaining > 0 and self.next <= 0) self.spawn();
+        self.weather();
+        if (self.phase == .breached) return;
         self.contacts();
         var active: usize = 0;
         for (self.targets) |*t| {
             if (!t.active) continue;
             if (t.seal > 0) {
                 t.flash = @max(0, t.flash - soft.dt * 4);
-                if (t.seal <= soft.dt) {
+                if (t.seal <= soft.dt and t.color == 0) {
+                    t.seal = 0;
+                    active += 1;
+                    continue;
+                } else if (t.seal <= soft.dt) {
                     self.removed(t, 75);
                     continue;
                 }
@@ -288,21 +463,16 @@ pub const Game = struct {
                 t.tick(self.time, false);
                 if (t.body.center.z >= arena.gate) {
                     t.active = false;
-                    self.integrity -= 1;
-                    self.damage = 1;
-                    self.streak = 0;
-                    self.event |= Event.breach;
+                    self.damageGate(if (t.color == 0) 3 else 0, if (t.color == 0) 5 else 1);
                     fx.burst(t.body.center, .{}, 26, num(t.color), 1);
-                    if (self.integrity == 0) {
-                        self.phase = .breached;
-                        return;
-                    }
+                    if (self.phase == .breached) return;
                     continue;
                 }
             }
             active += 1;
         }
-        if (active == 0 and self.remaining == 0) {
+        if (active == 0 and self.remaining == 0 and !self.storm.pending() and self.storm.phase != .discharge) {
+            self.storm = .{};
             if (self.wave == final_wave) {
                 self.phase = .clear;
             } else {
@@ -320,12 +490,18 @@ pub const Game = struct {
             self.player.yaw = @mod(self.player.yaw + yaw + 3.14159265, 6.2831853) - 3.14159265;
             self.player.pitch = m.clamp(self.player.pitch + pitch, -1.49, 1.49);
             const jump = buttons & 8 != 0;
-            if (jump and self.player.eye.y <= arena.eye_height) self.event |= Event.jump;
+            if (jump and self.player.grounded()) self.event |= Event.jump;
             self.player.move(dt, x, z, jump);
+            // Free look, movement and jumping on entry. The first trigger
+            // pull starts the fixed clock and arms all five waves.
+            if (buttons & 16 != 0 and buttons & 3 == 0 and self.shots == 0) return;
             self.seal_timer = @max(0, self.seal_timer - dt);
             self.pulse_delay = @max(0, self.pulse_delay - dt);
             self.kick = @max(0, self.kick - dt * 7.4);
             self.aim_hit = @max(0, self.aim_hit - dt * 6);
+            self.critical = @max(0, self.critical - dt);
+            self.deflected = @max(0, self.deflected - dt);
+            self.evade_time = @max(0, self.evade_time - dt);
             self.damage = @max(0, self.damage - dt * 1.9);
             self.alert = @max(0, self.alert - dt);
             self.streak_time = @max(0, self.streak_time - dt);
@@ -346,7 +522,7 @@ pub const Game = struct {
             const stop = @min(self.hitstop, dt);
             self.hitstop -= stop;
             dt -= stop;
-            if (focus) dt *= 0.24;
+            if (focus) dt *= focus_rate;
         } else dt *= 0.62;
         self.accumulator += dt;
         while (self.accumulator >= soft.dt) {

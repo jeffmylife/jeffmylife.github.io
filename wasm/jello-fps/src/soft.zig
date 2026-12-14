@@ -168,7 +168,7 @@ pub const Body = struct {
         for (&self.p, &self.velocity) |*p, *s| {
             const vel = s.add(delta);
             p.* = p.add(vel.mul(dt));
-            if (p.y <= 0) floor = true;
+            if (p.y <= arena.floor(p.x)) floor = true;
         }
         self.solve();
         self.solve();

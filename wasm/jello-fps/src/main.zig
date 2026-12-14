@@ -6,12 +6,15 @@ const mesh = @import("mesh.zig");
 const fx = @import("effects.zig");
 const game = @import("game.zig");
 const gallery = @import("gallery.zig");
+const storm = @import("storm.zig");
 
 var pool: [game.capacity]game.Target = undefined;
 var world: game.Game = .{ .targets = &pool };
-const dynamic_capacity = game.capacity * mesh.vertex_count + fx.capacity * 12 + 512;
+// Shadow quads, two shatter rings, one strike with eight filaments, the
+// Crown's segmented hoops and tracer all fit inside the extra 2,048 vertices.
+const dynamic_capacity = game.capacity * mesh.vertex_count + fx.capacity * 12 + 2048;
 var vertices: [dynamic_capacity]mesh.Vertex = undefined;
-var indices: [game.capacity * mesh.faces.len * 3 + fx.capacity * 60 + 1024]u16 = undefined;
+var indices: [game.capacity * mesh.faces.len * 3 + fx.capacity * 60 + 3072]u16 = undefined;
 var stream = mesh.Stream{ .vertices = &vertices, .indices = &indices };
 
 // Shared ABI. Keep this layout in sync with abi.mjs. Floats avoid type
@@ -48,23 +51,47 @@ const State = extern struct {
     solids_end: f32,
     end: f32,
     exhausted: f32,
+    critical: f32,
+    cores: f32,
+    shots: f32,
+    hits: f32,
+    dodges: f32,
+    evade_time: f32,
+    last_damage: f32,
+    hazard: f32,
+    danger: f32,
+    mark_x: f32,
+    mark_z: f32,
+    clock: f32,
+    duration: f32,
+    radius: f32,
+    arrival: f32,
+    crown: f32,
+    deflected: f32,
 };
 var state: State = undefined;
-const Info = extern struct { center: m.Vec, radius: f32, hp: f32, seal: f32, color: f32, speed: m.Vec };
+const Info = extern struct { center: m.Vec, radius: f32, hp: f32, seal: f32, color: f32, speed: m.Vec, core: m.Vec = .{} };
 var targets: [game.capacity]Info = undefined;
 
 fn publish() void {
     const player = &world.player;
+    const arrival = world.arrival();
+    const danger = if (world.storm.phase == .sweep)
+        arrival >= 0 and player.feetAfter(arrival) < storm.clearance
+    else
+        world.storm.unsafe(player.eye);
     var live: usize = 0;
     var active: usize = 0;
+    var crown: f32 = 0;
     for (world.targets, &targets) |*t, *info| {
         if (!t.active) {
             info.* = .{ .center = .{}, .radius = 0, .hp = 0, .seal = 0, .color = 0, .speed = .{} };
             continue;
         }
         active += 1;
+        if (t.color == 0) crown = m.num(t.hp) / game.crown_hp;
         if (t.seal == 0) live += 1;
-        info.* = .{ .center = t.body.center, .radius = t.body.radius, .hp = m.num(t.hp), .seal = t.seal, .color = m.num(t.color), .speed = t.body.speed };
+        info.* = .{ .center = t.body.center, .radius = t.body.radius, .hp = m.num(t.hp), .seal = t.seal, .color = m.num(t.color), .speed = t.body.speed, .core = t.core() };
     }
     state = .{
         .eye = player.eye,
@@ -97,6 +124,23 @@ fn publish() void {
         .solids_end = 0,
         .end = 0,
         .exhausted = @floatFromInt(@intFromBool(world.exhausted)),
+        .critical = world.critical,
+        .cores = m.num(world.cores),
+        .shots = m.num(world.shots),
+        .hits = m.num(world.hits),
+        .dodges = m.num(world.dodges),
+        .evade_time = world.evade_time,
+        .last_damage = m.num(world.last_damage),
+        .hazard = m.num(@intFromEnum(world.storm.phase)),
+        .danger = @floatFromInt(@intFromBool(danger)),
+        .mark_x = world.storm.point.x,
+        .mark_z = world.storm.point.z,
+        .clock = world.storm.clock,
+        .duration = world.storm.duration,
+        .radius = storm.radius,
+        .arrival = arrival,
+        .crown = crown,
+        .deflected = world.deflected,
     };
 }
 
@@ -146,7 +190,13 @@ export fn pack() void {
     state.shadows_end = m.num(stream.end);
     world.pack(&stream);
     state.solids_end = m.num(stream.end);
-    if (world.phase != .gallery) fx.packLight(&stream, &world.player);
+    if (world.phase != .gallery) {
+        fx.packLight(&stream, &world.player);
+        storm.pack(&world.storm, &stream, &world.player, world.time);
+        for (world.targets) |*t| {
+            if (t.active and t.color == 0) storm.crown(&stream, t.body.center, t.body.radius, world.time, state.crown);
+        }
+    }
     state.end = m.num(stream.end);
     state.vertices = m.num(stream.n);
 }

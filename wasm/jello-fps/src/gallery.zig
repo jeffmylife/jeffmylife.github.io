@@ -6,6 +6,7 @@ const mesh = @import("mesh.zig");
 const v = m.v;
 const Vec = m.Vec;
 const num = m.num;
+const roof = @import("rooftop.zig");
 
 pub const Mat = enum(u8) {
     floor = 10,
@@ -43,6 +44,12 @@ pub const Mat = enum(u8) {
     grid_sign,
     district_sign,
     hazard,
+    bank,
+    rail,
+    panelled,
+    tram = 148,
+    glass,
+    headlamp,
 };
 var verts: [24576]mesh.Vertex = undefined;
 var indices: [verts.len / 4 * 6]u16 = undefined;
@@ -118,7 +125,7 @@ fn checkpoint(exit: bool) void {
         box(v(7.75 * s, 1.99, z - 0.54 * d), v(4.93, 4.02, 1.42), .concrete);
         box(v(7.75 * s, 4.04, z - 0.54 * d), v(5, 0.19, 1.7), .steel);
         box(v(8.06 * s, 1.95, front), v(2.8, 3.14, 0.16), .metal);
-        sign(8.06 * s, 1.92, front + 0.091 * d, 1.24 * d, 1.18, if (s * d < 0) .number_one else .emblem);
+        sign(8.06 * s, 2.67, front + 0.091 * d, 0.88 * d, 0.84, if (s * d < 0) .number_one else .emblem);
         for (0..11) |i| {
             box(v(5.99 * s, 0.48 + num(i) * 0.29, front), v(0.97, 0.12, 0.41), .black);
         }
@@ -129,30 +136,18 @@ fn checkpoint(exit: bool) void {
 
 fn side(s: f32) void {
     const x = s * arena.width;
-    box(v(x + s * 0.28, 0.54, -1.5), v(0.56, 1.09, 27), .black);
-    box(v(x + s * 0.21, 1.146, -1.5), v(0.6, 0.13, 27), .steel);
-    box(v(x + s * 0.19, 1.55, -1.5), v(0.092, 0.086, 27), .metal);
-    for (0..6) |i| {
-        const z = -12.75 + 4.5 * num(i);
+    for (0..3) |i| {
+        const z = -12.75 + 9 * num(i);
         const a = x - 0.16 * s;
-        const tint: Mat = if (i == 0) .amber else .mint;
-        box(v(x, 0.52, z), v(0.21, 0.84, 4.21), .slate);
-        box(v(a, 0.33, z), v(0.04, 0.082, 3.31), tint);
-        box(v(x + 0.19 * s, 1.11, z - 2.2), v(0.24, 1.14, 0.15), .metal);
-        for (0..3) |j| {
-            box(v(a, 0.71, z + 1.61 - num(j) * 0.17), v(0.04, 0.28, 0.086), .copper);
-        }
-        if (i % 2 == 0) {
-            box(v(x + 0.75 * s, 1.5, z), v(1.4, 3.06, 2.5), .metal);
-            box(v(x + 0.67 * s, 3.06, z), v(1.61, 0.16, 2.72), .slate);
-            box(v(a, 2.92, z), v(0.05, 0.045, 1.95), .lamp);
-            const mat: Mat = switch (i) {
-                0 => .number_one,
-                2 => .number_two,
-                else => .number_three,
-            };
-            panel(v(x, 1.39, z - 0.93 * s), v(x, 1.39, z + 0.93 * s), v(x, 2.8, z + 0.93 * s), v(x, 2.8, z - 0.93 * s), mat, 1);
-        }
+        box(v(x + 0.75 * s, 2.85, z), v(1.4, 3.06, 2.5), .metal);
+        box(v(x + 0.67 * s, 4.41, z), v(1.61, 0.16, 2.72), .slate);
+        box(v(a, 4.27, z), v(0.05, 0.045, 1.95), .lamp);
+        const mat: Mat = switch (i) {
+            0 => .number_one,
+            1 => .number_two,
+            else => .number_three,
+        };
+        panel(v(a, 2.65, z - 0.93 * s), v(a, 2.65, z + 0.93 * s), v(a, 4.1, z + 0.93 * s), v(a, 4.1, z - 0.93 * s), mat, 1);
     }
 }
 
@@ -169,15 +164,20 @@ fn gate() void {
 
 pub fn build() void {
     stream.reset();
-    const w = arena.width;
+    const w = arena.bank;
     panel(v(-w, 0, arena.back), v(w, 0, arena.back), v(w, 0, arena.intake), v(-w, 0, arena.intake), .floor, 1);
     checkpoint(false);
     checkpoint(true);
     side(-1);
     side(1);
+    for ([_]f32{ -1, 1 }) |s| {
+        roof.bank(s);
+        roof.pylon(s);
+    }
     gate();
     deck_vertices = stream.n;
     @import("city.zig").build();
+    roof.transit();
     room_end = stream.end;
     @import("instrument.zig").build();
 }

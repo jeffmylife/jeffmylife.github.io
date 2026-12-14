@@ -66,6 +66,9 @@ function synthesizer(ctx: AudioContext) {
   const chime = voice("sine"),
     harmonic = voice("sine");
   const cue = voice("triangle");
+  const warning = voice("triangle"),
+    rumble = voice("sine"),
+    ping = voice("sine");
   const hiss = ctx.createBufferSource();
   const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const samples = noise.getChannelData(0);
@@ -115,6 +118,37 @@ function synthesizer(ctx: AudioContext) {
       bass(now, 167, 38, 0.72, 0.34);
     }
     if (events & Sound.jump) cue(now, 112, 292, 0.13, 0.2);
+    if (events & Sound.core) {
+      ping(now, 987 * pitch, 1480 * pitch, 0.17, 0.134);
+      ping(now + 0.044, 1480 * pitch, 1976 * pitch, 0.12, 0.12);
+    }
+    if (events & Sound.armor) {
+      ping(now, 281, 129, 0.28, 0.15);
+      harmonic(now, 1900, 990, 0.09, 0.12);
+    }
+    if (events & Sound.warning) {
+      warning(now, 466, 698, 0.25, 0.2);
+      warning(now + 0.24, 466, 932, 0.29, 0.25);
+      warning(now + 0.51, 698, 1396, 0.22, 0.26);
+    }
+    if (events & Sound.sweep) {
+      warning(now, 117, 440, 0.27, 0.7);
+      warning(now + 0.45, 220, 660, 0.23, 0.63);
+    }
+    if (events & Sound.impact) {
+      rumble(now, 152, 32, 0.91, 0.79);
+      hissLevel.gain.cancelScheduledValues(now);
+      hissLevel.gain.setValueAtTime(0.22, now);
+      hissLevel.gain.exponentialRampToValueAtTime(0.0001, now + 0.49);
+    }
+    if (events & Sound.dodge) {
+      cue(now + 0.025, 740, 1109, 0.16, 0.23);
+      cue(now + 0.16, 1109, 1480, 0.12, 0.27);
+    }
+    if (events & Sound.crown) {
+      rumble(now, 97, 39, 0.78, 1.3);
+      warning(now + 0.22, 147, 110, 0.43, 0.88);
+    }
     if (events & Sound.focus) cue(now, 550, 72, 0.21, 0.43);
     if (events & Sound.breach) {
       cue(now, 204, 82, 0.42, 0.46);

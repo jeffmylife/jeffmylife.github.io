@@ -32,8 +32,26 @@ export const S = {
   solidsEnd: 29,
   end: 30,
   exhausted: 31,
-  length: 32,
+  critical: 32,
+  cores: 33,
+  shots: 34,
+  hits: 35,
+  dodges: 36,
+  evadeTime: 37,
+  lastDamage: 38,
+  hazard: 39,
+  danger: 40,
+  markX: 41,
+  markZ: 42,
+  clock: 43,
+  duration: 44,
+  radius: 45,
+  arrival: 46,
+  crown: 47,
+  deflected: 48,
+  length: 49,
 };
+export const Hazard = { calm: 0, mark: 1, discharge: 2, sweep: 3 };
 export const T = {
   x: 0,
   y: 1,
@@ -45,10 +63,13 @@ export const T = {
   vx: 7,
   vy: 8,
   vz: 9,
-  length: 10,
+  coreX: 10,
+  coreY: 11,
+  coreZ: 12,
+  length: 13,
 };
 export const Phase = { gallery: 0, playing: 1, breached: 2, clear: 3 };
-export const Input = { pulse: 1, seal: 2, focus: 4, jump: 8 };
+export const Input = { pulse: 1, seal: 2, focus: 4, jump: 8, practice: 16 };
 export const Sound = {
   pulse: 1,
   seal: 2,
@@ -59,5 +80,12 @@ export const Sound = {
   wave: 64,
   jump: 128,
   focus: 256,
+  core: 512,
+  warning: 1024,
+  impact: 2048,
+  dodge: 4096,
+  sweep: 8192,
+  crown: 16384,
+  armor: 32768,
 };
 export const floatsPerVertex = 10;

@@ -1,3 +1,5 @@
+import { floodlights } from "./lighting";
+
 // Camera basis is shared by the room, the reflected scene and the gel.
 // passKind: 0 = planar reflection, 1 = world, 2 = first-person instrument.
 export const vertex = `#version 300 es
@@ -31,6 +33,9 @@ void main() {
     p.z = -p.z;
     projection = vec4(min(1.35, 1.51 * lens.x / lens.y), 1.51, 0., 0.);
   } else {
+    if (material >= 148. && material <= 150.) {
+      pos.x += mod(effects.x * 14. + 21., 145.) - 60.;
+    }
     vec3 relative = pos - eye;
     if (passKind == 0) relative.y = -pos.y - eye.y;
     p = vec3(dot(relative, right), dot(relative, up), dot(relative, forward));
@@ -45,7 +50,7 @@ precision highp int;
 in vec3 pos, norm, data;
 flat in float mat;
 uniform vec3 eye, right, up, forward;
-uniform vec4 effects, instrument;
+uniform vec4 effects, instrument, storm, flash;
 uniform vec2 texel;
 uniform int passKind;
 uniform bool dark;
@@ -79,6 +84,7 @@ export const room =
   common +
   `
 uniform sampler2D reflection, atlas, grain;
+${floodlights}
 const vec3 cyan = vec3(.12,.89,1.);
 const vec3 ember = vec3(1.,.19,.049);
 const vec3 rose = vec3(1.,.075,.295);
@@ -94,6 +100,9 @@ vec3 smog(vec3 ray) {
   vec3 c=mix(horizon,zenith,smoothstep(.19,.9,abs(ray.y)));
   c += vec3(.064,.27,.32)*bank*smoothstep(.12,.96,ray.x);
   c += vec3(.294,.039,.123)*bank*smoothstep(.02,.93,-ray.x*.88-ray.z*.24);
+  float flare=pow(max(0.,dot(ray,normalize(vec3(-.31,.59,-1.)))),8.);
+  c+=vec3(.18,.13,.28)*flare+vec3(.078,.055,.14)*bank;
+  c+=vec3(.23,.36,.57)*flash.y*flash.y*flash.w;
   return c;
 }
 vec3 highrise(vec3 N) {
@@ -117,7 +126,43 @@ vec3 highrise(vec3 N) {
   if(room>.89) tint=mix(tint,vec3(.85,.93,1.),.44);
   metal += tint*windows*(.17+.63*room)*story*girder;
   metal += cyan*.24*stroke(fract(.119*p.x)-.04,.005)*story*step(.58,block);
+  vec3 accent=mix(vec3(.77,.085,.21),vec3(.095,.61,1.),step(.5,block));
+  float rail=stroke(fract(p.y*.095)-.017,.003)*step(.4,block);
+  float edge=stroke(fract(p.x*.063)-.11,.003)*step(.79,block);
+  metal+=accent*(rail*.42+edge*.68);
+  metal+=accent*.09*exp(-abs(pos.y-8.)*.18)*max(0.,N.z);
   return metal;
+}
+// The projection is evaluated on the actual ground, including both banks.
+// Only the last ring shrinks. The outer circle always marks the damage radius.
+vec3 forecast(vec2 p) {
+  if(storm.w==1. || storm.w==2.) {
+    vec2 q=p-storm.xy;
+    float r=length(q);
+    float theta=atan(q.y,q.x);
+    float inside=1.-smoothstep(storm.z-.01,storm.z+.02,r);
+    if(storm.w==2.) {
+      float blast=flash.y*flash.y;
+      float lip=storm.z*(1.-flash.y*flash.y*flash.y);
+      float veins=abs(sin(theta*7.+sin(r*9.+theta*4.)));
+      float web=exp(-veins*10.)*inside;
+      return vec3(.39,.22,.95)*flash.y*(.5+.5*flash.w)*
+        (inside*blast*.29+.45*web+1.17*exp(-abs(r-lip)*8.)+.33/(.3+r*r));
+    }
+    float ticks=step(.53,fract(theta*7.64+.1));
+    float halo=stroke(r-storm.z,.051)+.52*stroke(r-storm.z+.16,.058)*ticks;
+    float countdown=stroke(r-storm.z*flash.x,.042);
+    float hatch=step(.74,fract((p.x+p.y)*2.5))*inside;
+    float lines=halo+countdown*.61+.39*exp(-3.*abs(r-storm.z));
+    vec3 beam=vec3(1.,.054,.234);
+    return beam*(lines+inside*(.12+.09*sin(effects.x*16.))+.096*hatch)+vec3(.24,.16,.18)*halo;
+  } else if(storm.w==3.) {
+    float d=storm.y-p.y;
+    float field=1.-smoothstep(5.74,6.1,abs(p.x));
+    float dash=stroke(fract((d-abs(fract(p.x*.64)-.5)*.36)*1.8)-.5,.094);
+    return vec3(1.,.31,.024)*field*(.48*exp(-abs(d)*2.)+.26*dash*exp(-abs(d)*.95));
+  }
+  return vec3(0.);
 }
 vec3 roadway(vec2 p, float roughness) {
   vec2 joint = abs(fract((p+vec2(1.25,0.))/2.5+.5)-.5)*2.5;
@@ -174,7 +219,41 @@ vec3 wetFloor(vec3 V) {
   vec3 origin=eye+forward*1.7+right*.25;
   vec3 toFloor=pos-origin;
   base+=mix(ember,cyan,instrument.w)*effects.z*effects.z*.67/(1.+dot(toFloor,toFloor));
+  // Contact shadows below the transformer housings and recessed running lights.
+  vec2 plinth=abs(vec2(abs(p.x)-3.9,p.y+(p.x<0.?3.7:6.1)))-vec2(.87,1.2);
+  float occlusion=length(max(plinth,vec2(0.)));
+  base*=1.-.68*exp(-occlusion*2.83);
+  base+=ember*.23*exp(-occlusion*6.);
+  base+=cyan*.78*stroke(abs(p.x)-4.64,.028)*step(.57,fract(p.y*.57));
+  for(int i=0;i<2;i++){
+    float side=float(i*2-1);
+    vec2 local=(p-landing(side).xz)*vec2(.32,.37);
+    float sq=dot(local,local);
+    base+=beamTint(side)*exp(-1.8*sq)*(.094+.18*grit);
+  }
+  base+=forecast(p);
   return base;
+}
+vec3 highDeck(vec3 V) {
+  vec2 p=pos.xz;
+  float x=abs(p.x);
+  float n=texture(grain,p*.33).r;
+  float plateau=step(7.449,x);
+  vec2 q=vec2(x*1.88,p.y*.73);
+  vec2 d=abs(fract(q)-.5);
+  float seam=stroke(max(d.x,d.y)-.49,.012);
+  float vent=stroke(fract((x-.32)*9.)-.5,.26);
+  float panel=step(.32,d.x)*step(.07,d.y);
+  vec3 c=mix(vec3(.105,.157,.22),vec3(.061,.089,.142),plateau);
+  c*=(.55+.54*n)*(1.-.79*seam-.33*panel*vent);
+  c+=cyan*(.14*exp(-.59*abs(x-7.45))+.4*stroke(x-7.28,.016));
+  c+=vec3(.54,.72,.81)*.49*stroke(x-8.68,.046)*step(.4,fract(p.y*.84));
+  float arrow=abs(fract(p.y*.38+.31)-.5);
+  float route=stroke(abs(fract(x*1.9+arrow*2.28)-.5),.14)*step(arrow,.2);
+  c+=cyan*route*step(5.22,x)*step(x,6.96)*(.23+.17*sin(x*5.-effects.x*4.));
+  c+=vec3(.66,.31,.13)*stroke(x-5.14,.059)*step(.26,fract(p.y*1.41));
+  c+=vec3(.13,.48,.6)*pow5(1.-abs(V.y))*.4;
+  return c+forecast(p);
 }
 vec3 screen(int id) {
   int i=id-30;
@@ -222,8 +301,32 @@ void main() {
     color=vec4(grade(wetFloor(V)),1.);
     return;
   }
+  if(id==45) {
+    color=vec4(grade(highDeck(V)),1.);
+    return;
+  }
   vec3 result;
   if(id==28) result=highrise(N);
+  else if(id==46 || id==47) {
+    vec2 q=abs(N.x)>.5 ? pos.zy : pos.xy;
+    float groove=stroke(fract(q.y*6.2)-.5,.083);
+    float slat=step(.61,fract(q.x*1.42))*stroke(fract(q.y*16.7)-.5,.29);
+    float gouge=texture(grain,q*.46).r;
+    result=vec3(.11,.155,.214)*(.74+.44*gouge-.64*groove-.35*slat+.16*N.y);
+    result+=vec3(.44,.092,.018)*exp(-3.8*abs(q.y-.48));
+    result+=cyan*.12*exp(-3.*abs(q.y-3.38));
+  }
+  else if(id==148) result=vec3(.14,.18,.26)*(.87+.72*N.y)+vec3(.19,.053,.036);
+  else if(id==149) {
+    float loc=fract(data.x*6.);
+    float rim=step(.07,loc)*step(loc,.93);
+    float lane=noise(floor(data.xy*6.));
+    vec2 q=vec2(loc-.28-.41*lane,data.y-.36*lane-.12);
+    float passenger=length(vec2(q.x*1.4,q.y));
+    float mask=smoothstep(.105,.16,passenger)*smoothstep(.08,.4,data.y);
+    result=vec3(.039,.051,.093)+mix(vec3(.24,.52,.72),vec3(.88,.54,.28),step(.72,lane))*rim*(.23+.61*mask);
+  }
+  else if(id==150) result=vec3(1.,.14,.22);
   else if(id==29) result=rose*(1.03+.38*sin(4.*effects.x+pos.z));
   else if(id==44) result=mix(vec3(.025,.027,.063),vec3(.93,.34,.07),.69*step(.5,fract(pos.x*1.57-pos.y*1.8)));
   else if(id>=30) result=screen(id);
@@ -356,6 +459,26 @@ vec3 lightbox(vec3 r) {
         +sign*(.73*bar+.26*mask+.31*smoothstep(.82,.95,-r.z));
 }
 void main() {
+  if(mat>=160.) {
+    vec3 plasma = mat==161. ? vec3(.73,.47,1.) : mat==163. ? vec3(1.,.64,.055) :
+                  (mat==162. || mat==164.) ? vec3(1.,.28,.008) : vec3(1.,.042,.18);
+    float dist=abs(2.*data.x-1.);
+    float strength=exp(-dist*dist*5.);
+    if(mat==160. || mat==162.) {
+      float line=stroke(data.y-.27,.014)+.49*stroke(data.y-.34,.006);
+      float scan=step(.68,fract(data.y*46.-effects.x*2.4));
+      float hue=mat==160. ? .62 : 1.;
+      strength=hue*(line+square(1.-data.y)*(.45+.24*scan));
+      if(flash.y>0.) plasma=vec3(.71,.29,1.);
+    } else if(mat==161. || mat==164. || mat==163.) {
+      plasma+=vec3(.46,.81,1.)*pow(strength,5.)*.8;
+    }
+    if(mat==161.) strength*=.31+.47*flash.w;
+    if(mat==162. || mat==164.) strength*=.56;
+    float fade=smoothstep(.27,1.8,length(eye-pos));
+    color=vec4(plasma,strength*data.z*fade);
+    return;
+  }
   int id = int(mat)%10;
   if (id==8) {
     vec2 q = (data.xy-.5)*2.;
@@ -365,7 +488,7 @@ void main() {
     float pool = exp(-dot(d,d)*5.) * smoothstep(-.18,.51,d.y+d.x);
     float caustic = pow(sat(1.-abs(dot(d,d)-.12)),21.)*pool*data.z;
     int tint = int(fract(mat)*10.+.5);
-    vec3 dye = tint==1 ? vec3(1.,.063,.049) : tint==2 ? vec3(.03,1.,.56)
+    vec3 dye = tint==0 ? vec3(1.,.54,.012) : tint==1 ? vec3(1.,.063,.049) : tint==2 ? vec3(.03,1.,.56)
              : tint==3 ? vec3(.26,.16,1.) : vec3(.25,1.,1.);
     vec3 shadow = vec3(.026,.041,.056) + dye * (.74*caustic+.3*pool);
     color = vec4(shadow,alpha*(1.-smoothstep(.64,1.,r)));
@@ -414,11 +537,11 @@ void main() {
     color = vec4(grade(ice),1.);
     return;
   }
-  vec3 pigment=id==1 ? vec3(.94,.019,.051) :
+  vec3 pigment=id==0 ? vec3(.81,.135,.012) : id==1 ? vec3(.94,.019,.051) :
                id==2 ? vec3(.006,.82,.596) : vec3(.25,.099,.94);
-  vec3 light=id==1 ? vec3(1.,.183,.048) :
+  vec3 light=id==0 ? vec3(1.,.49,.012) : id==1 ? vec3(1.,.183,.048) :
              id==2 ? vec3(.017,.94,.866) : vec3(.377,.318,1.);
-  vec3 absorption=id==1 ? vec3(.18,2.34,1.93) :
+  vec3 absorption=id==0 ? vec3(.33,1.48,2.94) : id==1 ? vec3(.18,2.34,1.93) :
                   id==2 ? vec3(3.1,.52,1.06) : vec3(1.46,2.63,.32);
   float thickness=.22+1.38*pow(facing,.79);
   float key=sat(dot(N,normalize(vec3(-.64,.96,.31))));
@@ -432,7 +555,7 @@ void main() {
   jelly+=light*.19*pow(sat(-N.y+.22),4.)*(.32+.74*caustic);
   int slot=int(mat)/10;
   if(slot>0){
-    jelly+=core(bodies[slot-1],V,N,light,flash);
+    jelly+=core(bodies[slot-1],V,N,id==0?vec3(.12,.78,1.):light,flash);
     vec3 q=data-.22*normalize(data)+.071*R;
     vec2 air=bubbles(q,4.51)+bubbles(q*.84+vec3(.4,.8,.5),9.8)*.71;
     jelly*=1.-.64*air.y;
@@ -441,10 +564,24 @@ void main() {
     vec3 cell=abs(fract((q+R*.032)*3.7)-.5);
     float seam=min(min(cell.x,cell.y),cell.z);
     jelly+=light*stroke(seam,.009)*smoothstep(.18,.78,sin(q.y*12.+effects.x))*.138;
+    vec3 centre=(bodies[slot-1].xyz-pos)/bodies[slot-1].w;
+    float radius=length(centre-V*dot(centre,V));
+    float filament=stroke(radius-.405,.012);
+    float twirl=sin(atan(dot(centre,up),dot(centre,right))*6.+effects.x*2.1);
+    jelly+=(.38*light+.33)*filament*smoothstep(-.1,.18,twirl);
+    if(id==0) {
+      float veins=pow(1.-abs(sin(7.*data.y+sin(data.x*9.+effects.x)+3.4*N.z)),7.);
+      jelly+=vec3(1.,.43,.068)*(.46*veins+.18*stroke(seam,.018));
+      float ring=stroke(radius-.405,.025);
+      float well=1.-smoothstep(.25,.42,radius);
+      jelly=mix(jelly,vec3(.016,.065,.104),well*.8);
+      jelly+=vec3(.16,.94,1.)*(ring+.54*well+.61*exp(-5.9*radius));
+      jelly+=vec3(.84,.99,1.)*exp(-radius*radius*65.);
+    }
   } else jelly+=pigment*.39;
   float fresnel=.052+.948*pow5(edge);
   jelly+=glass*(.67+.8*fresnel)+sheen*vec3(.63,.88,1.);
   jelly+=mix(light,vec3(1.),.27)*(.79*fresnel+.47*pow(1.-abs(facing-.18),22.));
-  jelly+=flash*(light*.36+vec3(.33,.27,.25))*(.51+.49*facing);
+  jelly+=flash*(light*.36+vec3(.33,.27,.25))*(.51+.49*facing)*(id==0?.24:.73);
   color=vec4(grade(jelly),1.);
 }`;

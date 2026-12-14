@@ -1,8 +1,11 @@
 import { Input } from "./abi.mjs";
+import { attachGamepad } from "./gamepad";
 
 const action: Record<string, number> = {
   Digit1: Input.pulse,
   Digit2: Input.seal,
+  Numpad1: Input.pulse,
+  Numpad2: Input.seal,
   KeyE: Input.focus,
   ShiftLeft: Input.focus,
   ShiftRight: Input.focus,
@@ -16,6 +19,8 @@ export function attachControls(
   pause: () => void,
   toggleMute: () => void,
   showFallback: () => void,
+  connected: (present: boolean) => void,
+  confirm: () => void,
 ) {
   const options = { signal };
   const keys = new Set<string>();
@@ -39,6 +44,9 @@ export function attachControls(
   let stickX = 0,
     stickY = 0;
   let sensitivity = 1;
+  let horizontal = 0,
+    vertical = 0;
+  const controller = attachGamepad(signal, () => active, connected, pause, confirm);
   const result = { x: 0, z: 0, yaw: 0, pitch: 0, buttons: 0 };
 
   function start(touch: boolean) {
@@ -71,6 +79,7 @@ export function attachControls(
     active = locked = acquiring = false;
     keys.clear();
     dx = dy = mouse = pressed = touchButtons = 0;
+    horizontal = vertical = 0;
     aimId = -1;
     releaseStick();
     if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -222,12 +231,20 @@ export function attachControls(
         button.setPointerCapture(e.pointerId);
         touchButtons |= mask;
         pressed |= mask;
+        // One thumb can track a moving core and hold fire while the other
+        // stays on the movement stick.
+        if (aimId === -1 && (mask === Input.pulse || mask === Input.seal)) {
+          aimId = e.pointerId;
+          ax = e.clientX;
+          ay = e.clientY;
+        }
       },
       options,
     );
     button.addEventListener(
       "lostpointercapture",
-      () => {
+      (e) => {
+        release(e);
         touchButtons &= ~mask;
       },
       options,
@@ -235,19 +252,24 @@ export function attachControls(
   });
 
   function sample(dt: number) {
+    const gamepad = active ? controller() : undefined;
     let held = mouse | touchButtons;
-    if (keys.has("Digit1")) held |= Input.pulse;
-    if (keys.has("Digit2")) held |= Input.seal;
+    if (keys.has("Digit1") || keys.has("Numpad1")) held |= Input.pulse;
+    if (keys.has("Digit2") || keys.has("Numpad2")) held |= Input.seal;
     if (keys.has("KeyE") || keys.has("ShiftLeft") || keys.has("ShiftRight")) held |= Input.focus;
-    result.buttons = held | pressed;
-    result.x = Number(keys.has("KeyD")) - Number(keys.has("KeyA")) + stickX;
-    result.z = Number(keys.has("KeyW")) - Number(keys.has("KeyS")) - stickY;
+    result.buttons = held | pressed | (gamepad?.buttons ?? 0);
+    result.x = Number(keys.has("KeyD")) - Number(keys.has("KeyA")) + stickX + (gamepad?.x ?? 0);
+    result.z = Number(keys.has("KeyW")) - Number(keys.has("KeyS")) - stickY + (gamepad?.z ?? 0);
+    // Brief arrow taps make small corrections. Held arrows accelerate to pan.
+    const h = Number(keys.has("ArrowRight")) - Number(keys.has("ArrowLeft"));
+    const v = Number(keys.has("ArrowUp")) - Number(keys.has("ArrowDown"));
+    horizontal = h * Math.min(1, Math.max(0, h * horizontal) + dt * 3.6);
+    vertical = v * Math.min(1, Math.max(0, v * vertical) + dt * 3.6);
+    const precision = result.buttons & Input.focus ? 0.65 : 1;
     result.yaw =
-      sensitivity *
-      (dx * 0.00215 + dt * 1.65 * (Number(keys.has("ArrowRight")) - Number(keys.has("ArrowLeft"))));
+      sensitivity * (dx * 0.00215 + dt * precision * (0.41 * h + 1.69 * horizontal + (gamepad?.look ?? 0)));
     result.pitch =
-      sensitivity *
-      (-dy * 0.00215 + dt * 1.25 * (Number(keys.has("ArrowUp")) - Number(keys.has("ArrowDown"))));
+      sensitivity * (-dy * 0.00215 + dt * precision * (0.34 * v + 1.15 * vertical + (gamepad?.tilt ?? 0)));
     dx = dy = pressed = 0;
     return result;
   }

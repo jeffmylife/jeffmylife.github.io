@@ -1,4 +1,4 @@
-import { Phase, S, Sound } from "./abi.mjs";
+import { Input, Phase, S, Sound } from "./abi.mjs";
 import { createAudio } from "./audio";
 import { attachControls } from "./controls";
 import { loadEngine } from "./engine";
@@ -8,8 +8,20 @@ import { createRenderer } from "./renderer";
 
 export type Mode = "loading" | "ready" | "playing" | "paused" | "breached" | "clear" | "failed";
 
+export type Run = {
+  score: number;
+  wave: number;
+  kills: number;
+  accuracy: number;
+  cores: number;
+  dodges: number;
+  cause: number;
+};
+
 interface Hooks {
-  change(mode: Mode, score: number, wave: number, kills: number): void;
+  change(mode: Mode, run: Run): void;
+  controller(connected: boolean): void;
+  confirm(): void;
   toggleMute(): void;
   soundtrack(state: TrackState): void;
   fallback(): void;
@@ -35,7 +47,16 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
     hooks.soundtrack(state);
   });
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const controls = attachControls(root, canvas, signal, pause, hooks.toggleMute, hooks.fallback);
+  const controls = attachControls(
+    root,
+    canvas,
+    signal,
+    pause,
+    hooks.toggleMute,
+    hooks.fallback,
+    hooks.controller,
+    hooks.confirm,
+  );
   let mode: Mode = "ready";
   let visible = false,
     portrait = false,
@@ -52,7 +73,15 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
   let muted = false;
   function change(next: Mode) {
     mode = next;
-    hooks.change(mode, s[S.score], s[S.wave], s[S.kills]);
+    hooks.change(mode, {
+      score: s[S.score],
+      wave: s[S.wave],
+      kills: s[S.kills],
+      accuracy: Math.round((100 * s[S.hits]) / Math.max(1, s[S.shots])),
+      cores: s[S.cores],
+      dodges: s[S.dodges],
+      cause: s[S.lastDamage],
+    });
   }
   function pause() {
     audio.pause();
@@ -112,9 +141,11 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
     }
     then = now;
     const input = controls.sample(dt);
+    if (live && mode !== "playing") return; // Controller paused or disconnected.
     if (moving) {
       const start = performance.now();
-      wasm.step(dt, input.x, input.z, input.yaw, input.pitch, input.buttons);
+      const practice = live && !s[S.shots] ? Input.practice : 0;
+      wasm.step(dt, input.x, input.z, input.yaw, input.pitch, input.buttons | practice);
       elapsed += performance.now() - start;
       frames++;
       if (live) audio.play(s[S.event], !!s[S.focusing]);

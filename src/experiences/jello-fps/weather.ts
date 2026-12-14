@@ -1,8 +1,12 @@
+import { floodlights } from "./lighting";
+
 // Rain is generated from the vertex ID. A drop follows the same slanted
 // trajectory in world space even when the camera turns or time dilates.
 export const rainVertex = `#version 300 es
 uniform vec3 eye, right, up, forward;
 uniform vec4 lens, effects;
+uniform vec4 storm, flash;
+${floodlights}
 uniform vec2 texel;
 out vec2 uv;
 out vec4 light;
@@ -23,18 +27,34 @@ void main() {
   int id = gl_VertexID/6;
   vec3 seed = random3(uint(id));
   plume = 0.;
+  if(id<4) {
+    float side = id%2==0 ? -1. : 1.;
+    vec3 a=fixture(side), b=landing(side);
+    vec3 edge=cross(a-b,eye-b);
+    edge=edge*inversesqrt(max(dot(edge,edge),.00001));
+    bool lensGlow=id>1;
+    vec3 p=lensGlow ? a+(right*uv.x+up*(uv.y*2.-1.))*1.47
+                    : mix(a,b,uv.y)+edge*(.35+uv.y*2.72)*uv.x;
+    vec3 d=p-eye;
+    vec3 v=vec3(dot(d,right),dot(d,up),dot(d,forward));
+    gl_Position=vec4(v.xy*lens.xy+lens.zw*v.z,1.0006252*v.z-.1000313,v.z);
+    plume=lensGlow ? -2. : -1.;
+    light=vec4(beamTint(side),smoothstep(1.8,6.6,v.z));
+    return;
+  }
+  id-=4;
   if(id<8){
     // Steam curls up from the two cooling banks and the outer grates.
     plume = float(id+1);
     bool intake = id<2;
     float side = (id%2==0 ? 1. : -1.);
-    vec3 p = intake ? vec3(6.*side,.05,-14.33)
-                    : vec3(8.81*side,.01,float(id/2-1)*8.-9.);
-    p += right*uv.x*(1.2+1.1*uv.y) + vec3(-.64,3.46,0.)*uv.y;
+    vec3 p = intake ? vec3(6.*side,.61,-14.33)
+                    : vec3(8.81*side,1.55,float(id/2-1)*8.-9.);
+    p += right*uv.x*(1.4+1.5*uv.y) + vec3(-.89,3.82,0.)*uv.y;
     vec3 d=p-eye;
     vec3 v=vec3(dot(d,right),dot(d,up),dot(d,forward));
     gl_Position=vec4(v.xy*lens.xy+lens.zw*v.z,1.0006252*v.z-.1000313,v.z);
-    light=vec4(intake ? vec3(1.,.3,.18) : vec3(.23,.66,.89),smoothstep(1.,5.,v.z)*.34);
+    light=vec4(intake ? vec3(1.,.3,.18) : vec3(.23,.66,.89),smoothstep(1.,5.,v.z)*.58);
     return;
   }
   float h = fract(seed.y-effects.x*(.87+.43*seed.z))*14.;
@@ -47,7 +67,12 @@ void main() {
   gl_Position=vec4(v.xy*lens.xy+lens.zw*v.z,1.0006252*v.z-.1000313,v.z);
   float fade = smoothstep(.37,1.6,v.z)*(1.-smoothstep(12.,28.,v.z));
   float heat = smoothstep(5.,14.,-p.z)*(1.-smoothstep(3.,8.,abs(p.x)));
-  light=vec4(mix(vec3(.51,.81,1.),vec3(1.,.52,.4),heat),fade*(.17+.34*seed.y));
+  float side=p.x<0.?-1.:1.;
+  vec2 spot=p.xz-mix(landing(side),fixture(side),clamp(p.y/7.36,0.,1.)).xz;
+  vec3 tint=mix(vec3(.49,.76,1.),vec3(1.,.52,.4),heat);
+  float lit=1.-smoothstep(.7,3.4,length(spot));
+  if(storm.w==1.) tint=mix(tint,vec3(1.,.08,.19),1.-smoothstep(2.,3.8,length(p.xz-storm.xy)));
+  light=vec4(tint+lit*beamTint(side)*.36,fade*(.14+.33*seed.y+.37*lit));
 }`;
 
 export const rain = `#version 300 es
@@ -59,6 +84,22 @@ uniform sampler2D grain;
 uniform vec4 effects;
 out vec4 color;
 void main(){
+  if(plume==-2.) {
+    vec2 q=vec2(uv.x,uv.y*2.-1.);
+    float halo=exp(-dot(q,q)*6.);
+    float line=exp(-dot(q,q*vec2(3.,176.)));
+    color=vec4(light.rgb,light.a*(.46*halo+.35*line));
+    return;
+  }
+  if(plume==-1.) {
+    vec2 q=uv*vec2(.019,.041)+vec2(.00073,-.0023)*effects.x;
+    float vapor=texture(grain,q).r*.59+texture(grain,q*2.71).r*.27+texture(grain,q*7.1).r*.14;
+    float shape=1.-smoothstep(.14,1.,abs(uv.x));
+    float beam=shape*(.15+.69*exp(-uv.y*6.));
+    float start=smoothstep(0.,.024,uv.y);
+    color=vec4(light.rgb,light.a*beam*start*(.55+.86*vapor));
+    return;
+  }
   if(plume>0.){
     vec2 q=uv*vec2(.012,.016)+vec2(plume*.074,-effects.x*.0031);
     float vapor=texture(grain,q).r*.53+texture(grain,q*2.87).r*.29+texture(grain,q*6.8).r*.18;

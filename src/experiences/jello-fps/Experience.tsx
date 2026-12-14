@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@base-ui/react/button";
 import { Slider } from "@base-ui/react/slider";
@@ -13,6 +13,7 @@ import {
   Crosshair,
   Diamond,
   Focus,
+  Gamepad2,
   Keyboard,
   Maximize,
   Minimize,
@@ -26,37 +27,61 @@ import {
   X,
 } from "lucide-react";
 import { Input } from "./abi.mjs";
-import { openGame, type Game, type Mode } from "./game";
+import { openGame, type Game, type Mode, type Run } from "./game";
 import type { TrackState } from "./music";
 import css from "./game.module.css";
 
 const desktop = [
-  ["Move", "W A S D"],
   ["Aim", "Mouse / Arrows"],
-  ["Jump", "Space"],
-  ["Kinetic pulse", "Left click / 1"],
+  ["Fire", "Left click / 1"],
+  ["Move", "W A S D"],
   ["Seal", "Right click / 2"],
+  ["Jump", "Space"],
   ["Hold to slow time", "Shift / E"],
   ["Pause", "Esc / P"],
   ["Mute", "M"],
 ];
 const mobile = [
-  ["Move", "Left stick"],
   ["Aim", "Swipe"],
-  ["Jump", "Up arrow"],
-  ["Kinetic pulse", "Crosshair"],
+  ["Fire", "Hold crosshair"],
+  ["Move", "Left stick"],
   ["Seal", "Diamond"],
+  ["Jump", "Up arrow"],
   ["Slow time", "Hold focus"],
 ];
+const gamepad = [
+  ["Aim", "Right stick"],
+  ["Fire", "RT / R2"],
+  ["Move", "Left stick / D-pad"],
+  ["Seal", "LT / L2"],
+  ["Jump", "A / Cross"],
+  ["Hold to slow time", "LB / L1"],
+  ["Pause or resume", "Start"],
+];
+
+function Bindings({ keys, brief = false }: { keys: string[][]; brief?: boolean }) {
+  return (
+    <dl className={brief ? css.quick : undefined} aria-label="How to play">
+      {(brief ? keys.slice(0, 4) : keys).map(([name, key]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>
+            <kbd>{key}</kbd>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 function Controls({
-  touch,
+  keys,
   sensitivity,
   change,
   volume,
   music,
 }: {
-  touch: boolean;
+  keys: string[][];
   sensitivity: number;
   change(value: number): void;
   volume: number;
@@ -65,18 +90,14 @@ function Controls({
   return (
     <div className={css.guide}>
       <h2>Controls</h2>
-      <dl>
-        {(touch ? mobile : desktop).map(([name, key]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>
-              <kbd>{key}</kbd>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <Bindings keys={keys} />
       <p>
-        Seal a target in glass. Hit the crystal with a pulse to shatter nearby payloads for a chain bonus.
+        Hit the glowing core for triple damage. Seal a blob, then shoot the glass to shatter nearby targets.
+        {keys === mobile && " Drag the fire button to aim as you shoot."}
+      </p>
+      <p>
+        Leave pink circles before lightning strikes. Jump the amber sweep or take a side ramp. Hit the Crown’s
+        moving core or seal it and shoot the glass.
       </p>
       <Slider.Root min={25} max={250} step={5} value={sensitivity} onValueChange={change}>
         <div className={css.sliderLabel}>
@@ -106,7 +127,17 @@ function Controls({
   );
 }
 
-function LiveHUD({ pause, toggle, muted }: { pause(): void; toggle(): void; muted: boolean }) {
+function LiveHUD({
+  pause,
+  toggle,
+  muted,
+  pad,
+}: {
+  pause(): void;
+  toggle(): void;
+  muted: boolean;
+  pad: boolean;
+}) {
   return (
     <div className={css.hud}>
       <div className={css.scoreboard}>
@@ -144,7 +175,7 @@ function LiveHUD({ pause, toggle, muted }: { pause(): void; toggle(): void; mute
         </Button>
         <Button aria-label="Pause game" onClick={pause}>
           <Pause size={16} fill="currentColor" />
-          <span>Esc</span>
+          <span>{pad ? "Start" : "Esc"}</span>
         </Button>
       </div>
       <div className={css.reticle} data-hud="reticle" aria-hidden="true">
@@ -155,9 +186,25 @@ function LiveHUD({ pause, toggle, muted }: { pause(): void; toggle(): void; mute
         <b />
       </div>
       <div className={css.notice} data-hud="message" role="status" />
+      <canvas width={204} height={242} aria-label="Arena radar" className={css.radar} data-hud="radar" />
+      <div className={css.boss} data-hud="boss" hidden>
+        <span>Crown · Hit core</span>
+        <div>
+          <i data-hud="bossMeter" />
+        </div>
+      </div>
+      <div className={css.incoming} data-hud="incoming" hidden>
+        <strong data-hud="order" role="status" />
+        <span data-hud="countdown" />
+        <i data-hud="timer" />
+      </div>
+      <div className={css.lesson} data-hud="lesson" hidden />
       <div className={css.reward}>
         <strong data-hud="points" hidden />
         <span data-hud="streak" hidden />
+      </div>
+      <div className={css.critical} data-hud="critical" hidden>
+        Core ×3
       </div>
       <div className={css.warning} data-hud="danger" hidden>
         <ChevronRight size={36} />
@@ -165,14 +212,14 @@ function LiveHUD({ pause, toggle, muted }: { pause(): void; toggle(): void; mute
       <div className={css.charges}>
         <div>
           <Focus />
-          Focus <kbd>Shift</kbd>
+          Focus <kbd>{pad ? "LB" : "Shift"}</kbd>
           <span>
             <i data-hud="focus" />
           </span>
         </div>
         <div>
           <Diamond />
-          Seal <kbd>2</kbd>
+          Seal <kbd>{pad ? "LT" : "RMB / 2"}</kbd>
           <span>
             <i data-hud="seal" />
           </span>
@@ -227,7 +274,16 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
   const [canExpand, setCanExpand] = useState(false);
   const [fallback, setFallback] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState({ score: 0, wave: 1, kills: 0 });
+  const [result, setResult] = useState<Run>({
+    score: 0,
+    wave: 1,
+    kills: 0,
+    accuracy: 0,
+    cores: 0,
+    dodges: 0,
+    cause: 0,
+  });
+  const [pad, setPad] = useState(false);
   const [best, setBest] = useState(0);
   const preferences = useRef({ muted: false, sensitivity: 100, volume: 55 });
   const toggleMute = useCallback(() => {
@@ -256,6 +312,12 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
     } catch {}
   }
 
+  const confirm = useEffectEvent(() => {
+    if (!fullViewport || mode === "failed" || mode === "loading" || mode === "playing") return;
+    if (settings) setSettings(false);
+    else game.current?.start(mode !== "paused", true);
+  });
+
   useEffect(() => {
     const element = root.current!;
     const controller = new AbortController();
@@ -266,11 +328,12 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
       setMode("failed");
       setSettings(false);
     }
-    function change(next: Mode, score: number, wave: number, kills: number) {
+    function change(next: Mode, run: Run) {
       setMode(next);
       setSettings(false);
       setFallback(false);
-      setResult({ score, wave, kills });
+      setResult(run);
+      const { score } = run;
       if (next === "clear" || next === "breached") {
         setBest((current) => Math.max(current, score));
         try {
@@ -290,6 +353,8 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
     openGame(element, signal, {
       change,
       lost,
+      controller: setPad,
+      confirm: () => confirm(),
       toggleMute,
       soundtrack: setTrack,
       fallback: () => setFallback(true),
@@ -353,6 +418,7 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
   const paused = mode === "paused";
   const failed = mode === "failed";
   const listening = track === "playing" || track === "loading";
+  const bindings = pad ? gamepad : touch ? mobile : desktop;
   function preview() {
     if (muted) toggleMute();
     if (volume === 0) music(55);
@@ -371,9 +437,10 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
       data-full={fullViewport}
       data-mode={mode}
       data-touch={touch}
+      data-controller={pad}
     >
       <canvas key={attempt} tabIndex={-1} aria-label="Soft Breach rooftop arena" />
-      <LiveHUD pause={() => game.current?.pause()} toggle={toggleMute} muted={muted} />
+      <LiveHUD pause={() => game.current?.pause()} toggle={toggleMute} muted={muted} pad={pad} />
       {fallback && live && <div className={css.hint}>Free cursor · Move the mouse or use arrows to aim</div>}
       {!live && (
         <>
@@ -429,7 +496,7 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
             ) : settings ? (
               <>
                 <Controls
-                  touch={touch}
+                  keys={bindings}
                   sensitivity={sensitivity}
                   change={changeSensitivity}
                   volume={volume}
@@ -450,9 +517,9 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                     </div>
                     <Logo />
                     <p className={css.intro}>
-                      Five waves of rogue payloads are closing in. Burst them or seal them in glass before
-                      they reach the Commit Gate.
+                      Defend the Commit Gate for five waves. Hit glowing cores for triple damage.
                     </p>
+                    <Bindings keys={bindings} brief />
                   </>
                 ) : (
                   <>
@@ -466,6 +533,32 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                     <p className={css.summary}>
                       {result.score.toLocaleString("en-US")} points · {result.kills} stopped
                     </p>
+                    {paused ? (
+                      <Bindings keys={bindings} brief />
+                    ) : (
+                      <div className={css.debrief}>
+                        <span>
+                          <b>{result.accuracy}%</b> Accuracy
+                        </span>
+                        <span>
+                          <b>{result.cores}</b> Core hits
+                        </span>
+                        <span>
+                          <b>{result.dodges}</b> Dodges
+                        </span>
+                      </div>
+                    )}
+                    {mode === "breached" && (
+                      <p className={css.reason}>
+                        {result.cause === 1
+                          ? "Lightning hit you. Move outside the pink circle before it closes."
+                          : result.cause === 2
+                            ? "The sweep hit you. Jump or use the high lanes on either side."
+                            : result.cause === 3
+                              ? "The Crown reached the gate. Seal it, then shoot the glass to break its armor."
+                              : "A payload slipped through. Slow time to catch the fast ones."}
+                      </p>
+                    )}
                   </>
                 )}
                 <div className={css.actions}>
@@ -483,14 +576,19 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                         : paused
                           ? "Resume"
                           : "Play again"}
-                    {!touch && fullViewport && (
-                      <kbd>
-                        <CornerDownLeft size={14} />
-                      </kbd>
+                    {pad && fullViewport ? (
+                      <kbd>A</kbd>
+                    ) : (
+                      !touch &&
+                      fullViewport && (
+                        <kbd>
+                          <CornerDownLeft size={14} />
+                        </kbd>
+                      )
                     )}
                   </Button>
                   <Button className={css.secondary} onClick={() => setSettings(true)}>
-                    {touch ? <SlidersHorizontal /> : <Keyboard />}Controls
+                    {pad ? <Gamepad2 /> : touch ? <SlidersHorizontal /> : <Keyboard />}Controls
                   </Button>
                   {paused && (
                     <Button className={css.secondary} onClick={() => game.current?.start(true, touch)}>

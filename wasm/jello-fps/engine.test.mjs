@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { floatsPerVertex, Input, Phase, S, Sound, T } from "../../src/experiences/jello-fps/abi.mjs";
+import { floatsPerVertex, Hazard, Input, Phase, S, Sound, T } from "../../src/experiences/jello-fps/abi.mjs";
 
 const binary = new WebAssembly.Module(
   readFileSync(new URL("../../public/wasm/jello-fps.wasm", import.meta.url)),
@@ -165,19 +165,28 @@ test("extreme repeated impulses, long frames and floor impacts stay finite", () 
   checkFrame();
 });
 
-test("ray misses empty space, hits the visible surface and respects pulse cooldown", () => {
+test("the visible shell, glowing core, empty space and pulse cooldown give distinct outcomes", () => {
   const { g, s, t, tick, checkFrame } = create();
   tick(Input.pulse, Math.PI);
   assert.equal(s[S.event], Sound.pulse);
+  assert.equal(t[T.hp], 4);
+  assert.equal(s[S.hits], 0);
+  g.reset(false);
+  tick(Input.pulse, 0.074);
+  assert.equal(s[S.event], Sound.pulse | Sound.hit);
   assert.equal(t[T.hp], 3);
+  assert.equal(s[S.cores], 0);
   g.reset(false);
   tick(Input.pulse);
-  assert.equal(s[S.event], Sound.pulse | Sound.hit);
-  assert.equal(t[T.hp], 2);
+  assert.equal(s[S.event], Sound.pulse | Sound.hit | Sound.core);
+  assert.equal(t[T.hp], 1);
   tick(Input.pulse);
-  assert.equal(t[T.hp], 2);
-  for (let i = 0; i < 17; i++) tick(Input.pulse);
-  assert.equal(s[S.score], 100);
+  assert.equal(t[T.hp], 1);
+  assert.equal(s[S.shots], 1);
+  for (let i = 0; i < 12; i++) tick(Input.pulse);
+  assert.equal(s[S.score], 165);
+  assert.equal(s[S.hits], 2);
+  assert.equal(s[S.cores], 2);
   assert.equal(s[S.kills], 1);
   assert.equal(t[T.radius], 0);
   checkFrame();
@@ -226,11 +235,58 @@ test("focus dilates the world, leaves movement responsive and recharges after de
   tick(Input.jump);
   assert.ok(s[S.y] > 1.75);
   for (let i = 0; i < 60; i++) g.step(1 / 60, 1, -1, 0, 0, 0);
-  assert.ok(s[S.x] < 10 && s[S.z] < 12 && s[S.y] < 1.73);
+  assert.ok(s[S.x] < 10 && s[S.z] < 12 && Math.abs(s[S.y] - (1.72 + 1.55)) < 0.001);
 });
 
-test("inaction breaches the gate, restart is deterministic, and all five waves are beatable", () => {
-  const { g, s, t, tick, checkFrame } = create();
+test("practice allows looking and moving with no countdown until a trigger is pressed", () => {
+  const { g, s, t } = create();
+  const start = t.slice();
+  for (let i = 0; i < 600; i++) g.step(1 / 60, 1, 0, 0.001, 0, Input.practice);
+  assert.deepEqual(t, start);
+  assert.equal(s[S.time], 0);
+  assert.ok(s[S.yaw] > 0.5 && s[S.x] > 7);
+  g.step(1 / 60, 0, 0, 0, 0, Input.practice | Input.seal);
+  assert.ok(s[S.time] > 0 && s[S.shots] === 1);
+});
+
+test("pylons block the player and the outer banks raise and lower the eye smoothly", () => {
+  const { g, s } = create();
+  const move = (x, z, frames) => {
+    for (let i = 0; i < frames; i++) g.step(1 / 60, x, z, 0, 0, Input.practice);
+  };
+  move(-1, 0, 30);
+  move(0, 1, 115);
+  assert.ok(Math.abs(s[S.z] + 2.2) < 0.02);
+  move(-1, 0, 46);
+  assert.ok(s[S.y] > 3.2);
+  move(0, 1, 30);
+  assert.ok(s[S.z] < -5);
+  move(1, 0, 70);
+  assert.ok(Math.abs(s[S.y] - 1.72) < 0.01);
+});
+
+test("a mark stays at the original position, spends one bar on a hit and rewards a dodge", () => {
+  for (const move of [0, 1]) {
+    const { g, s, tick, checkFrame } = create();
+    for (let i = 0; i < 210 && s[S.hazard] === Hazard.calm; i++) tick();
+    assert.equal(s[S.hazard], Hazard.mark);
+    const x = s[S.markX];
+    for (let i = 0; i < 45; i++) g.step(1 / 60, move, 0, 0, 0, 0);
+    assert.equal(s[S.markX], x);
+    assert.equal(s[S.danger], 1 - move);
+    checkFrame();
+    for (let i = 0; i < 100 && s[S.hazard] === Hazard.mark; i++) tick();
+    assert.equal(s[S.hazard], Hazard.discharge);
+    assert.equal(s[S.dodges], move);
+    assert.ok(s[S.event] & Sound.impact);
+    assert.ok(s[S.event] & (move ? Sound.dodge : Sound.breach));
+    assert.equal(s[S.integrity], 4 + move);
+    checkFrame();
+  }
+});
+
+test("inaction breaches the gate and restart clears the combat state deterministically", () => {
+  const { g, s, t, tick } = create();
   const start = t.slice();
   for (let i = 0; i < 1600 && s[S.phase] === Phase.playing; i++) tick();
   assert.equal(s[S.phase], Phase.breached);
@@ -238,22 +294,172 @@ test("inaction breaches the gate, restart is deterministic, and all five waves a
   g.reset(false);
   assert.deepEqual(t, start);
   assert.equal(s[S.integrity], 5);
-  for (let i = 0; i < 5400 && s[S.phase] === Phase.playing; i++) {
-    let j = 0;
-    while (j < t.length && !t[j + T.radius]) j += T.length;
-    if (j === t.length) {
-      tick();
-    } else {
-      const x = t[j] - s[S.x],
-        y = t[j + 1] - s[S.y],
-        z = t[j + 2] - s[S.z];
-      tick(Input.pulse, Math.atan2(x, -z) - s[S.yaw], Math.atan2(y, Math.hypot(x, z)) - s[S.pitch]);
+  assert.equal(s[S.dodges] + s[S.shots] + s[S.cores] + s[S.time] + s[S.score], 0);
+});
+
+// Closed-loop player using only the exported observations and normal input
+// bits. Prioritize runners. Aiming at a hidden core still hits solid cover.
+function combatFrame({ g, s, t }, move = true) {
+  let nearest = -Infinity,
+    selected = -1;
+  for (let j = 0; j < t.length; j += T.length) {
+    if (!t[j + T.radius]) continue;
+    const priority = t[j + T.z] - (t[j + T.color] === 0 ? 6 : 0);
+    if (priority > nearest) {
+      selected = j;
+      nearest = priority;
     }
-    if (i % 60 === 0) checkFrame();
   }
+  let yaw = s[S.yaw],
+    pitch = s[S.pitch],
+    buttons = 0;
+  if (selected >= 0) {
+    const x = t[selected + T.coreX] - s[S.x],
+      y = t[selected + T.coreY] - s[S.y],
+      z = t[selected + T.coreZ] - s[S.z];
+    yaw = Math.atan2(x, -z);
+    pitch = Math.atan2(y, Math.hypot(x, z));
+    buttons = Input.pulse;
+  }
+  let direction = 0;
+  if (move && s[S.danger]) {
+    if (s[S.hazard] === Hazard.mark && s[S.clock] < s[S.duration] - 0.35) direction = s[S.markX] > 0 ? -1 : 1;
+    if (s[S.hazard] === Hazard.sweep && s[S.arrival] >= 0 && s[S.arrival] < 0.32) buttons |= Input.jump;
+  }
+  g.step(
+    1 / 60,
+    direction * Math.cos(yaw),
+    direction * Math.sin(yaw),
+    yaw - s[S.yaw],
+    pitch - s[S.pitch],
+    buttons,
+  );
+}
+function firstSweep() {
+  const sim = create();
+  for (let i = 0; i < 3600 && sim.s[S.hazard] !== Hazard.sweep; i++) combatFrame(sim);
+  assert.equal(sim.s[S.hazard], Hazard.sweep);
+  assert.equal(sim.s[S.danger], 1);
+  return sim;
+}
+
+test("climbing a side lane clears the sweep without a jump", () => {
+  const { g, s } = firstSweep();
+  const before = s[S.dodges];
+  const side = s[S.x] < 0 ? -1 : 1;
+  for (let i = 0; i < 300 && s[S.arrival] >= 0; i++) {
+    g.step(1 / 60, side * Math.cos(s[S.yaw]), side * Math.sin(s[S.yaw]), 0, 0, 0);
+    assert.equal(s[S.event] & Sound.jump, 0);
+    if (Math.abs(s[S.x]) > 7.45) assert.equal(s[S.danger], 0);
+  }
+  assert.ok(s[S.y] > 3.2);
+  assert.equal(s[S.dodges], before + 1);
+  assert.ok(s[S.event] & Sound.dodge);
+});
+
+test("the jump cue accounts for early jumps, forward movement and focus running out", () => {
+  for (const run of ["early", "forward", "focus"]) {
+    const { g, s } = firstSweep();
+    const focus = run === "focus" ? Input.focus : 0;
+    const speed = run === "forward" ? 1 : 0;
+    const before = s[S.arrival];
+    let jumped = false;
+    for (let i = 0; i < 420 && s[S.arrival] >= 0; i++) {
+      const jump = s[S.arrival] <= 0.45 || (i === 0 && run === "early");
+      g.step(
+        1 / 60,
+        -speed * Math.sin(s[S.yaw]),
+        speed * Math.cos(s[S.yaw]),
+        0,
+        0,
+        focus | (jump ? Input.jump : 0),
+      );
+      if (i === 12) {
+        if (run === "early") {
+          assert.ok(s[S.y] > 2.5);
+          assert.equal(s[S.danger], 1);
+        } else if (run === "focus") assert.ok(s[S.arrival] > before + 1);
+        else assert.ok(s[S.arrival] < before - 0.6);
+      }
+      if (s[S.event] & Sound.jump && i > 0) {
+        jumped = true;
+        assert.equal(s[S.danger], 0);
+      }
+    }
+    assert.ok(jumped);
+    assert.ok(s[S.event] & Sound.dodge);
+  }
+});
+
+test("perfect aim without moving loses to the storm", () => {
+  const sim = create();
+  const { s } = sim;
+  for (let i = 0; i < 5400 && s[S.phase] === Phase.playing; i++) combatFrame(sim, false);
+  assert.ok(s[S.kills] > 10 && s[S.wave] >= 2);
+  assert.equal(s[S.phase], Phase.breached);
+  assert.equal(s[S.dodges], 0);
+  assert.notEqual(s[S.lastDamage], 0);
+});
+
+test("jumping and strafing let a player clear the five waves with every gate bar intact", () => {
+  const sim = create();
+  const { s, checkFrame } = sim;
+  let jumps = 0,
+    marks = 0,
+    sweeps = 0,
+    crown = false;
+  for (let i = 0; i < 7200 && s[S.phase] === Phase.playing; i++) {
+    combatFrame(sim);
+    if (s[S.event] & Sound.warning) marks++;
+    if (s[S.event] & Sound.sweep) sweeps++;
+    if (s[S.event] & Sound.jump) jumps++;
+    if (s[S.crown] > 0) crown = true;
+    if (i % 45 === 0 || s[S.event] & Sound.impact) checkFrame();
+  }
+  assert.ok(jumps > 0 && marks > 0 && sweeps > 0 && crown);
+  assert.equal(s[S.dodges], marks + sweeps);
   assert.equal(s[S.phase], Phase.clear);
   assert.equal(s[S.wave], 5);
   assert.equal(s[S.integrity], 5);
-  assert.equal(s[S.kills], 45);
-  assert.ok(s[S.score] > 4500);
+  assert.equal(s[S.kills], 55);
+  assert.ok(s[S.cores] > 20 && s[S.score] > 4500);
+});
+
+test("the Crown deflects shell hits, has a moving weak point and survives a seal combo", () => {
+  const sim = create();
+  const { s, g, t, checkFrame } = sim;
+  for (let i = 0; i < 5700 && !s[S.crown] && s[S.phase] === Phase.playing; i++) combatFrame(sim);
+  assert.equal(s[S.crown], 1);
+  const first = t[T.coreX];
+  for (let i = 0; i < 26; i++) sim.tick();
+  assert.notEqual(t[T.coreX], first);
+  function shoot(x, y, z, mode) {
+    const dx = x - s[S.x],
+      dy = y - s[S.y],
+      dz = z - s[S.z];
+    g.step(
+      1 / 60,
+      0,
+      0,
+      Math.atan2(dx, -dz) - s[S.yaw],
+      Math.atan2(dy, Math.hypot(dx, dz)) - s[S.pitch],
+      mode,
+    );
+  }
+  shoot(t[T.x] - 0.93, t[T.y], t[T.z], Input.pulse);
+  assert.ok(s[S.event] & Sound.armor);
+  assert.equal(s[S.crown], 1);
+  for (let i = 0; i < 12; i++) sim.tick();
+  shoot(t[T.coreX], t[T.coreY], t[T.coreZ], Input.pulse);
+  assert.ok(s[S.event] & Sound.core);
+  const before = s[S.crown];
+  assert.ok(before < 1);
+  shoot(t[T.x], t[T.y], t[T.z], Input.seal);
+  assert.ok(t[T.seal] > 0);
+  checkFrame();
+  for (let i = 0; i < 15; i++) sim.tick();
+  shoot(t[T.x], t[T.y], t[T.z], Input.pulse);
+  assert.ok(s[S.event] & Sound.glass);
+  assert.ok(s[S.crown] < before && s[S.crown] > 0);
+  checkFrame();
 });

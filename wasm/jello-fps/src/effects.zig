@@ -65,8 +65,9 @@ pub fn tick(dt: f32) void {
         p.life -= dt;
         p.vel.y -= arena.gravity * dt;
         p.p = p.p.add(p.vel.mul(dt));
-        if (p.p.y < p.radius) {
-            p.p.y = p.radius;
+        const ground = arena.floor(p.p.x);
+        if (p.p.y < ground + p.radius) {
+            p.p.y = ground + p.radius;
             p.vel.y = @abs(p.vel.y) * 0.56;
             p.vel.x *= 0.8;
             p.vel.z *= 0.8;
@@ -108,11 +109,24 @@ pub fn packDrops(s: *Stream) void {
 }
 
 pub fn shadow(s: *Stream, pos: Vec, radius: f32, color: f32) void {
-    const h = @max(0, pos.y - radius);
+    const h = @max(0, pos.y - radius - arena.floor(pos.x));
     const x = pos.x + 0.22 * h;
     const z = pos.z + 0.13 * h;
     const r = radius * 1.85 + h * 0.29;
-    s.quad(v(x - r, 0.004, z + r), v(x + r, 0.004, z + r), v(x + r, 0.004, z - r), v(x - r, 0.004, z - r), 8 + color * 0.1, 1 / (1 + 0.58 * h));
+    // Split the projection at each change of grade to keep the caustic
+    // attached as a body crosses between the level deck and an incline.
+    var left = @max(-arena.width, x - r);
+    for ([_]f32{ -arena.ridge, -arena.bank, arena.bank, arena.ridge, arena.width }) |edge| {
+        const right = @min(edge, x + r);
+        if (right <= left) continue;
+        const ya = arena.floor(left) + 0.005;
+        const yb = arena.floor(right) + 0.005;
+        const base = s.n;
+        s.quad(v(left, ya, z + r), v(right, yb, z + r), v(right, yb, z - r), v(left, ya, z - r), 8 + color * 0.1, 1 / (1 + 0.58 * h));
+        for (s.vertices[base..s.n]) |*vertex| vertex.data.x = 0.5 + (vertex.p.x - x) / (2 * r);
+        left = right;
+        if (right >= x + r) break;
+    }
 }
 
 pub fn packLight(s: *Stream, player: *const arena.Player) void {

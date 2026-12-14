@@ -23,7 +23,7 @@
   user-select: none;
 }
 .game[data-full="true"], .game:fullscreen { height: 100dvh; }
-.game canvas { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; }
+.game > canvas { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; }
 .game button, .game a { cursor: pointer; touch-action: manipulation; }
 .game button:focus-visible, .game a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .game button:disabled { cursor: progress; opacity: .65; }
@@ -128,6 +128,26 @@
   text-wrap: pretty;
 }
 .game .summary { font-family: var(--font-mono); }
+.game .intro, .game .summary { margin: clamp(12px,2.65cqh,30px) 0 clamp(12px,2.35cqh,27px); }
+.quick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  row-gap: .84em;
+  column-gap: .7em;
+  padding: 1.12em 0;
+  margin: 0 0 clamp(17px,3cqh,36px);
+  border-block: 1px solid var(--line);
+  line-height: 1.24;
+  font-size: clamp(12px, .98cqw, 17px);
+}
+.quick div { display: flex; align-items: baseline; gap: .7em; }
+.quick dt { color: var(--ink); min-width: 2.55em; font-weight: 550; }
+.quick dd { margin: 0; }
+.quick kbd { color: var(--accent); font: 480 .93em/1.15 var(--font-mono); }
+.debrief { display: flex; gap: 2em; border-block: 1px solid var(--rule); padding: 1.1rem 0; margin-bottom: 1.6rem; }
+.debrief span { font: 400 .74rem/1.5 var(--font-mono); color: var(--muted); }
+.debrief b { display: block; font-size: 1.4em; color: var(--ink); }
+.game .reason { color: var(--caption); margin-bottom: 1.4rem; max-width: 38ch; }
 .result { font-size: min(6.1cqw, 12cqh); line-height: .98; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .primary, .secondary {
@@ -174,12 +194,12 @@
 .failure { max-width: 45ch; }
 .guide { width: 100%; }
 .guide h2 { font: 720 clamp(28px, 3.4cqw, 54px)/1.1 var(--font-sans); letter-spacing: -.05em; }
-.guide dl { margin: clamp(12px, 2.6cqh, 32px) 0; }
+.guide dl { margin: clamp(9px, 1.85cqh, 26px) 0; }
 .guide dl > div, .sliderLabel { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-size: clamp(13px, 1.04cqw, 16px); }
-.guide dl > div { padding: clamp(5px,.84cqh,10px) 0; border-bottom: 1px solid var(--rule); }
+.guide dl > div { padding: clamp(3px,.45cqh,9px) 0; border-bottom: 1px solid var(--rule); }
 .guide kbd, .sliderLabel span { font: 450 .87em/1.2 var(--font-mono); color: var(--accent); }
-.guide p { font-size: clamp(13px, 1cqw, 16px); color: var(--muted); line-height: 1.5; margin-bottom: 2.8cqh; }
-.slider { position: relative; display: flex; align-items: center; min-height: 32px; touch-action: none; margin: 0 8px 1.2cqh; }
+.guide p { font-size: clamp(13px, 1cqw, 16px); color: var(--caption); line-height: 1.42; margin-bottom: 1.62cqh; }
+.slider { position: relative; display: flex; align-items: center; min-height: 30px; touch-action: none; margin: 0 8px .86cqh; }
 .track { width: 100%; height: 4px; background: var(--rule); }
 .track > div { height: 100%; background: var(--accent); }
 .thumb { width: 16px; height: 16px; border-radius: 50%; cursor: grab; background: var(--accent); }
@@ -250,7 +270,57 @@
 .reward > *:not([hidden]) { background: var(--ink); color: var(--paper); padding: .18rem .46rem; border-radius: 2px; margin: 0 .15rem; }
 .reward span:not([hidden]) { background: var(--signal); }
 .notice, .hint { top: 16%; text-transform: uppercase; letter-spacing: .09em; font-size: .73rem; }
-.hint { top: auto; bottom: 14%; pointer-events: none; }
+.radar {
+  position: absolute;
+  right: var(--inset);
+  top: calc(3.85cqh + 53px);
+  width: clamp(75px, 7.5cqw, 124px);
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.boss, .incoming, .critical, .lesson {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .8em;
+  font: 530 clamp(11px,.89cqw,15px)/1.32 var(--font-mono);
+  border-radius: 2px;
+  background: var(--glass);
+  padding: .7em 1.05em;
+  white-space: nowrap;
+}
+.boss {
+  top: 4.35cqh;
+  width: clamp(170px,22cqw,350px);
+  border: 1px solid var(--line);
+  color: var(--signal);
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}
+.boss div { height: 6px; background: var(--rule); flex: 1; }
+.boss i, .incoming i { display: block; height: 100%; background: currentColor; transform-origin: left; }
+.incoming {
+  top: 24%;
+  padding: .86em 1.26em;
+  border: 1px solid currentColor;
+  color: var(--signal);
+  letter-spacing: .052em;
+  text-transform: uppercase;
+  line-height: 1.18;
+  font-size: clamp(12px,1.04cqw,17px);
+}
+.incoming[data-kind="strike"] { color: color-mix(in srgb, crimson 56%, var(--ink)); }
+.incoming[data-kind="safe"] { color: color-mix(in srgb, var(--ok) 71%, white); }
+.incoming strong { font-weight: 680; }
+.incoming span { font-weight: 460; color: var(--ink); font-variant-numeric: tabular-nums; }
+.incoming i { position: absolute; width: 100%; height: 3px; bottom: 0; left: 0; }
+.lesson { bottom: 14%; border: 1px solid var(--line); color: var(--ink); font-size: clamp(12px,.97cqw,16px); }
+.critical { top: calc(50% + 31px); padding: .22em .5em; text-transform: uppercase; color: var(--signal); letter-spacing: .07em; }
+.reticle[data-core] i, .reticle[data-core] b { background: var(--signal); }
+.hint { top: auto; bottom: 22%; pointer-events: none; }
 .warning { top: 46%; color: var(--signal); background: var(--paper); left: 2.5%; transform: rotate(180deg); }
 .warning[data-right] { left: auto; right: 2.5%; transform: none; }
 
@@ -270,13 +340,37 @@
 .touch button:nth-of-type(4) { width: 68px; height: 68px; }
 .touch button:active { background: var(--ink); color: var(--paper); }
 
-@container (max-width: 1020px) {
+@container (max-width: 1100px) {
   .primary, .secondary { padding: 0 13px; gap: .5rem; }
   .primary kbd, .stats span:nth-child(3) { display: none; }
   .intro { font-size: 15px; }
+  .quick { font-size: 11px; column-gap: .45rem; grid-template-columns: .9fr 1.1fr; }
+  .quick div { gap: .4em; }
+  .boss { top: 13%; }
+  .hud:has(:is(.boss,.incoming):not([hidden])) .notice { display: none; }
+}
+@container (max-width: 910px) {
+  .boss { justify-content: center; padding-block: .52em .88em; }
+  .boss div { position: absolute; inset: auto 0 0; height: 4px; }
+}
+@container (max-width: 909px) and (aspect-ratio >= 98/100) {
+  .game .intro { font-size: 13px; }
+  .quick { font-size: 10.25px; grid-template-columns: .98fr 1.02fr; }
+  .quick dt { min-width: 2.35em; }
+  .primary, .secondary { padding: 0 10px; gap: .44rem; font-size: 13px; }
+  .secondary svg { display: none; }
+  .game .actions { gap: 8px; }
+  .best { margin-top: 9px; }
+}
+@container (aspect-ratio >= 98/100) and (max-height: 770px) {
+  .menu:has(.guide) { top: 11cqh; bottom: 10cqh; }
+  .guide dl { margin-block: 1.2cqh; }
+  .guide p { font-size: 12.5px; margin-bottom: 1.2cqh; }
+  .guide dl > div { padding-block: .44cqh; }
+  .guide h2 { font-size: min(3.12cqw,4.3cqh); }
 }
 @container (max-height: 610px) {
-  .menu { top: 15cqh; bottom: 13cqh; }
+  .menu { top: 14.5cqh; bottom: 12.5cqh; }
   .top, .gameTools, .scoreboard { top: 3cqh; }
   .kicker { margin-bottom: 12px; }
   .game .intro, .game .summary { margin: 16px 0; font-size: 14px; }
@@ -285,6 +379,10 @@
   .stats { bottom: 2cqh; }
   .guide dl > div, .guide p { font-size: 12px; }
   .stats span:nth-child(3) { display: none; }
+  .quick { margin-bottom: 2.4cqh; row-gap: .5em; padding: .8em 0; }
+  .trackButton { margin-top: 1.7cqh; }
+  .guide p { margin-bottom: 1.15cqh; }
+  .radar { width: 65px; }
 }
 @container (max-width: 760px) {
   .game .intro { font-size: 14px; }
@@ -303,6 +401,13 @@
   .charges { padding: 9px 11px; gap: .9rem; }
   .charges > div { min-width: 5rem; }
   .game[data-touch="true"] .charges { top: calc(3.85cqh + 56px); }
+  .boss { top: 23%; }
+  .incoming { top: 31%; }
+  .notice { top: 28%; }
+  .lesson { font-size: 11px; bottom: 25%; }
+  .debrief { font-size: 11px; gap: 1.25em; }
+  .game .reason { font-size: .83rem; }
+  .quick { font-size: .66rem; }
 }
 @container (aspect-ratio < 98/100) {
   .panel { inset: 51% 0 0; width: 100%; height: auto; border-right: none; border-top: 1px solid var(--line); }
@@ -322,38 +427,61 @@
   .stats { bottom: 51cqh; }
   .game[data-mode="playing"] .stats { bottom: 1.4cqh; }
   .game[data-touch="false"] .charges { bottom: 6cqh; }
-  .game[data-mode="playing"] .notice { top: 20%; }
+  .game[data-mode="playing"] .notice { top: max(20%, 3.85cqh + 128px); }
   .game:has(.guide) .panel { top: 0; }
   .game:has(.guide) .menu { top: 10cqh; }
   .game:has(.guide) .stats { display: none; }
   .guide dl > div { padding: 1.15cqh 0; }
+  .quick { padding-block: 1.28cqh; font-size: clamp(11px,2.96cqw,15px); margin-bottom: 1.9cqh; }
+  .game .intro, .game .summary { font-size: clamp(14px,1.77cqh,18px); margin: 1.42cqh 0; }
+  .game .trackButton { margin-top: 1.1cqh; }
+  .game .best { position: absolute; top: 2.8cqh; right: 6cqw; margin: 0; letter-spacing: .03em; }
+  .menu:has(.best) { justify-content: safe center; }
+  .menu:has(.best) .kicker { letter-spacing: .075em; }
+  .game .lesson { bottom: max(27%, 8cqh + 138px); text-align: center; width: max-content; white-space: normal; max-width: 90%; }
+  .game .incoming { top: max(23%, 3.85cqh + 142px); }
+  .game .boss { top: max(17.5%, 3.85cqh + 105px); }
+  .radar { width: 62px; }
+}
+@container (max-height: 714px) and (aspect-ratio >= 98/100) {
+  .game:has(.guide) .panel { width: 100%; }
+  .game:has(.guide) :is(.stats,.foot) { display: none; }
+  .game .menu:has(.guide) {
+    width: 100%;
+    top: 13cqh;
+    bottom: 4cqh;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: repeat(6, auto);
+    gap: 0 6cqw;
+    align-content: safe center;
+  }
+  .guide { display: contents; }
+  .guide dl { grid-area: 1 / 1 / 7 / 2; margin: 0; }
+  .guide h2 { margin-bottom: 2cqh; }
+  .guide dl > div { padding: .93cqh 0; }
 }
 @container (max-height: 470px) and (aspect-ratio >= 98/100) {
   .menu { top: 14cqh; bottom: 10cqh; padding-block: 4px; }
   .title { font-size: min(7.25cqw,13cqh); }
-  .kicker, .best, .trackButton { display: none; }
+  .kicker, .best, .game .trackButton { display: none; }
   .game .intro, .game .summary { margin: 10px 0 13px; font-size: 12px; }
   .foot { bottom: 3cqh; }
   .game[data-mode="playing"] .stats { display: none; }
   .tools button { height: 31px; min-width: 36px; }
   .primary, .secondary { padding: 0 10px; font-size: 12px; min-height: 36px; }
   .secondary svg, .primary kbd { display: none; }
-  .game:has(.guide) .panel { width: 100%; }
-  .game:has(.guide) :is(.stats,.foot) { display: none; }
-  .menu:has(.guide) {
-    width: 100%;
-    top: 14cqh;
-    bottom: 4cqh;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: repeat(5, auto);
-    gap: 0 7cqw;
-    align-content: safe center;
-  }
-  .guide { display: contents; }
-  .guide dl { grid-area: 1 / 1 / 6 / 2; margin: 0; }
-  .guide h2 { margin-bottom: 2cqh; }
-  .guide dl > div { padding: 1.1cqh 0; }
+  .guide h2 { font-size: 22px; }
+  .quick { font-size: 10px; padding: .6em 0; gap: .45em; }
+  .game .lesson { bottom: 8%; text-align: center; font-size: 10px; max-width: 44%; white-space: normal; }
+  .game .radar { top: 19cqh; width: 54px; }
+  .game .boss { top: 3cqh; left: 63%; width: 168px; }
+  .game .incoming { top: 24%; font-size: 10px; }
+  .game .notice { top: 20%; font-size: 10px; padding: .5em .8em; }
+  .game .reward { top: calc(50% - 48px); }
+  .guide p { font-size: 11px; }
+  .game .debrief { padding-block: .5rem; margin-bottom: .8rem; }
+  .game .reason { margin-bottom: .8rem; font-size: 12px; }
 }
 @container (max-width: 360px) {
   .scoreboard { gap: .65rem; padding: 9px; }
@@ -366,9 +494,21 @@
 @container (aspect-ratio < 98/100) and (max-height: 760px) {
   .trackButton { min-height: 26px; margin-top: 8px; }
   .game .intro { margin: 1.6cqh 0 2cqh; font-size: 14px; }
-  .guide dl > div { padding: .8cqh 0; }
+  .guide dl > div { padding: .66cqh 0; }
+  .menu { padding-block: 1.25cqh; }
+  .game .best { top: 1.65cqh; }
+  .game .intro { margin-block: 1.2cqh; }
+  .quick { padding-block: 1cqh; row-gap: .55rem; }
+  .game .debrief { margin-bottom: .8rem; padding-block: .58rem; }
+  .game .reason { font-size: 12px; margin-bottom: .7rem; }
 }
 @container (aspect-ratio < 98/100) and (max-height: 620px) {
   .menu { padding-block: 1.5cqh; }
-  .menu:has(.best) .kicker { display: none; }
+  .menu .kicker, .game .best { display: none; }
+  .game .menu { padding-block: 1.22cqh; }
+  .guide dl > div { padding: .44cqh 0; }
+  .game .intro { font-size: 12px; }
+  .game .boss { top: 22.5%; width: 154px; font-size: 10px; }
+  .game[data-mode="playing"] .notice, .game .incoming { top: 29%; font-size: 10px; padding: .85em; }
+  .game .critical { top: calc(50% + 25px); }
 }
