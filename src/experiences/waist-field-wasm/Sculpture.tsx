@@ -68,22 +68,16 @@ export function Sculpture({ experiment }: { experiment: Experiment }) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    function preference() {
-      set((prev) => ({ ...prev, paused: motion.matches }));
-    }
     function failed() {
       if (signal.aborted) return;
       controller.abort();
       expand(false);
       setStatus("failed");
     }
-    motion.addEventListener("change", preference, { signal });
     openField(canvas.current!, signal, () => select(null), report, failed)
       .then((engine) => {
         if (signal.aborted) return;
         field.current = engine;
-        preference();
         setStatus("ready");
       })
       .catch(failed);
