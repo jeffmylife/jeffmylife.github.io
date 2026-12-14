@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import katex from "katex";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -141,6 +142,23 @@ async function main() {
       const val = item[key];
       if (val && !assetIds.has(val)) {
         errors.push(`[${item.id}] Missing asset "${val}" in assets.lock.json (${key})`);
+      }
+    }
+    if (item.abstract) {
+      for (const match of item.abstract.matchAll(/\$([^$\n]+?)\$/g)) {
+        try {
+          katex.renderToString(match[1], {
+            displayMode: false,
+            output: "htmlAndMathml",
+            strict: "warn",
+            throwOnError: true,
+            trust: false,
+          });
+        } catch (err) {
+          errors.push(
+            `[${item.id}] Abstract KaTeX error in "$${match[1]}$": ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
     }
     await validateMarkdownBody(item.id, item.body, catalog, assetIds, errors);

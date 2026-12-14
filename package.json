@@ -10,7 +10,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "content:validate": "tsx scripts/validate-content.ts",
     "new": "tsx scripts/new-content.ts",
-    "check": "pnpm content:validate && pnpm typecheck && pnpm lint && pnpm build"
+    "check": "pnpm content:validate && pnpm typecheck && pnpm lint && pnpm build",
+    "wasm:build": "zig build-exe wasm/waist-field/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip -femit-bin=public/wasm/waist-field.wasm"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

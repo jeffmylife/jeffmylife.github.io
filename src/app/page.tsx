@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import { ArrowRight, ArrowUpRight, Sparkles } from "lucide-react";
 import { SITE } from "@/content/site";
+import { Plate } from "@/experiences/waist-field-wasm/Plate";
 import {
   formatShortDate,
   getAllProjects,
@@ -51,8 +52,27 @@ export default function HomePage() {
         </div>
       </section>
 
+      <Link
+        href="/lab"
+        className="group mt-10 flex items-center gap-4 border-y border-rule py-3 hover:bg-surface/50 sm:gap-6"
+      >
+        <Plate className="h-16 w-20 shrink-0" />
+        <div>
+          <div className="font-mono text-[11px] uppercase tracking-wider text-signal">
+            Lab · Interactive 3D field
+          </div>
+          <div className="mt-1 font-serif text-xl font-semibold tracking-tight group-hover:text-accent">
+            The Action Waist
+          </div>
+        </div>
+        <span className="ml-auto flex items-center gap-2 pr-2 font-mono text-xs text-accent">
+          <span className="hidden sm:inline">Explore the field</span>
+          <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
+        </span>
+      </Link>
+
       {/* Now Strip */}
-      <section className="mt-14 border-y border-rule py-7">
+      <section className="border-b border-rule py-7">
         <div className="grid gap-6 md:grid-cols-3">
           {SITE.now.map((item) => (
             <Link

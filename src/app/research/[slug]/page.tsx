@@ -13,6 +13,7 @@ import {
 import { compileMarkdown } from "@/content/markdown";
 import { SITE } from "@/content/site";
 import { ArticleLayout } from "@/components/editorial/ArticleLayout";
+import { InlineMath, stripMathDelimiters } from "@/components/editorial/InlineMath";
 import { RelatedWorks } from "@/components/editorial/Primitives";
 import { CitePopover } from "@/components/ui/CitePopover";
 import { CopyButton } from "@/components/ui/CopyButton";
@@ -42,13 +43,15 @@ export async function generateMetadata({
       : `${SITE.url}${pdfHref}`;
   }
 
+  const plainSummary = stripMathDelimiters(paper.summary);
+
   return {
     title: paper.title,
-    description: paper.summary,
+    description: plainSummary,
     openGraph: {
       type: "article",
       title: paper.title,
-      description: paper.summary,
+      description: plainSummary,
       publishedTime: paper.date,
       authors: paper.authors,
       url: `${SITE.url}${paper.href}`,
@@ -83,7 +86,7 @@ export default async function ResearchDetailPage({
     "@context": "https://schema.org",
     "@type": "ScholarlyArticle",
     headline: paper.title,
-    description: paper.abstract ?? paper.summary,
+    description: stripMathDelimiters(paper.abstract ?? paper.summary),
     datePublished: paper.date,
     dateModified: paper.updated ?? paper.date,
     author: paper.authors.map((name) => ({
@@ -176,7 +179,7 @@ export default async function ResearchDetailPage({
                   Abstract
                 </div>
                 <p className="mt-2 font-serif text-[0.98rem] leading-relaxed text-ink">
-                  {paper.abstract}
+                  <InlineMath text={paper.abstract} />
                 </p>
               </div>
             )}

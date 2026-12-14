@@ -13,6 +13,15 @@ interface CommandPaletteProps {
 
 const STATIC_PAGES: ContentSummary[] = [
   {
+    id: "page/lab",
+    collection: "projects",
+    slug: "",
+    href: "/lab",
+    title: "Lab — The Action Waist",
+    summary: "Interactive 3D particle field in WebAssembly (WASM) and WebGL2.",
+    badge: "page",
+  },
+  {
     id: "page/home",
     collection: "writing",
     slug: "",

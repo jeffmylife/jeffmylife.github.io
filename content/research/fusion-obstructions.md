@@ -6,7 +6,7 @@ status: seeking-feedback
 date: "2026-12-13"
 authors:
   - Jeffrey Lemoine
-summary: "A tight Fibonacci bound $F_{m+2}$ characterizing when minimal unsatisfiable local observation conflicts have finite size across Boolean decision rules."
+summary: "A tight Fibonacci bound F(m+2) characterizing when minimal unsatisfiable local observation conflicts have finite size across Boolean decision rules."
 abstract: "Fix a nonconstant Boolean function $f$ of $m$ essential inputs. When rows share local observation names per coordinate, how large can a minimally unsatisfiable conflict family be? We show that the supremum $H(f)$ is finite if and only if $f$ is a unate cascade (nested canalyzing function), give an exact signed recurrence with largest finite bound $F_{m+2}$, and note an exact weight identity $H = 1 + \\min W$ within this class."
 topics:
   - formal-methods

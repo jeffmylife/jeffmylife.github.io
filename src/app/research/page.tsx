@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { formatShortDate, getAllResearch } from "@/content/loader";
+import { InlineMath } from "@/components/editorial/InlineMath";
 
 export const metadata: Metadata = {
   title: "Research",
@@ -64,7 +65,7 @@ export default function ResearchIndexPage() {
             </Link>
 
             <p className="mt-3 font-sans text-sm leading-relaxed text-muted">
-              {paper.summary}
+              <InlineMath text={paper.summary} />
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">

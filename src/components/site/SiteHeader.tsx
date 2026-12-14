@@ -13,6 +13,7 @@ const NAV_ITEMS: { label: string; href: Route }[] = [
   { label: "Writing", href: "/writing" },
   { label: "Projects", href: "/projects" },
   { label: "Skills", href: "/skills" },
+  { label: "Lab", href: "/lab" },
 ];
 
 export function SiteHeader({
@@ -25,7 +26,7 @@ export function SiteHeader({
   return (
     <header className="sticky top-0 z-40 border-b border-rule bg-paper/90 backdrop-blur-sm">
       <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-6">
-        <div className="flex items-center gap-7">
+        <div className="flex items-center gap-4 md:gap-7">
           <Link
             href="/"
             className="font-serif text-base font-semibold tracking-tight text-ink transition-colors hover:text-accent"
@@ -35,7 +36,7 @@ export function SiteHeader({
 
           <nav
             aria-label="Primary"
-            className="hidden items-center gap-5 sm:flex"
+            className="hidden items-center gap-3 sm:flex md:gap-5"
           >
             {NAV_ITEMS.map((item) => {
               const active =
