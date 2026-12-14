@@ -8,7 +8,7 @@ import {
 import { SITE } from "@/content/site";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const staticRoutes = ["", "/research", "/writing", "/projects", "/skills", "/lab"].map(
+  const staticRoutes = ["", "/research", "/writing", "/projects", "/skills", "/lab", "/play"].map(
     (path) => ({
       url: `${SITE.url}${path}`,
     }),

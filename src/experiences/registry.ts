@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { lazy, type ComponentType } from "react";
 import { ActionWaistSimulator } from "./action-waist-simulator/Experience";
 import { WaistField } from "./waist-field-wasm/Experience";
 
@@ -10,6 +10,13 @@ export interface ExperienceEntry {
 }
 
 export const EXPERIENCE_REGISTRY: Record<string, ExperienceEntry> = {
+  "jello-fps": {
+    id: "jello-fps",
+    title: "Soft Breach",
+    description:
+      "A first-person game about defending the Commit Gate, with volumetric soft bodies simulated in WebAssembly.",
+    Component: lazy(() => import("./jello-fps/Experience")),
+  },
   "waist-field-wasm": {
     id: "waist-field-wasm",
     title: "The Action Waist — 3D Field",

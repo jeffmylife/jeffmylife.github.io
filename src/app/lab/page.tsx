@@ -27,12 +27,17 @@ export default function LabPage() {
             green. Green means <em>decided</em>, not <em>approved</em>: a
             correct &ldquo;no&rdquo; falls through too.
           </p>
-          <Link
-            href="/research/free-above-sufficient-below"
-            className="mt-4 inline-flex items-center gap-1 font-serif italic text-accent hover:underline"
-          >
-            Read Free Above, Sufficient Below <ArrowUpRight size={15} />
-          </Link>
+          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 font-serif italic text-accent">
+            <Link
+              href="/research/free-above-sufficient-below"
+              className="inline-flex items-center gap-1 hover:underline"
+            >
+              Read Free Above, Sufficient Below <ArrowUpRight size={15} />
+            </Link>
+            <Link href="/play" className="inline-flex items-center gap-1 hover:underline">
+              Play Soft Breach <ArrowUpRight size={15} />
+            </Link>
+          </div>
           <div className="mt-9 grid gap-8 sm:grid-cols-2 sm:gap-12">
             <article>
               <h3 className="font-serif text-2xl font-semibold tracking-tight">

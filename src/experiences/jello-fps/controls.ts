@@ -1,0 +1,262 @@
+import { Input } from "./abi.mjs";
+
+const action: Record<string, number> = {
+  Digit1: Input.pulse,
+  Digit2: Input.seal,
+  KeyE: Input.focus,
+  ShiftLeft: Input.focus,
+  ShiftRight: Input.focus,
+  Space: Input.jump,
+};
+
+export function attachControls(
+  root: HTMLElement,
+  canvas: HTMLCanvasElement,
+  signal: AbortSignal,
+  pause: () => void,
+  toggleMute: () => void,
+  showFallback: () => void,
+) {
+  const options = { signal };
+  const keys = new Set<string>();
+  const pad = root.querySelector<HTMLElement>("[data-stick]")!;
+  const cursor = pad.firstElementChild as HTMLElement;
+  let active = false,
+    locked = false;
+  let acquiring = false,
+    lockTime = 0;
+  let dx = 0,
+    dy = 0,
+    mouse = 0,
+    pressed = 0,
+    touchButtons = 0;
+  let aimId = -1,
+    ax = 0,
+    ay = 0,
+    stickId = -1,
+    sx = 0,
+    sy = 0;
+  let stickX = 0,
+    stickY = 0;
+  let sensitivity = 1;
+  const result = { x: 0, z: 0, yaw: 0, pitch: 0, buttons: 0 };
+
+  function start(touch: boolean) {
+    active = true;
+    canvas.focus({ preventScroll: true });
+    if (touch) return;
+    if (!canvas.requestPointerLock) return showFallback();
+    acquiring = true;
+    // Some browsers return void and deliver only the pointerlockerror event.
+    try {
+      canvas.requestPointerLock()?.catch(() => {
+        if (active && acquiring) {
+          acquiring = false;
+          showFallback();
+        }
+      });
+    } catch {
+      acquiring = false;
+      showFallback();
+    }
+  }
+
+  function releaseStick() {
+    stickId = -1;
+    stickX = stickY = 0;
+    cursor.style.removeProperty("transform");
+  }
+
+  function stop() {
+    active = locked = acquiring = false;
+    keys.clear();
+    dx = dy = mouse = pressed = touchButtons = 0;
+    aimId = -1;
+    releaseStick();
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+  signal.addEventListener("abort", stop, { once: true });
+  window.addEventListener("blur", pause, options);
+  document.addEventListener(
+    "pointerlockchange",
+    () => {
+      const wasLocked = locked;
+      locked = document.pointerLockElement === canvas;
+      acquiring = false;
+      lockTime = performance.now();
+      if (!active && locked) document.exitPointerLock();
+      if (active && wasLocked && !locked) pause();
+    },
+    options,
+  );
+  document.addEventListener(
+    "pointerlockerror",
+    () => {
+      if (active && acquiring) {
+        acquiring = false;
+        showFallback();
+      }
+    },
+    options,
+  );
+
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!active) return;
+      const code = event.code;
+      if (event.metaKey || event.ctrlKey || code === "Tab") {
+        pause();
+        return;
+      }
+      if (event.altKey) return;
+      if (code === "Escape" || code === "KeyP") {
+        event.preventDefault();
+        pause();
+        return;
+      }
+      if (code === "KeyM") {
+        if (!event.repeat) toggleMute();
+        return;
+      }
+      if (action[code] || code.startsWith("Arrow") || /^Key[WASD]$/.test(code)) {
+        event.preventDefault();
+        if (!event.repeat) pressed |= action[code] ?? 0;
+        keys.add(code);
+      }
+    },
+    options,
+  );
+  window.addEventListener("keyup", (e) => keys.delete(e.code), options);
+
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault(), options);
+  canvas.addEventListener(
+    "mousedown",
+    (e) => {
+      if (!active) return;
+      e.preventDefault();
+      const button = e.button === 0 ? Input.pulse : e.button === 2 ? Input.seal : 0;
+      mouse |= button;
+      pressed |= button;
+    },
+    options,
+  );
+  window.addEventListener(
+    "mouseup",
+    (e) => {
+      if (e.button === 0) mouse &= ~Input.pulse;
+      if (e.button === 2) mouse &= ~Input.seal;
+    },
+    options,
+  );
+  document.addEventListener(
+    "mousemove",
+    (e) => {
+      if (!active || acquiring || (!locked && e.target !== canvas)) return;
+      // Ignore the synthetic cursor warp some hosts emit when acquiring lock.
+      if (locked && performance.now() - lockTime < 120 && Math.abs(e.movementX) + Math.abs(e.movementY) > 240)
+        return;
+      dx += e.movementX;
+      dy += e.movementY;
+    },
+    options,
+  );
+
+  // Independent movement, aiming and tool pointers allow simultaneous taps.
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!active || e.pointerType === "mouse" || aimId !== -1) return;
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      aimId = e.pointerId;
+      ax = e.clientX;
+      ay = e.clientY;
+    },
+    options,
+  );
+  pad.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!active || stickId !== -1) return;
+      pad.setPointerCapture(e.pointerId);
+      stickId = e.pointerId;
+      const rect = pad.getBoundingClientRect();
+      sx = rect.left + rect.width / 2;
+      sy = rect.top + rect.height / 2;
+      drag(e);
+    },
+    options,
+  );
+
+  function drag(e: PointerEvent) {
+    if (!active) return;
+    if (e.pointerId === aimId) {
+      dx += (e.clientX - ax) * 2;
+      dy += (e.clientY - ay) * 2;
+      ax = e.clientX;
+      ay = e.clientY;
+    } else if (e.pointerId === stickId) {
+      const x = e.clientX - sx,
+        y = e.clientY - sy;
+      const scale = 1 / Math.max(34, Math.hypot(x, y));
+      stickX = x * scale;
+      stickY = y * scale;
+      cursor.style.transform = `translate(${stickX * 34}px,${stickY * 34}px)`;
+    }
+  }
+  window.addEventListener("pointermove", drag, options);
+  function release(e: PointerEvent) {
+    if (e.pointerId === aimId) aimId = -1;
+    if (e.pointerId === stickId) releaseStick();
+  }
+  window.addEventListener("pointerup", release, options);
+  window.addEventListener("pointercancel", release, options);
+  root.querySelectorAll<HTMLElement>("[data-action]").forEach((button) => {
+    const mask = Number(button.dataset.action);
+    button.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!active) return;
+        e.preventDefault();
+        button.setPointerCapture(e.pointerId);
+        touchButtons |= mask;
+        pressed |= mask;
+      },
+      options,
+    );
+    button.addEventListener(
+      "lostpointercapture",
+      () => {
+        touchButtons &= ~mask;
+      },
+      options,
+    );
+  });
+
+  function sample(dt: number) {
+    let held = mouse | touchButtons;
+    if (keys.has("Digit1")) held |= Input.pulse;
+    if (keys.has("Digit2")) held |= Input.seal;
+    if (keys.has("KeyE") || keys.has("ShiftLeft") || keys.has("ShiftRight")) held |= Input.focus;
+    result.buttons = held | pressed;
+    result.x = Number(keys.has("KeyD")) - Number(keys.has("KeyA")) + stickX;
+    result.z = Number(keys.has("KeyW")) - Number(keys.has("KeyS")) - stickY;
+    result.yaw =
+      sensitivity *
+      (dx * 0.00215 + dt * 1.65 * (Number(keys.has("ArrowRight")) - Number(keys.has("ArrowLeft"))));
+    result.pitch =
+      sensitivity *
+      (-dy * 0.00215 + dt * 1.25 * (Number(keys.has("ArrowUp")) - Number(keys.has("ArrowDown"))));
+    dx = dy = pressed = 0;
+    return result;
+  }
+  return {
+    start,
+    stop,
+    sample,
+    sensitivity(value: number) {
+      sensitivity = value;
+    },
+  };
+}

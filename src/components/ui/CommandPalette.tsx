@@ -13,6 +13,15 @@ interface CommandPaletteProps {
 
 const STATIC_PAGES: ContentSummary[] = [
   {
+    id: "page/play",
+    collection: "projects",
+    slug: "",
+    href: "/play",
+    title: "Play Soft Breach",
+    summary: "A first-person shooter with jello physics. Defend the Commit Gate in WebAssembly and WebGL2.",
+    badge: "game",
+  },
+  {
     id: "page/lab",
     collection: "projects",
     slug: "",

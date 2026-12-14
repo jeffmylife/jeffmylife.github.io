@@ -11,7 +11,9 @@
     "content:validate": "tsx scripts/validate-content.ts",
     "new": "tsx scripts/new-content.ts",
     "check": "pnpm content:validate && pnpm typecheck && pnpm lint && pnpm build",
-    "wasm:build": "zig build-exe wasm/waist-field/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip -femit-bin=public/wasm/waist-field.wasm"
+    "wasm:build": "zig build-exe wasm/waist-field/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip -femit-bin=public/wasm/waist-field.wasm",
+    "wasm:fps": "zig build-exe wasm/jello-fps/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 262144 --initial-memory=2097152 --max-memory=2097152 -femit-bin=public/wasm/jello-fps.wasm",
+    "test:wasm": "node --test wasm/*/engine.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
