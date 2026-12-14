@@ -31,7 +31,7 @@ export default function LabPage() {
             href="/research/free-above-sufficient-below"
             className="mt-4 inline-flex items-center gap-1 font-serif italic text-accent hover:underline"
           >
-            Read Free Above, Sufficient Below <ArrowUpRight size={15} />
+            Read the paper: Free Above, Sufficient Below <ArrowUpRight size={15} />
           </Link>
           <div className="mt-9 grid gap-8 sm:grid-cols-2 sm:gap-12">
             <article>

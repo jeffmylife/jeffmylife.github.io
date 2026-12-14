@@ -7,7 +7,7 @@ import { getAllProjects } from "@/content/loader";
 export const metadata: Metadata = {
   title: "Projects & Companies",
   description:
-    "Companies, engineering systems, research programs, and software built by Jeffrey Lemoine.",
+    "Companies, research programs, and software built by Jeffrey Lemoine.",
 };
 
 export default function ProjectsIndexPage() {
@@ -23,9 +23,9 @@ export default function ProjectsIndexPage() {
           Companies &amp; Projects
         </h1>
         <p className="mt-3 font-serif text-lg leading-relaxed text-muted">
-          Ventures, software platforms, and ongoing technical systems — spanning
-          conversational AI for sales and marketing (GTM), formal authorization
-          research, and personal research infrastructure.
+          What I&apos;m building: a company that uses AI to follow up with sales
+          leads, a research program on what services must check when agents act,
+          and the setup I use to run that research.
         </p>
       </header>
 

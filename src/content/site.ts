@@ -2,7 +2,7 @@ export const SITE = {
   name: "Jeffrey Lemoine",
   url: "https://jeffreylemoine.com",
   tagline: "Software builder and independent researcher.",
-  bio: "I build AI-native software and study where agent-written programs nobody reads meet actions that can't be undone — and what the systems underneath must check to stay trustworthy anyway.",
+  bio: "I build AI products, and I study a problem they keep running into: agents now write software nobody reads, and that software can take actions nobody can undo. My research asks what the systems underneath must check for themselves to stay trustworthy anyway.",
   location: "San Diego, CA",
   now: [
     {
@@ -12,12 +12,12 @@ export const SITE = {
     },
     {
       label: "Building",
-      text: "Conversational AI that engages and qualifies sales leads at Out Nurture, plus independent engineering projects.",
+      text: "Out Nurture, an AI agent that follows up with sales leads and hands the ready ones to a person, plus independent engineering projects.",
       href: "/projects",
     },
     {
       label: "Systems",
-      text: "Running my research through an agent-assisted knowledge base, and publishing its reusable workflows (literature sweeps, falsification tests) as Agent Skills.",
+      text: "An agent-assisted knowledge base that runs my research, and the reusable workflows it produces, such as literature sweeps and kill tests, published as Agent Skills.",
       href: "/skills",
     },
   ],

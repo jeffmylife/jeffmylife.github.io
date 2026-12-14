@@ -4,16 +4,16 @@ kind: project
 role: "Architect"
 period: "2025 — Ongoing"
 status: ongoing
-summary: "A local-first, agent-assisted research pipeline turning raw reading, experiments, and notes into a structured wiki, verified manuscripts, and sanitized public publications."
+summary: "A local-first, agent-assisted research setup that turns raw reading, experiments, and notes into a linked wiki, checked manuscripts, and carefully cleaned public posts."
 topics:
   - knowledge-base
   - skills
   - agents
   - systems
 highlights:
-  - "Separates private raw ingestion from a curated Markdown wiki, LaTeX manuscripts, and empirical lab scripts."
-  - "Uses explicit reusable Agent Skills for literature sweeps, claim falsification, and citation hygiene."
-  - "Enforces a strict one-way sanitized export boundary before anything reaches this public site."
+  - "Keeps private raw material apart from a curated Markdown wiki, LaTeX manuscripts, and experiment scripts."
+  - "Runs repeatable Agent Skills for literature sweeps, trying to disprove claims, and citation hygiene."
+  - "Publishes only through a one-way, reviewed export, so nothing private reaches this site by accident."
 featured: false
 order: 3
 draft: false
@@ -23,13 +23,13 @@ related:
   - skills/sanitized-public-export
 ---
 
-## Architecture of the loop
+## How it works
 
-Rather than treating AI as a stateless chat window, my research workflow runs over a local-first Git repository organized into four distinct layers:
+Most people use AI for research as a chat window that forgets everything. I run mine over a local Git repository instead, so notes, sources, and decisions build up over time. It has four layers:
 
-1. **Private archive & ingestion:** Raw reading notes, papers, and transcripts kept strictly private and offline from public builds.
-2. **Synthesized wiki:** Concept pages with explicit cross-links, literature reviews, and open questions maintained collaboratively with coding agents.
-3. **Empirical lab & manuscripts:** Python/SQLite/Lean verification scripts alongside LaTeX papers and interactive HTML explainers.
-4. **One-way public publishing:** Only explicitly approved, sanitized artifacts cross into `jeffreylemoine.com` via pull requests and deterministic validation gates (see [Sanitized Public Export](ref:skills/sanitized-public-export)).
+1. **Private archive.** Raw reading notes, papers, and transcripts. These stay private and are never part of a public build.
+2. **Wiki.** Concept pages, literature reviews, and open questions, cross-linked and maintained together with coding agents.
+3. **Lab and manuscripts.** Python, SQLite, and Lean scripts that check claims, next to the LaTeX papers and interactive explainers they support.
+4. **Public export.** Only pieces I explicitly approve, cleaned of private context, cross into `jeffreylemoine.com`, through a pull request and automated checks. See [Sanitized Public Export](ref:skills/sanitized-public-export).
 
-All public, reusable workflows from this system live in the [Skills](/skills) catalog.
+The reusable workflows from this system are published in the [Skills](/skills) catalog.

@@ -2,53 +2,29 @@
 
 import { useState } from "react";
 import { motion, MotionConfig } from "motion/react";
+import audit from "../waist-field-wasm/audit.json";
 
-type PromiseMode = "eligible-only" | "honor-choice";
+type RetailMask = 0 | 1 | 3;
 
-interface CheckState {
-  balance: boolean;
-  eligibility: boolean;
-  signedChoice: boolean;
-}
+const MODES: Array<{
+  mask: RetailMask;
+  label: string;
+  short: string;
+}> = [
+  { mask: 0, label: "Original method only", short: "orig" },
+  { mask: 1, label: "Offer gift-card refunds", short: "orig + gift" },
+  { mask: 3, label: "Record customer choice", short: "orig + gift + choice" },
+];
 
 export function ActionWaistSimulator() {
-  const [promise, setPromise] = useState<PromiseMode>("eligible-only");
-  const [checks, setChecks] = useState<CheckState>({
-    balance: true,
-    eligibility: true,
-    signedChoice: false,
-  });
+  const [mask, setMask] = useState<RetailMask>(0);
 
-  function toggleCheck(key: keyof CheckState) {
-    setChecks((prev) => ({ ...prev, [key]: !prev[key] }));
-  }
-
-  // Grounded in the controlled retail returns study in "Free Above, Sufficient Below":
-  // - Eligibility check resolves all 456 eligible logged requests, leaving 10 eligible destinations unresolved
-  //   until the service checks destination eligibility directly.
-  // - Strengthening the promise to honor the customer's specific choice exposes 43 / 373 ambiguous orders
-  //   unless a trustworthy signed record of that choice crosses the waist.
-  const unresolvedLogged = checks.balance && checks.eligibility ? 0 : checks.balance ? 64 : 182;
-  const unresolvedDestinations = !checks.eligibility
-    ? 10
-    : promise === "honor-choice" && !checks.signedChoice
-      ? 10
-      : 0;
-  const ambiguousChoiceOrders =
-    promise === "honor-choice"
-      ? checks.signedChoice && checks.eligibility && checks.balance
-        ? 0
-        : checks.eligibility && checks.balance
-          ? 43
-          : 118
-      : checks.eligibility && checks.balance
-        ? 0
-        : 52;
-
-  const totalGuaranteed =
-    unresolvedLogged === 0 &&
-    unresolvedDestinations === 0 &&
-    ambiguousChoiceOrders === 0;
+  const { total, calls, giftCalls } = audit.orders;
+  const ambiguousOrders = audit.orders.ambiguous[mask];
+  const validPairs = audit.orders.pairs[mask];
+  const allDecided = ambiguousOrders === 0;
+  const giftOffered = (mask & 1) === 1;
+  const choiceRecorded = (mask & 2) === 2;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -56,95 +32,46 @@ export function ActionWaistSimulator() {
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule pb-4">
           <div>
             <div className="font-mono text-[11px] uppercase tracking-wider text-subtle">
-              Interactive Model · Observation Sufficiency
+              Interactive audit · τ-bench retail returns
             </div>
             <h4 className="!mt-1 !mb-0 font-serif text-lg font-semibold normal-case tracking-normal text-ink">
-              What the refund waist must observe
+              What happens when a store adds a refund option nobody uses?
             </h4>
           </div>
           <span
             className={`rounded-sm border px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider ${
-              totalGuaranteed
+              allDecided
                 ? "border-ok/30 bg-ok-soft text-ok"
                 : "border-signal/30 bg-signal-soft text-signal"
             }`}
           >
-            {totalGuaranteed ? "Sufficient" : "Ambiguous"}
+            {allDecided ? "All decided" : "Ambiguous"}
           </span>
         </div>
 
-        {/* Promise selector */}
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <span className="font-mono text-xs text-muted">
-            1. Service promise:
-          </span>
-          <div className="inline-flex rounded border border-rule bg-paper p-0.5 font-sans text-xs">
-            <button
-              type="button"
-              onClick={() => setPromise("eligible-only")}
-              className={`rounded-sm px-3 py-1.5 transition-colors cursor-pointer ${
-                promise === "eligible-only"
-                  ? "bg-surface-raised font-medium text-ink shadow-card"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              Eligible destination
-            </button>
-            <button
-              type="button"
-              onClick={() => setPromise("honor-choice")}
-              className={`rounded-sm px-3 py-1.5 transition-colors cursor-pointer ${
-                promise === "honor-choice"
-                  ? "bg-surface-raised font-medium text-ink shadow-card"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              Honor customer&apos;s exact choice
-            </button>
-          </div>
-        </div>
-
-        {/* Waist checks */}
+        {/* Configuration selector */}
         <div className="mt-4">
           <div className="mb-2 font-mono text-xs text-muted">
-            2. Distinctions preserved at the narrow waist:
+            Interface configuration (promise: honor the customer&apos;s exact choice):
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
-            {(
-              [
-                {
-                  key: "balance",
-                  label: "Server-computed balance",
-                  detail: "Derives refundable amount from ledger",
-                },
-                {
-                  key: "eligibility",
-                  label: "Eligible destinations",
-                  detail: "Checks original payment rails",
-                },
-                {
-                  key: "signedChoice",
-                  label: "Trusted choice record",
-                  detail: "Verifies customer-selected rail",
-                },
-              ] as const
-            ).map((item) => {
-              const active = checks[item.key];
+            {MODES.map((item, idx) => {
+              const active = mask === item.mask;
               return (
                 <button
-                  key={item.key}
+                  key={item.mask}
                   type="button"
-                  onClick={() => toggleCheck(item.key)}
+                  onClick={() => setMask(item.mask)}
                   aria-pressed={active}
                   className={`rounded border p-3 text-left transition-colors cursor-pointer ${
                     active
                       ? "border-accent bg-surface-raised"
-                      : "border-rule bg-paper opacity-75 hover:opacity-100"
+                      : "border-rule bg-paper opacity-80 hover:opacity-100"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-sans text-xs font-medium text-ink">
-                      {item.label}
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-subtle">
+                      Step {idx + 1}
                     </span>
                     <span
                       className={`h-2 w-2 rounded-full ${
@@ -152,9 +79,9 @@ export function ActionWaistSimulator() {
                       }`}
                     />
                   </div>
-                  <p className="!mb-0 mt-1 font-sans text-[11px] leading-snug text-muted">
-                    {item.detail}
-                  </p>
+                  <div className="mt-1 font-sans text-xs font-medium text-ink">
+                    {item.label}
+                  </div>
                 </button>
               );
             })}
@@ -163,16 +90,16 @@ export function ActionWaistSimulator() {
 
         {/* Architectural diagram */}
         <div className="mt-5 rounded border border-rule bg-paper p-4">
-          <div className="grid items-center gap-3 text-center sm:grid-cols-[1fr_auto_1.2fr_auto_1fr]">
+          <div className="grid items-center gap-3 text-center sm:grid-cols-[1fr_auto_1.25fr_auto_1fr]">
             <div className="rounded border border-dashed border-rule-strong bg-surface/60 px-3 py-2.5">
               <div className="font-mono text-[10px] uppercase tracking-wider text-subtle">
                 Free Above
               </div>
               <div className="mt-0.5 font-serif text-sm font-medium text-ink">
-                Ephemeral UI
+                Agent-built screen
               </div>
               <div className="mt-0.5 font-sans text-[11px] text-muted">
-                Unreviewed code
+                Nobody reviews it
               </div>
             </div>
 
@@ -181,7 +108,7 @@ export function ActionWaistSimulator() {
             <motion.div
               layout
               className={`rounded border px-3 py-2.5 transition-colors ${
-                totalGuaranteed
+                allDecided
                   ? "border-ok/50 bg-ok-soft/60"
                   : "border-signal/50 bg-signal-soft/60"
               }`}
@@ -190,18 +117,16 @@ export function ActionWaistSimulator() {
                 Sufficient Below
               </div>
               <div className="mt-0.5 font-serif text-sm font-semibold text-ink">
-                Action Waist
+                The waist
               </div>
               <div className="mt-1 flex justify-center gap-1.5 font-mono text-[10px]">
-                <span className={checks.balance ? "text-ok" : "text-subtle line-through"}>
-                  bal
+                <span className="text-ok">orig</span>
+                <span className="text-rule-strong">·</span>
+                <span className={giftOffered ? "text-accent" : "text-subtle line-through"}>
+                  gift
                 </span>
                 <span className="text-rule-strong">·</span>
-                <span className={checks.eligibility ? "text-ok" : "text-subtle line-through"}>
-                  elig
-                </span>
-                <span className="text-rule-strong">·</span>
-                <span className={checks.signedChoice ? "text-ok" : "text-subtle line-through"}>
+                <span className={choiceRecorded ? "text-ok" : "text-subtle line-through"}>
                   choice
                 </span>
               </div>
@@ -211,49 +136,43 @@ export function ActionWaistSimulator() {
 
             <div className="rounded border border-rule bg-surface px-3 py-2.5">
               <div className="font-mono text-[10px] uppercase tracking-wider text-subtle">
-                Irreversible
+                Can&apos;t be undone
               </div>
               <div className="mt-0.5 font-serif text-sm font-medium text-ink">
-                Refund Commit
+                Refund sent
               </div>
               <div className="mt-0.5 font-sans text-[11px] text-muted">
-                Payment rail
+                Money moves
               </div>
             </div>
           </div>
         </div>
 
-        {/* Metrics readout */}
+        {/* Measured audit metrics directly from audit.json */}
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <MetricCard
-            label="Unresolved logged requests"
-            value={`${unresolvedLogged} / 456`}
-            ok={unresolvedLogged === 0}
+            label="Orders with unclear choice"
+            value={`${ambiguousOrders} / ${total}`}
+            ok={ambiguousOrders === 0}
           />
           <MetricCard
-            label="Unresolved destinations"
-            value={`${unresolvedDestinations} / 10`}
-            ok={unresolvedDestinations === 0}
+            label="Valid order–destination pairs"
+            value={`${validPairs}`}
+            ok={true}
           />
           <MetricCard
-            label={
-              promise === "honor-choice"
-                ? "Choice-ambiguous orders"
-                : "Order-level ambiguity"
-            }
-            value={`${ambiguousChoiceOrders} / 373`}
-            ok={ambiguousChoiceOrders === 0}
+            label="Logged gift-card refunds"
+            value={`${giftCalls} / ${calls}`}
+            ok={true}
           />
         </div>
 
         <p className="!mb-0 mt-4 font-sans text-xs leading-relaxed text-muted">
-          {promise === "eligible-only" && checks.balance && checks.eligibility
-            ? "With balance and eligibility checks enforced below the waist, all 456 eligible logged requests resolve without reviewing the UI. Switch the promise to “Honor customer's exact choice” to see how a stronger guarantee re-opens ambiguity on 43 of 373 orders."
-            : promise === "honor-choice" && !checks.signedChoice
-              ? "Two requests can look identical to the payment service yet disagree on where the customer wanted the refund sent. Adding a trustworthy record of customer choice closes the remaining 43 ambiguous orders."
-              : totalGuaranteed
-                ? "The waist now observes every distinction required by the active promise. Any unreviewed dashboard above it cannot violate this guarantee."
-                : "Removing a required observation lets distinct situations collapse into the same request at the boundary, forcing either review or silent policy failure."}
+          {mask === 0
+            ? "With only the original payment method eligible, every one of the 373 delivered orders has a single valid destination. All 456 benchmark return calls went back to the original method."
+            : mask === 1
+              ? "Offering gift-card refunds expands the valid pairs from 373 to 416. Even though 0 of 456 logged calls used a gift card, 43 orders belong to customers who have a gift card on file, so the service can no longer tell which destination the customer asked for."
+              : "Adding a trustworthy record of the customer's choice settles all 43 orders without removing the gift-card option. No screen built above the waist, reviewed or not, can redirect those refunds."}
         </p>
       </div>
     </MotionConfig>

@@ -8,7 +8,7 @@ import { InlineMath } from "@/components/editorial/InlineMath";
 export const metadata: Metadata = {
   title: "Research",
   description:
-    "Papers, mathematical working notes, and interactive explainers on agent authorization and interface guarantees.",
+    "Papers, math notes, and interactive models on what services must check for themselves when AI agents act through them.",
 };
 
 export default function ResearchIndexPage() {
@@ -27,8 +27,8 @@ export default function ResearchIndexPage() {
           AI agents can now write software nobody reviews. This research asks
           what the systems underneath — payment services, stores, shared team
           workspaces — must check for themselves to stay safe anyway. Each paper
-          opens in plain language; the proofs come after. Some come with
-          interactive models.
+          opens in plain language, and the formal details follow. Some include
+          interactive models you can try.
         </p>
       </header>
 
