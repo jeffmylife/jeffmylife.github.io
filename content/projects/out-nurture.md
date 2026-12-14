@@ -4,7 +4,7 @@ kind: company
 role: "Co-founder & Engineer"
 period: "2024 — Present"
 status: active
-summary: "Conversational AI and automated workflow infrastructure for outbound lead engagement, qualification, and marketing pipelines."
+summary: "An AI agent that follows up with every sales lead by text and email, figures out who is ready to talk, and hands those conversations to a person."
 url: "https://outnurture.com"
 topics:
   - startups
@@ -12,9 +12,9 @@ topics:
   - agents
   - ai-engineering
 highlights:
-  - "Built conversational SMS/email agents that engage cold inbound leads with context-aware follow-up and handoff."
-  - "Migrated backend from Supabase RLS to Convex capability-wrapped mutations for crisp multi-tenant isolation."
-  - "Directly inspired ongoing research into narrow-waist authorization for agentic workflows."
+  - "Built SMS and email agents that answer each lead's actual question, follow up over time, and hand off when the lead is ready."
+  - "Rebuilt the backend from Supabase row-level security to deny-by-default Convex functions, so each customer's data stays separate by construction."
+  - "The authorization problems from building it led directly to my research on what services must check for themselves."
 featured: true
 order: 1
 draft: false
@@ -25,15 +25,15 @@ related:
 
 ## What Out Nurture does
 
-[Out Nurture](https://outnurture.com) started from a simple observation working with real estate and local service teams: getting online leads is only half the problem. Cold leads require patient, personalized, diligent follow-up — the exact two traits (patience with rejection and per-lead research) that burn out human operators and fail under canned drip campaigns.
+[Out Nurture](https://outnurture.com) started from something we kept seeing with real estate and local service teams: getting online leads is only half the problem. Most leads aren't ready to buy the day they fill out a form. Turning them into customers takes patient, personal follow-up over weeks: answering the question they actually asked, checking back at the right time, and not giving up after one unanswered text.
 
-Out Nurture automates those conversations with an AI agent that responds to each lead's actual inquiry, follows up intelligently over time, and hands off warm, qualified conversations to a human once they are ready.
+People burn out on that work, and canned drip campaigns are easy to ignore. Out Nurture hands it to an AI agent. The agent replies to each lead's actual inquiry, follows up over time, and passes the conversation to a person on the team once the lead is warm and qualified.
 
-## Engineering lessons
+## What building it taught me
 
-Building and operating Out Nurture across two full architecture iterations taught me most of what I care about in AI systems today:
+Building and running Out Nurture through two full architectures taught me most of what I now believe about AI systems:
 
-- **Default-deny backend boundaries beat bolted-on policies.** Moving from externalized RLS rules to typed, identity-wrapped Convex functions turned authorization from a source of bugs into a few readable lines per endpoint.
-- **Conversation state is a workflow problem, not just a prompt problem.** Timing, idempotency, handoff triggers, and CRM synchronization matter far more in production than clever system prompts.
+- **Deny by default beats policies bolted on the side.** Moving from RLS rules kept in a dashboard to typed Convex functions that check identity up front turned authorization from a steady source of bugs into a few readable lines per endpoint.
+- **A conversation is a workflow, not a prompt.** In production, timing, retries that don't double-send, handoff triggers, and keeping the CRM in sync matter far more than a clever system prompt.
 
-For the full engineering arc from Out Nurture to my formal research, see [From Out Nurture to the Action Waist](ref:writing/from-out-nurture-to-the-action-waist).
+The full story, from Out Nurture to my research, is in [From Out Nurture to the Action Waist](ref:writing/from-out-nurture-to-the-action-waist).

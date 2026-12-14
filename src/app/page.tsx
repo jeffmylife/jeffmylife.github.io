@@ -67,7 +67,7 @@ export default function HomePage() {
             </Link>
           </h2>
           <p className="mt-1 text-sm text-muted">
-            Two 3D audits on real benchmark data. Watch requests the logs said
+            Two 3D audits on public benchmark data. Watch requests the logs said
             were safe turn out not to be.
           </p>
           <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-accent">
@@ -295,12 +295,13 @@ export default function HomePage() {
           linkLabel="Browse skills"
         />
         <p className="mt-3 max-w-2xl font-sans text-sm leading-relaxed text-muted">
-          Reusable workflows distilled from my personal research knowledge base.
-          Each skill is published verbatim in the Agent Skills{" "}
+          Step-by-step workflows from my research knowledge base: checking for
+          prior work, trying to disprove a claim, publishing safely. Each one is
+          published as-is in the Agent Skills{" "}
           <code className="rounded border border-rule bg-surface px-1 py-0.5 font-mono text-xs text-ink">
             SKILL.md
           </code>{" "}
-          format so humans and coding agents can read or download it directly.
+          format, so people and coding agents can read it or download it.
         </p>
 
         <div className="mt-6 grid gap-4 md:grid-cols-3">

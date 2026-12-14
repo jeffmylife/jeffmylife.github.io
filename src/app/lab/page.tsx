@@ -2,11 +2,49 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { WaistField } from "@/experiences/waist-field-wasm/Experience";
+import { SITE } from "@/content/site";
+
+const LAB_TITLE = "The Action Waist: what a service must check when AI agents act";
+const LAB_DESC =
+  "Two interactive 3D audits on public benchmark data: 396 airline bookings the logs never showed, and a refund option nobody used that still breaks verification.";
 
 export const metadata: Metadata = {
-  title: "The Action Waist: what a service must check when AI agents act",
-  description:
-    "Two interactive 3D audits on public benchmark data: 396 airline bookings the logs never showed, and a refund option nobody used that still breaks verification.",
+  title: LAB_TITLE,
+  description: LAB_DESC,
+  openGraph: {
+    type: "website",
+    siteName: SITE.name,
+    url: `${SITE.url}/lab`,
+    title: LAB_TITLE,
+    description: LAB_DESC,
+    images: [
+      {
+        url: `${SITE.url}/og/lab.png`,
+        width: 1200,
+        height: 630,
+        alt: "The Action Waist — 3D WebAssembly visualization showing 3,913 decided bookings descending and 396 orbiting the decision boundary",
+      },
+    ],
+    videos: [
+      {
+        url: `${SITE.url}/og/lab-preview.mp4`,
+        secureUrl: `${SITE.url}/og/lab-preview.mp4`,
+        type: "video/mp4",
+        width: 1200,
+        height: 630,
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    creator: "@jeffreylemoine",
+    title: LAB_TITLE,
+    description: LAB_DESC,
+    images: [`${SITE.url}/og/lab.png`],
+  },
+  alternates: {
+    canonical: `${SITE.url}/lab`,
+  },
 };
 
 export default function LabPage() {
@@ -32,7 +70,7 @@ export default function LabPage() {
               href="/research/free-above-sufficient-below"
               className="inline-flex items-center gap-1 hover:underline"
             >
-              Read Free Above, Sufficient Below <ArrowUpRight size={15} />
+              Read the paper: Free Above, Sufficient Below <ArrowUpRight size={15} />
             </Link>
             <Link href="/play" className="inline-flex items-center gap-1 hover:underline">
               Play Soft Breach <ArrowUpRight size={15} />

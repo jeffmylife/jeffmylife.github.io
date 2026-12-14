@@ -7,7 +7,7 @@ import { formatShortDate, getAllSkills } from "@/content/loader";
 export const metadata: Metadata = {
   title: "Skills & Knowledge System",
   description:
-    "Public Agent Skills catalog and overview of Jeffrey Lemoine's agent-assisted research loop.",
+    "Public Agent Skills from Jeffrey Lemoine's research workflow, and how that workflow fits together.",
 };
 
 export default function SkillsIndexPage() {
@@ -23,12 +23,12 @@ export default function SkillsIndexPage() {
           Reusable Workflows for Research &amp; Publishing
         </h1>
         <p className="mt-3 font-serif text-lg leading-relaxed text-muted">
-          Distilled procedures from my local-first knowledge base. Every skill
-          is published verbatim in the{" "}
+          Step-by-step procedures from my local-first research knowledge base.
+          Every skill is published as-is in the{" "}
           <code className="rounded border border-rule bg-surface px-1.5 py-0.5 font-mono text-sm text-ink">
             SKILL.md
           </code>{" "}
-          format so humans and agents can inspect, copy, or fetch it directly.
+          format, so people and agents can read, copy, or fetch it.
         </p>
       </header>
 
@@ -42,22 +42,22 @@ export default function SkillsIndexPage() {
             {
               step: "01",
               title: "Ingest & Synthesize",
-              desc: "Private raw reading and notes organized into a linked local wiki.",
+              desc: "Private reading and notes, organized into a linked local wiki.",
             },
             {
               step: "02",
               title: "Sweep & Falsify",
-              desc: "Check prior work, then write down the result that would kill the idea before testing it.",
+              desc: "Check for prior work, then write down what result would kill the idea before testing it.",
             },
             {
               step: "03",
               title: "Draft & Model",
-              desc: "LaTeX manuscripts paired with interactive web explanations.",
+              desc: "LaTeX manuscripts alongside interactive web explainers.",
             },
             {
               step: "04",
               title: "Sanitized Export",
-              desc: "One-way PR boundary with Zod, math, and leak checks before shipping.",
+              desc: "One approved piece at a time, through a pull request with schema, math, and leak checks.",
             },
           ].map((stage) => (
             <div

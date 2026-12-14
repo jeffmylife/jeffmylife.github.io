@@ -5,7 +5,7 @@ import { WritingIndex } from "@/components/writing/WritingIndex";
 export const metadata: Metadata = {
   title: "Writing",
   description:
-    "Essays and short notes on software engineering, AI systems, authorization, and building companies.",
+    "Essays and short notes on building software, AI systems, authorization, and startups.",
 };
 
 export default function WritingPage() {
@@ -31,9 +31,9 @@ export default function WritingPage() {
           Essays &amp; Short Notes
         </h1>
         <p className="mt-3 font-serif text-lg leading-relaxed text-muted">
-          Longer essays alongside shorter working thoughts — one chronological
-          stream covering software architecture, agents, startups, and lessons
-          from shipping.
+          Essays and shorter notes in one stream, newest first: what I learned
+          shipping AI products, how agents change software, and the ideas behind
+          the research.
         </p>
       </header>
 
