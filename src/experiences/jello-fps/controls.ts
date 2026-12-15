@@ -1,15 +1,16 @@
 import { Input } from "./abi.mjs";
-import { attachGamepad } from "./gamepad";
+import { attachGamepad, type PadCommand } from "./gamepad";
 
 const action: Record<string, number> = {
-  Digit1: Input.pulse,
-  Digit2: Input.seal,
-  Numpad1: Input.pulse,
-  Numpad2: Input.seal,
+  Digit1: Input.launch,
+  Digit2: Input.split,
+  Numpad1: Input.launch,
+  Numpad2: Input.split,
   KeyE: Input.focus,
   ShiftLeft: Input.focus,
   ShiftRight: Input.focus,
   Space: Input.jump,
+  KeyR: Input.retry,
 };
 
 export function attachControls(
@@ -20,7 +21,7 @@ export function attachControls(
   toggleMute: () => void,
   showFallback: () => void,
   connected: (present: boolean) => void,
-  confirm: () => void,
+  menu: (command: PadCommand) => void,
 ) {
   const options = { signal };
   const keys = new Set<string>();
@@ -46,7 +47,7 @@ export function attachControls(
   let sensitivity = 1;
   let horizontal = 0,
     vertical = 0;
-  const controller = attachGamepad(signal, () => active, connected, pause, confirm);
+  const controller = attachGamepad(signal, () => active, connected, pause, menu);
   const result = { x: 0, z: 0, yaw: 0, pitch: 0, buttons: 0 };
 
   function start(touch: boolean) {
@@ -144,7 +145,7 @@ export function attachControls(
     (e) => {
       if (!active) return;
       e.preventDefault();
-      const button = e.button === 0 ? Input.pulse : e.button === 2 ? Input.seal : 0;
+      const button = e.button === 0 ? Input.launch : e.button === 2 ? Input.split : 0;
       mouse |= button;
       pressed |= button;
     },
@@ -153,8 +154,8 @@ export function attachControls(
   window.addEventListener(
     "mouseup",
     (e) => {
-      if (e.button === 0) mouse &= ~Input.pulse;
-      if (e.button === 2) mouse &= ~Input.seal;
+      if (e.button === 0) mouse &= ~Input.launch;
+      if (e.button === 2) mouse &= ~Input.split;
     },
     options,
   );
@@ -231,9 +232,9 @@ export function attachControls(
         button.setPointerCapture(e.pointerId);
         touchButtons |= mask;
         pressed |= mask;
-        // One thumb can track a moving core and hold fire while the other
+        // One thumb can steer a shot while the other
         // stays on the movement stick.
-        if (aimId === -1 && (mask === Input.pulse || mask === Input.seal)) {
+        if (aimId === -1 && (mask === Input.launch || mask === Input.split)) {
           aimId = e.pointerId;
           ax = e.clientX;
           ay = e.clientY;
@@ -254,10 +255,10 @@ export function attachControls(
   function sample(dt: number) {
     const gamepad = active ? controller() : undefined;
     let held = mouse | touchButtons;
-    if (keys.has("Digit1") || keys.has("Numpad1")) held |= Input.pulse;
-    if (keys.has("Digit2") || keys.has("Numpad2")) held |= Input.seal;
+    if (keys.has("Digit1") || keys.has("Numpad1")) held |= Input.launch;
+    if (keys.has("Digit2") || keys.has("Numpad2")) held |= Input.split;
     if (keys.has("KeyE") || keys.has("ShiftLeft") || keys.has("ShiftRight")) held |= Input.focus;
-    result.buttons = held | pressed | (gamepad?.buttons ?? 0);
+    result.buttons = held | pressed | (pressed << 8) | (gamepad?.buttons ?? 0);
     result.x = Number(keys.has("KeyD")) - Number(keys.has("KeyA")) + stickX + (gamepad?.x ?? 0);
     result.z = Number(keys.has("KeyW")) - Number(keys.has("KeyS")) - stickY + (gamepad?.z ?? 0);
     // Brief arrow taps make small corrections. Held arrows accelerate to pan.

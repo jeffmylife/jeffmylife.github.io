@@ -3,21 +3,20 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@base-ui/react/button";
-import { Slider } from "@base-ui/react/slider";
+import { Bindings, Controls, desktop, mobile, gamepad } from "./ControlGuide";
+import { LiveHUD } from "./LiveHUD";
 import {
   ArrowLeft,
   ArrowUpRight,
   AudioLines,
-  ChevronRight,
   CornerDownLeft,
-  Crosshair,
-  Diamond,
-  Focus,
+  Grid3x3,
+  Medal,
+  Shuffle,
   Gamepad2,
   Keyboard,
   Maximize,
   Minimize,
-  MoveUp,
   Pause,
   Play,
   RotateCcw,
@@ -26,225 +25,31 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { Input } from "./abi.mjs";
+import { boards, number, remix, medal, type RecordBook } from "./boards";
+import type { PadCommand } from "./gamepad";
+import { FinishTools } from "./FinishTools";
+import { readChallenge, goal, verdict, type Challenge } from "./challenge";
+import { BoardPicker } from "./BoardPicker";
 import { openGame, type Game, type Mode, type Run } from "./game";
 import type { TrackState } from "./music";
 import css from "./game.module.css";
 
-const desktop = [
-  ["Aim", "Mouse / Arrows"],
-  ["Fire", "Left click / 1"],
-  ["Move", "W A S D"],
-  ["Seal", "Right click / 2"],
-  ["Jump", "Space"],
-  ["Hold to slow time", "Shift / E"],
-  ["Pause", "Esc / P"],
-  ["Mute", "M"],
-];
-const mobile = [
-  ["Aim", "Swipe"],
-  ["Fire", "Hold crosshair"],
-  ["Move", "Left stick"],
-  ["Seal", "Diamond"],
-  ["Jump", "Up arrow"],
-  ["Slow time", "Hold focus"],
-];
-const gamepad = [
-  ["Aim", "Right stick"],
-  ["Fire", "RT / R2"],
-  ["Move", "Left stick / D-pad"],
-  ["Seal", "LT / L2"],
-  ["Jump", "A / Cross"],
-  ["Hold to slow time", "LB / L1"],
-  ["Pause or resume", "Start"],
-];
-
-function Bindings({ keys, brief = false }: { keys: string[][]; brief?: boolean }) {
-  return (
-    <dl className={brief ? css.quick : undefined} aria-label="How to play">
-      {(brief ? keys.slice(0, 4) : keys).map(([name, key]) => (
-        <div key={name}>
-          <dt>{name}</dt>
-          <dd>
-            <kbd>{key}</kbd>
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
+function seedFor(board: number, shared?: Challenge | null) {
+  if (shared?.board === board) return shared.seed;
+  return board === remix ? Math.floor(Math.random() * 0xfffffe) + 1 : 1;
 }
-
-function Controls({
-  keys,
-  sensitivity,
-  change,
-  volume,
-  music,
-}: {
-  keys: string[][];
-  sensitivity: number;
-  change(value: number): void;
-  volume: number;
-  music(value: number): void;
-}) {
-  return (
-    <div className={css.guide}>
-      <h2>Controls</h2>
-      <Bindings keys={keys} />
-      <p>
-        Hit the glowing core for triple damage. Seal a blob, then shoot the glass to shatter nearby targets.
-        {keys === mobile && " Drag the fire button to aim as you shoot."}
-      </p>
-      <p>
-        Leave pink circles before lightning strikes. Jump the amber sweep or take a side ramp. Hit the Crown’s
-        moving core or seal it and shoot the glass.
-      </p>
-      <Slider.Root min={25} max={250} step={5} value={sensitivity} onValueChange={change}>
-        <div className={css.sliderLabel}>
-          <Slider.Label>Aim sensitivity</Slider.Label>
-          <span>{(sensitivity / 100).toFixed(2)}×</span>
-        </div>
-        <Slider.Control className={css.slider}>
-          <Slider.Track className={css.track}>
-            <Slider.Indicator />
-          </Slider.Track>
-          <Slider.Thumb className={css.thumb} aria-label="Aim sensitivity" />
-        </Slider.Control>
-      </Slider.Root>
-      <Slider.Root min={0} max={100} step={5} value={volume} onValueChange={music}>
-        <div className={css.sliderLabel}>
-          <Slider.Label>Music volume</Slider.Label>
-          <span>{volume ? `${volume}%` : "Off"}</span>
-        </div>
-        <Slider.Control className={css.slider}>
-          <Slider.Track className={css.track}>
-            <Slider.Indicator />
-          </Slider.Track>
-          <Slider.Thumb className={css.thumb} aria-label="Music volume" />
-        </Slider.Control>
-      </Slider.Root>
-    </div>
-  );
-}
-
-function LiveHUD({
-  pause,
-  toggle,
-  muted,
-  pad,
-}: {
-  pause(): void;
-  toggle(): void;
-  muted: boolean;
-  pad: boolean;
-}) {
-  return (
-    <div className={css.hud}>
-      <div className={css.scoreboard}>
-        <div>
-          <span>Score</span>
-          <strong data-hud="score">00000</strong>
-        </div>
-        <div>
-          <span>Wave</span>
-          <strong>
-            <b data-hud="wave">01</b>
-            <small> / 05</small>
-          </strong>
-        </div>
-        <div className={css.remaining}>
-          <span>Left</span>
-          <strong data-hud="remaining">5</strong>
-        </div>
-        <div>
-          <span>
-            Gate <b className={css.detail}>integrity</b>
-          </span>
-          <div className={css.integrity} role="img" aria-label="Gate integrity 5 of 5" data-hud="integrity">
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-          </div>
-        </div>
-      </div>
-      <div className={css.gameTools}>
-        <Button aria-label={muted ? "Unmute (M)" : "Mute (M)"} onClick={toggle}>
-          {muted ? <VolumeX /> : <Volume2 />}
-        </Button>
-        <Button aria-label="Pause game" onClick={pause}>
-          <Pause size={16} fill="currentColor" />
-          <span>{pad ? "Start" : "Esc"}</span>
-        </Button>
-      </div>
-      <div className={css.reticle} data-hud="reticle" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-        <i />
-        <b />
-      </div>
-      <div className={css.notice} data-hud="message" role="status" />
-      <canvas width={204} height={242} aria-label="Arena radar" className={css.radar} data-hud="radar" />
-      <div className={css.boss} data-hud="boss" hidden>
-        <span>Crown · Hit core</span>
-        <div>
-          <i data-hud="bossMeter" />
-        </div>
-      </div>
-      <div className={css.incoming} data-hud="incoming" hidden>
-        <strong data-hud="order" role="status" />
-        <span data-hud="countdown" />
-        <i data-hud="timer" />
-      </div>
-      <div className={css.lesson} data-hud="lesson" hidden />
-      <div className={css.reward}>
-        <strong data-hud="points" hidden />
-        <span data-hud="streak" hidden />
-      </div>
-      <div className={css.critical} data-hud="critical" hidden>
-        Core ×3
-      </div>
-      <div className={css.warning} data-hud="danger" hidden>
-        <ChevronRight size={36} />
-      </div>
-      <div className={css.charges}>
-        <div>
-          <Focus />
-          Focus <kbd>{pad ? "LB" : "Shift"}</kbd>
-          <span>
-            <i data-hud="focus" />
-          </span>
-        </div>
-        <div>
-          <Diamond />
-          Seal <kbd>{pad ? "LT" : "RMB / 2"}</kbd>
-          <span>
-            <i data-hud="seal" />
-          </span>
-        </div>
-      </div>
-      <div className={css.touch}>
-        <div className={css.stick} data-stick>
-          <i />
-        </div>
-        <Button data-action={Input.jump} aria-label="Jump">
-          <MoveUp />
-        </Button>
-        <Button data-action={Input.focus} aria-label="Hold to focus">
-          <Focus />
-        </Button>
-        <Button data-action={Input.seal} aria-label="Seal">
-          <Diamond />
-        </Button>
-        <Button data-action={Input.pulse} aria-label="Kinetic pulse">
-          <Crosshair />
-        </Button>
-      </div>
-    </div>
-  );
-}
+const progressKey = "soft-breach-trick-shots";
+const initial: Run = {
+  board: 0,
+  score: 0,
+  par: 1,
+  shots: 0,
+  chain: 0,
+  pops: 0,
+  banks: 0,
+  seed: 1,
+  canReplay: false,
+};
 
 function Logo() {
   return (
@@ -274,17 +79,15 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
   const [canExpand, setCanExpand] = useState(false);
   const [fallback, setFallback] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<Run>({
-    score: 0,
-    wave: 1,
-    kills: 0,
-    accuracy: 0,
-    cores: 0,
-    dodges: 0,
-    cause: 0,
-  });
+  const [result, setResult] = useState<Run>(initial);
   const [pad, setPad] = useState(false);
-  const [best, setBest] = useState(0);
+  const [records, setRecords] = useState<RecordBook>({});
+  const [frozen, setFrozen] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [selected, setSelected] = useState(0);
+  const [resumeBoard, setResumeBoard] = useState(0);
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const wins = useRef<RecordBook>({});
   const preferences = useRef({ muted: false, sensitivity: 100, volume: 55 });
   const toggleMute = useCallback(() => {
     const value = !preferences.current.muted;
@@ -312,10 +115,49 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
     } catch {}
   }
 
-  const confirm = useEffectEvent(() => {
+  const ready = mode === "loading" || mode === "ready";
+  const paused = mode === "paused";
+  const next = ready ? resumeBoard : paused ? result.board : Math.min(remix, result.board + 1);
+  const invite = ready && challenge?.board === next ? challenge : null;
+  useEffect(() => {
+    const id = choosing ? selected : (invite?.board ?? -1);
+    game.current?.inspect(id, seedFor(id, challenge));
+  }, [choosing, selected, invite, challenge]);
+  function launch(id: number, resume = false, retry = false, controller = false) {
+    const shared = ready && challenge?.board === id;
+    const seed = resume || retry ? result.seed : seedFor(id, shared ? challenge : null);
+    if (!shared && !resume && !retry) setChallenge(null);
+    game.current?.start(id, seed, touch || controller, resume);
+  }
+  function freeze() {
+    setFrozen(game.current?.freeze() ?? false);
+  }
+  function selectBoard(delta: number) {
+    const id = (selected + delta + boards.length) % boards.length;
+    setSelected(id);
+    root.current?.querySelector<HTMLButtonElement>(`[data-board="${id}"]`)?.focus();
+  }
+  const padMenu = useEffectEvent((command: PadCommand) => {
     if (!fullViewport || mode === "failed" || mode === "loading" || mode === "playing") return;
-    if (settings) setSettings(false);
-    else game.current?.start(mode !== "paused", true);
+    if (mode === "replay") {
+      if (command === "back") game.current?.exitReplay();
+      else if (command === "select") freeze();
+      else if (typeof command === "number") game.current?.orbit(command * 0.23, 0);
+      return;
+    }
+    if (settings) {
+      if (command === "back" || command === "select") setSettings(false);
+      return;
+    }
+    if (command === "back") {
+      if (choosing) setChoosing(false);
+      else if (!ready) game.current?.home();
+    } else if (command === "select") launch(choosing ? selected : next, !choosing && paused, false, true);
+    else if (command === "retry" && !ready && !choosing) launch(result.board, false, true, true);
+    else if (command === "boards" || typeof command === "number") {
+      if (!choosing) setChoosing(true);
+      else if (typeof command === "number") selectBoard(command);
+    }
   });
 
   useEffect(() => {
@@ -326,22 +168,31 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
       controller.abort();
       game.current = null;
       setMode("failed");
+      setChoosing(false);
       setSettings(false);
     }
     function change(next: Mode, run: Run) {
       setMode(next);
+      setFrozen(false);
       setSettings(false);
       setFallback(false);
       setResult(run);
-      const { score } = run;
-      if (next === "clear" || next === "breached") {
-        setBest((current) => Math.max(current, score));
-        try {
-          if (score > Number(localStorage.getItem("soft-breach-best"))) {
-            localStorage.setItem("soft-breach-best", String(score));
-          }
-        } catch {}
-      }
+      setChoosing(false);
+      if (next === "clear") {
+        const old = wins.current[run.board];
+        if (!old || old.shots > run.shots || (old.shots === run.shots && old.score < run.score)) {
+          wins.current = {
+            ...wins.current,
+            [run.board]: { shots: run.shots, score: run.score, par: run.par },
+          };
+          setRecords(wins.current);
+          try {
+            localStorage.setItem(progressKey, JSON.stringify(wins.current));
+          } catch {}
+        }
+        setSelected(Math.min(remix, run.board + 1));
+        setResumeBoard(Math.min(remix, run.board + 1));
+      } else if (next === "playing") setSelected(run.board);
     }
     document.addEventListener(
       "fullscreenchange",
@@ -354,7 +205,7 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
       change,
       lost,
       controller: setPad,
-      confirm: () => confirm(),
+      menu: (command) => padMenu(command),
       toggleMute,
       soundtrack: setTrack,
       fallback: () => setFallback(true),
@@ -364,14 +215,36 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
         game.current = session;
         setTouch(matchMedia("(pointer: coarse)").matches);
         setCanExpand(document.fullscreenEnabled);
+        const shared = fullViewport ? readChallenge(location.hash) : null;
+        setChallenge(shared);
         try {
           const value = Number(localStorage.getItem("soft-breach-sensitivity"));
           if (value >= 25 && value <= 250) preferences.current.sensitivity = value;
           const music = localStorage.getItem("soft-breach-music");
           if (music !== null && +music >= 0 && +music <= 100) preferences.current.volume = +music;
           preferences.current.muted = localStorage.getItem("soft-breach-muted") === "true";
-          setBest(Number(localStorage.getItem("soft-breach-best")) || 0);
+          const book = JSON.parse(localStorage.getItem(progressKey) || "{}");
+          if (book && typeof book === "object") {
+            for (let i = 0; i < remix + 1; i++) {
+              const best = book[i];
+              if (
+                best &&
+                Number.isInteger(best.shots) &&
+                Number.isInteger(best.par) &&
+                Number.isInteger(best.score)
+              )
+                wins.current[i] = best;
+            }
+            setRecords(wins.current);
+            const first = boards.findIndex((_, i) => !wins.current[i]);
+            setSelected(first < 0 ? 0 : first);
+            setResumeBoard(first < 0 ? 0 : first);
+          }
         } catch {}
+        if (shared) {
+          setSelected(shared.board);
+          setResumeBoard(shared.board);
+        }
         const prefs = preferences.current;
         setSensitivity(prefs.sensitivity);
         setMuted(prefs.muted);
@@ -389,7 +262,7 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
       controller.abort();
       game.current = null;
     };
-  }, [attempt, toggleMute]);
+  }, [attempt, toggleMute, fullViewport]);
 
   useEffect(() => {
     if (!fallback) return;
@@ -397,25 +270,57 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
     return () => window.clearTimeout(id);
   }, [fallback]);
 
-  useEffect(() => {
-    if (mode === "playing" || mode === "loading" || mode === "failed") return;
-    function shortcut(event: KeyboardEvent) {
-      if (event.code === "Escape" && settings) setSettings(false);
-      if (event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.code === "KeyM" && !event.repeat && fullViewport) toggleMute();
-      if (event.target !== document.body && event.target !== root.current?.querySelector("canvas")) return;
-      if (event.code === "Enter" && !event.repeat && !settings && fullViewport) {
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      mode === "playing" ||
+      mode === "loading" ||
+      mode === "failed" ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.repeat
+    )
+      return;
+    if (mode === "replay") {
+      if (event.code === "Escape" || event.code === "Enter") game.current?.exitReplay();
+      else if (event.code === "Space") {
         event.preventDefault();
-        game.current?.start(mode !== "paused", touch);
+        freeze();
+      } else if (event.code === "ArrowLeft" || event.code === "ArrowRight") {
+        event.preventDefault();
+        game.current?.orbit(event.code === "ArrowLeft" ? -0.25 : 0.25, 0);
       }
+      return;
     }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [mode, settings, fullViewport, touch, toggleMute]);
-
-  const ready = mode === "ready" || mode === "loading";
+    if (event.code === "Escape") {
+      setSettings(false);
+      setChoosing(false);
+      return;
+    }
+    if (!fullViewport) return;
+    if (event.code === "KeyM") toggleMute();
+    if (settings) return;
+    if (choosing && event.code.startsWith("Arrow")) {
+      const delta =
+        event.code === "ArrowDown" ? 3 : event.code === "ArrowUp" ? -3 : event.code === "ArrowLeft" ? -1 : 1;
+      event.preventDefault();
+      selectBoard(delta);
+      return;
+    }
+    if (event.target !== document.body && event.target !== root.current?.querySelector("canvas")) return;
+    if (event.code === "KeyV" && mode === "clear" && !choosing) game.current?.watch();
+    if (event.code === "KeyR" && !ready && !choosing) launch(result.board, false, true);
+    if (event.code === "Enter") {
+      event.preventDefault();
+      launch(choosing ? selected : next, !choosing && paused);
+    }
+  });
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => shortcut(event);
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, []);
   const live = mode === "playing";
-  const paused = mode === "paused";
   const failed = mode === "failed";
   const listening = track === "playing" || track === "loading";
   const bindings = pad ? gamepad : touch ? mobile : desktop;
@@ -424,9 +329,29 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
     if (volume === 0) music(55);
     game.current?.preview(!listening);
   }
-  const enter = () => game.current?.start(!paused, touch);
+  const enter = () => launch(next, paused);
+  const retry = () => launch(result.board, false, true);
+  const award = medal(result.shots, result.par);
+  const progress = boards.slice(0, remix).reduce((count, _, i) => count + Number(!!records[i]), 0);
+  const action =
+    mode === "loading"
+      ? "Loading…"
+      : invite
+        ? "Play"
+        : paused
+          ? "Resume"
+          : next === remix
+            ? ready
+              ? "Play Remix"
+              : "New remix"
+            : ready
+              ? next === 0
+                ? "Play"
+                : "Continue"
+              : "Next board";
   const leave = () => {
     if (settings) setSettings(false);
+    else if (choosing) setChoosing(false);
     else game.current?.home();
   };
   return (
@@ -438,15 +363,36 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
       data-mode={mode}
       data-touch={touch}
       data-controller={pad}
+      data-screen={choosing ? "boards" : settings ? "controls" : "default"}
     >
       <canvas key={attempt} tabIndex={-1} aria-label="Soft Breach rooftop arena" />
       <LiveHUD pause={() => game.current?.pause()} toggle={toggleMute} muted={muted} pad={pad} />
-      {fallback && live && <div className={css.hint}>Free cursor · Move the mouse or use arrows to aim</div>}
-      {!live && (
+      {fallback && live && <div className={css.hint}>Mouse unlocked · Arrow keys still work</div>}
+      {mode === "clear" && !choosing && <FinishTools result={result} watch={() => game.current?.watch()} />}
+      {mode === "replay" && (
+        <>
+          <div className={css.top}>
+            <Button onClick={() => game.current?.exitReplay()}>
+              <ArrowLeft />
+              Exit replay
+            </Button>
+            <div className={css.tools}>
+              <Button aria-label={frozen ? "Resume replay" : "Pause replay"} onClick={freeze}>
+                {frozen ? <Play size={18} /> : <Pause size={18} />}
+              </Button>
+            </div>
+          </div>
+          <div className={css.replay}>
+            <strong>{frozen ? "Paused" : "Slow motion"}</strong>
+            {pad ? "D-pad to orbit · A to pause · B to exit" : "Hold to freeze · Drag to orbit"}
+          </div>
+        </>
+      )}
+      {!live && mode !== "replay" && (
         <>
           <div className={css.panel} />
           <div className={css.top}>
-            {(ready && !settings) || failed ? (
+            {(ready && !settings && !choosing) || failed ? (
               <Link href="/lab" aria-label="Back to the lab">
                 <ArrowLeft />
                 Lab
@@ -454,7 +400,7 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
             ) : (
               <Button onClick={leave}>
                 <ArrowLeft />
-                {settings ? "Back" : "Main menu"}
+                {settings || choosing ? "Back" : "Main menu"}
               </Button>
             )}
             <div className={css.tools}>
@@ -493,6 +439,15 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                   Retry
                 </Button>
               </div>
+            ) : choosing ? (
+              <BoardPicker
+                selected={selected}
+                select={setSelected}
+                play={launch}
+                records={records}
+                progress={progress}
+                pad={pad}
+              />
             ) : settings ? (
               <>
                 <Controls
@@ -513,11 +468,15 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                   <>
                     <div className={css.kicker}>
                       <span />
-                      Soft-body FPS
+                      {invite ? number(next) + " / " + boards[next].name : "Trick shot arcade"}
                     </div>
                     <Logo />
                     <p className={css.intro}>
-                      Defend the Commit Gate for five waves. Hit glowing cores for triple damage.
+                      {invite
+                        ? invite.shots
+                          ? `Beat ${goal(invite)}. Fewer shots win. Points break ties.`
+                          : boards[next].tip
+                        : "Pop every jelly in as few shots as you can. Hold to steer the ball. Split it midair."}
                     </p>
                     <Bindings keys={bindings} brief />
                   </>
@@ -525,39 +484,43 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                   <>
                     <div className={css.kicker}>
                       <span />
-                      Soft Breach · Wave {result.wave} / 5
+                      {number(result.board)} / {boards[result.board].name}
                     </div>
                     <h2 className={css.result}>
-                      {paused ? "Paused" : mode === "clear" ? "Gate held" : "Gate breached"}
+                      {paused ? "Paused" : result.shots === 1 ? "One shot!" : "Board clear"}
                     </h2>
-                    <p className={css.summary}>
-                      {result.score.toLocaleString("en-US")} points · {result.kills} stopped
-                    </p>
                     {paused ? (
-                      <Bindings keys={bindings} brief />
+                      <>
+                        <p className={css.summary}>{boards[result.board].tip}</p>
+                        <Bindings keys={bindings} brief />
+                      </>
                     ) : (
-                      <div className={css.debrief}>
-                        <span>
-                          <b>{result.accuracy}%</b> Accuracy
-                        </span>
-                        <span>
-                          <b>{result.cores}</b> Core hits
-                        </span>
-                        <span>
-                          <b>{result.dodges}</b> Dodges
-                        </span>
-                      </div>
-                    )}
-                    {mode === "breached" && (
-                      <p className={css.reason}>
-                        {result.cause === 1
-                          ? "Lightning hit you. Move outside the pink circle before it closes."
-                          : result.cause === 2
-                            ? "The sweep hit you. Jump or use the high lanes on either side."
-                            : result.cause === 3
-                              ? "The Crown reached the gate. Seal it, then shoot the glass to break its armor."
-                              : "A payload slipped through. Slow time to catch the fast ones."}
-                      </p>
+                      <>
+                        <div className={css.medal} data-award={award}>
+                          <Medal size={21} />
+                          {award} · {result.score.toLocaleString("en-US")} points
+                        </div>
+                        <div className={css.debrief}>
+                          <span>
+                            <b>{result.shots}</b>
+                            {result.shots === 1 ? "Shot" : "Shots"}
+                          </span>
+                          <span>
+                            <b>×{result.chain}</b>Best chain
+                          </span>
+                          <span>
+                            <b>{result.banks}</b>Bank hits
+                          </span>
+                        </div>
+                        <p className={css.reason}>
+                          {verdict(result, challenge) ??
+                            (award === "Gold"
+                              ? progress === remix
+                                ? "All eight boards cleared. Try a fresh Remix."
+                                : `${progress} of ${remix} cleared. ${result.pops} jellies popped.`
+                              : `Try for gold in ${result.par} ${result.par === 1 ? "shot" : "shots"} or fewer.`)}
+                        </p>
+                      </>
                     )}
                   </>
                 )}
@@ -566,16 +529,14 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                     className={css.primary}
                     onClick={enter}
                     disabled={mode === "loading"}
-                    aria-label={ready ? "Enter arena" : paused ? "Resume" : "Play again"}
+                    aria-label={action}
                   >
-                    <Play size={16} fill="currentColor" />
-                    {mode === "loading"
-                      ? "Loading…"
-                      : ready
-                        ? "Enter arena"
-                        : paused
-                          ? "Resume"
-                          : "Play again"}
+                    {next === remix && !paused ? (
+                      <Shuffle size={17} />
+                    ) : (
+                      <Play size={15} fill="currentColor" />
+                    )}
+                    {action}
                     {pad && fullViewport ? (
                       <kbd>A</kbd>
                     ) : (
@@ -587,13 +548,22 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                       )
                     )}
                   </Button>
-                  <Button className={css.secondary} onClick={() => setSettings(true)}>
-                    {pad ? <Gamepad2 /> : touch ? <SlidersHorizontal /> : <Keyboard />}Controls
-                  </Button>
-                  {paused && (
-                    <Button className={css.secondary} onClick={() => game.current?.start(true, touch)}>
+                  {!ready && (
+                    <Button className={css.secondary} onClick={retry}>
                       <RotateCcw />
-                      Restart
+                      Retry
+                    </Button>
+                  )}
+                  <Button
+                    className={css.secondary}
+                    onClick={() => setChoosing(true)}
+                    disabled={mode === "loading"}
+                  >
+                    {pad ? <kbd>X</kbd> : <Grid3x3 />}Boards
+                  </Button>
+                  {mode !== "clear" && (
+                    <Button className={css.secondary} onClick={() => setSettings(true)}>
+                      {pad ? <Gamepad2 /> : touch ? <SlidersHorizontal /> : <Keyboard />}Controls
                     </Button>
                   )}
                 </div>
@@ -617,15 +587,17 @@ export default function SoftBreach({ fullViewport = false }: { fullViewport?: bo
                     </span>
                   </Button>
                 )}
-                {best > 0 && !paused && (
-                  <div className={css.best}>Best score · {best.toLocaleString("en-US")}</div>
+                {ready && !invite && progress > 0 && (
+                  <div className={css.best}>
+                    {progress} / {remix} cleared · {boards[next].name}
+                  </div>
                 )}
               </>
             )}
           </div>
           <div className={css.foot}>
             <Link href="/research/free-above-sufficient-below">
-              The research behind the game <ArrowUpRight size={15} />
+              Explore the research <ArrowUpRight size={15} />
             </Link>
           </div>
         </>

@@ -66,9 +66,18 @@ function synthesizer(ctx: AudioContext) {
   const chime = voice("sine"),
     harmonic = voice("sine");
   const cue = voice("triangle");
-  const warning = voice("triangle"),
-    rumble = voice("sine"),
+  const rumble = voice("sine"),
     ping = voice("sine");
+  // A short F minor pentatonic run fits the backing. Stagger simultaneous
+  // pops so a cascade is heard as an ascending arpeggio rather than a click.
+  const tones = [
+    349.23, 415.3, 466.16, 523.25, 622.25, 698.46, 830.61, 932.33, 1046.5, 1244.51, 1396.91, 1661.22, 1864.66,
+    2093,
+  ];
+  const notes = Array.from({ length: 8 }, () => voice("sine"));
+  let nextNote = 0,
+    index = 0,
+    previousPops = 0;
   const hiss = ctx.createBufferSource();
   const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const samples = noise.getChannelData(0);
@@ -84,15 +93,20 @@ function synthesizer(ctx: AudioContext) {
   hiss.start();
   let focused = false;
 
-  function play(events: number, slow: boolean) {
+  function play(events: number, slow: boolean, chain = 0, pops = 0) {
     const now = ctx.currentTime;
     if (focused !== slow) {
       filter.frequency.setTargetAtTime(slow ? 1300 : 16000, now, 0.06);
       focused = slow;
     }
     if (!events) return;
+    if (events & Sound.start) {
+      nextNote = now;
+      previousPops = 0;
+      for (const note of notes) note(now, 440, 440, 0.0001, 0.002);
+    }
     const pitch = (slow ? 0.55 : 1) * (0.92 + Math.random() * 0.16);
-    if (events & Sound.pulse) {
+    if (events & Sound.launch) {
       pulse(now, 665, 58, 0.38, 0.106);
       bass(now, 161, 40, 0.57, 0.145);
       hissLevel.gain.cancelScheduledValues(now);
@@ -107,57 +121,37 @@ function synthesizer(ctx: AudioContext) {
       splash(now + 0.012, 537 * pitch, 48 * pitch, 0.64, 0.211);
       bubble(now + 0.04, 221 * pitch, 895 * pitch, 0.44, 0.13);
       bubble(now + 0.115, 147 * pitch, 590 * pitch, 0.36, 0.13);
+      const added = Math.max(1, pops - previousPops);
+      previousPops = pops;
+      for (let k = added; k > 0; k--) {
+        const freq = tones[Math.min(tones.length - 1, Math.max(0, chain - k))];
+        const when = Math.max(now, nextNote);
+        notes[index](when, freq * 1.012, freq, 0.24, 0.37);
+        index = (index + 1) % notes.length;
+        nextNote = when + 0.046;
+      }
     }
-    if (events & Sound.seal) {
-      chime(now, 382, 1320, 0.28, 0.39);
-      harmonic(now + 0.028, 539, 1980, 0.22, 0.42);
+    if (events & Sound.split) {
+      chime(now, 311, 1128, 0.29, 0.32);
+      harmonic(now + 0.03, 466, 1661, 0.2, 0.37);
+      rumble(now, 125, 34, 0.71, 0.32);
     }
-    if (events & Sound.glass) {
-      chime(now, 1568, 1522, 0.23, 0.41);
-      harmonic(now + 0.025, 2349, 2254, 0.15, 0.5);
-      bass(now, 167, 38, 0.72, 0.34);
-    }
+    if (events & Sound.boost) harmonic(now, 523.25, 1567.98, 0.24, 0.38);
     if (events & Sound.jump) cue(now, 112, 292, 0.13, 0.2);
-    if (events & Sound.core) {
-      ping(now, 987 * pitch, 1480 * pitch, 0.17, 0.134);
-      ping(now + 0.044, 1480 * pitch, 1976 * pitch, 0.12, 0.12);
-    }
-    if (events & Sound.armor) {
-      ping(now, 281, 129, 0.28, 0.15);
-      harmonic(now, 1900, 990, 0.09, 0.12);
-    }
-    if (events & Sound.warning) {
-      warning(now, 466, 698, 0.25, 0.2);
-      warning(now + 0.24, 466, 932, 0.29, 0.25);
-      warning(now + 0.51, 698, 1396, 0.22, 0.26);
-    }
-    if (events & Sound.sweep) {
-      warning(now, 117, 440, 0.27, 0.7);
-      warning(now + 0.45, 220, 660, 0.23, 0.63);
-    }
-    if (events & Sound.impact) {
-      rumble(now, 152, 32, 0.91, 0.79);
+    if (events & Sound.bank) ping(now, 830, 698, 0.18, 0.16);
+    if (events & Sound.gold) {
+      rumble(now, 161, 35, 0.77, 0.45);
       hissLevel.gain.cancelScheduledValues(now);
-      hissLevel.gain.setValueAtTime(0.22, now);
-      hissLevel.gain.exponentialRampToValueAtTime(0.0001, now + 0.49);
+      hissLevel.gain.setValueAtTime(0.12, now);
+      hissLevel.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
     }
-    if (events & Sound.dodge) {
-      cue(now + 0.025, 740, 1109, 0.16, 0.23);
-      cue(now + 0.16, 1109, 1480, 0.12, 0.27);
+    if (events & (Sound.buds | Sound.linked)) harmonic(now, 2093, 523, 0.14, 0.24);
+    if (events & Sound.portal) {
+      cue(now, 176, 1661, 0.16, 0.22);
+      ping(now + 0.07, 524, 1046, 0.14, 0.28);
     }
-    if (events & Sound.crown) {
-      rumble(now, 97, 39, 0.78, 1.3);
-      warning(now + 0.22, 147, 110, 0.43, 0.88);
-    }
-    if (events & Sound.focus) cue(now, 550, 72, 0.21, 0.43);
-    if (events & Sound.breach) {
-      cue(now, 204, 82, 0.42, 0.46);
-      cue(now + 0.29, 149, 65, 0.36, 0.43);
-    }
-    if (events & Sound.wave) {
-      cue(now, 349.23, 349.23, 0.16, 0.23);
-      cue(now + 0.14, 523.25, 523.25, 0.15, 0.4);
-    }
+    if (events & Sound.focus) cue(now, 550, 104, 0.13, 0.32);
+    if (events & Sound.start) cue(now, 261.63, 523.25, 0.1, 0.19);
   }
   function victory() {
     const now = ctx.currentTime;
@@ -209,18 +203,18 @@ export function createAudio(signal: AbortSignal, report: (state: TrackState) => 
   return {
     start,
     pause,
-    finish(clear: boolean) {
+    finish() {
       if (muted || !active) return pause();
       active = false;
       score?.set(false, music);
-      if (clear) synth?.victory();
-      // Let the final chord or breach alarm decay before sleeping the graph.
+      synth?.victory();
+      // Let the final chord decay before sleeping the graph.
       tail = window.setTimeout(pause, 940);
     },
-    play(events: number, slow: boolean) {
+    play(events: number, slow: boolean, chain = 0, pops = 0) {
       if (muted) return;
       score?.focus(slow);
-      synth?.play(events, slow);
+      synth?.play(events, slow, chain, pops);
     },
     mute(value: boolean) {
       muted = value;

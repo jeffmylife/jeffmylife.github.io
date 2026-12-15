@@ -17,6 +17,8 @@ function devices() {
   }
 }
 
+export type PadCommand = "select" | "back" | "boards" | "retry" | 1 | -1 | 3 | -3;
+
 // Only poll when a standard pad is present. During play, sample its state
 // on the input frame. Menus can sleep entirely with reduced motion enabled.
 export function attachGamepad(
@@ -24,12 +26,11 @@ export function attachGamepad(
   playing: () => boolean,
   changed: (present: boolean) => void,
   pause: () => void,
-  confirm: () => void,
+  menu: (command: PadCommand) => void,
 ) {
   let index = -1;
   let timer = 0;
-  let wasStart = false,
-    wasA = false;
+  let previous = 0;
   const pad = { x: 0, z: 0, look: 0, tilt: 0, buttons: 0 };
   function sample() {
     if (index < 0 || document.hidden) return;
@@ -38,14 +39,25 @@ export function attachGamepad(
       disconnect();
       return;
     }
-    const start = down(device, 9),
-      a = down(device, 0);
-    const select = start && !wasStart,
-      jump = a && !wasA;
-    wasA = a;
-    wasStart = start;
+    // D-pad repeats are deliberately ignored in menus. Track all edges even
+    // while playing so a held button never activates the next screen.
+    let held = 0;
+    for (let i = 0; i < 16; i++) if (down(device, i)) held |= 1 << i;
+    const pressed = held & ~previous;
+    previous = held;
+    const select = pressed & (1 << 9),
+      jump = pressed & 1,
+      retry = pressed & 8;
     if (!playing()) {
-      if ((select || jump) && document.hasFocus()) confirm();
+      if (!document.hasFocus() || !pressed) return;
+      if (pressed & 2) menu("back");
+      else if (pressed & 4) menu("boards");
+      else if (retry) menu("retry");
+      else if (select || jump) menu("select");
+      else if (pressed & (1 << 12)) menu(-3);
+      else if (pressed & (1 << 13)) menu(3);
+      else if (pressed & (1 << 14)) menu(-1);
+      else if (pressed & (1 << 15)) menu(1);
       return;
     }
     if (select) {
@@ -59,10 +71,11 @@ export function attachGamepad(
     pad.look = x * (0.52 + 2.12 * Math.abs(x));
     pad.tilt = -y * (0.44 + 1.45 * Math.abs(y));
     pad.buttons =
-      (down(device, 7) || down(device, 2) ? Input.pulse : 0) |
-      (down(device, 6) || down(device, 1) ? Input.seal : 0) |
+      (down(device, 7) || down(device, 2) ? Input.launch : 0) |
+      (down(device, 6) || down(device, 1) ? Input.split : 0) |
       (down(device, 4) ? Input.focus : 0) |
-      (jump ? Input.jump : 0);
+      (jump ? Input.jump : 0) |
+      (retry ? Input.retry : 0);
     return pad;
   }
   function connect(device: Gamepad) {
@@ -76,7 +89,7 @@ export function attachGamepad(
   function disconnect() {
     if (index < 0) return;
     index = -1;
-    wasA = wasStart = false;
+    previous = 0;
     window.clearInterval(timer);
     if (playing()) pause();
     changed(false);

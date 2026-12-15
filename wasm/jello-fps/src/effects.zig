@@ -17,19 +17,43 @@ const Drop = struct {
 var drops: [capacity]Drop = undefined;
 var cursor: usize = 0;
 var seed: m.Rng = .{ .seed = 0 };
-var beam: struct { end: Vec, life: f32, seal: bool } = undefined;
+pub var arcs: [5]struct { start: Vec, end: Vec, life: f32 } = undefined;
 var ring: struct { center: Vec, age: f32, power: f32, right: Vec, up: Vec } = undefined;
+
+// Capture every mutable emitter value, including the random stream. Trails
+// and surface geometry are regenerated on demand, never recorded as video.
+pub const Snapshot = struct {
+    particles: @TypeOf(drops),
+    index: usize,
+    rng: m.Rng,
+    links: @TypeOf(arcs),
+    pulse: @TypeOf(ring),
+    pub fn capture() Snapshot {
+        return .{ .particles = drops, .index = cursor, .rng = seed, .links = arcs, .pulse = ring };
+    }
+    pub fn apply(self: *const Snapshot) void {
+        drops = self.particles;
+        cursor = self.index;
+        seed = self.rng;
+        arcs = self.links;
+        ring = self.pulse;
+    }
+};
 
 pub fn reset() void {
     @memset(&drops, .{});
     cursor = 0;
     seed.seed = 28111;
-    beam.life = 0;
+    for (&arcs) |*arc| arc.life = 0;
     ring.age = 1;
 }
 
-pub fn bolt(end: Vec, seal: bool) void {
-    beam = .{ .end = end, .life = if (seal) 0.18 else 0.082, .seal = seal };
+pub fn link(start: Vec, end: Vec) void {
+    for (&arcs) |*arc| {
+        if (arc.life > 0) continue;
+        arc.* = .{ .start = start, .end = end, .life = 0.38 };
+        return;
+    }
 }
 
 pub fn shockwave(center: Vec, radius: f32, player: *const arena.Player) void {
@@ -58,7 +82,7 @@ pub fn burst(pos: Vec, axis: Vec, count: usize, color: f32, size: f32) void {
 }
 
 pub fn tick(dt: f32) void {
-    beam.life -= dt;
+    for (&arcs) |*arc| arc.life -= dt;
     ring.age += dt;
     for (&drops) |*p| {
         if (p.life <= 0) continue;
@@ -129,13 +153,7 @@ pub fn shadow(s: *Stream, pos: Vec, radius: f32, color: f32) void {
     }
 }
 
-pub fn packLight(s: *Stream, player: *const arena.Player) void {
-    if (beam.life > 0) {
-        const from = player.eye.add(v(0.169, -0.178, -1.045).rotate(player.yaw, player.pitch));
-        const axis = from.sub(beam.end).cross(from.sub(player.eye)).unit();
-        const w = axis.mul(if (beam.seal) 0.081 else 0.043);
-        s.quad(from.sub(w), from.add(w), beam.end.add(w), beam.end.sub(w), if (beam.seal) 6 else 5, @min(1, beam.life * 15));
-    }
+pub fn packLight(s: *Stream) void {
     if (ring.age < 0.35) {
         const t = ring.age / 0.35;
         const r = ring.power * t * (2 - t);

@@ -50,11 +50,13 @@ pub const Mat = enum(u8) {
     tram = 148,
     glass,
     headlamp,
+    marble,
+    armature,
+    rail_light,
 };
-var verts: [24576]mesh.Vertex = undefined;
+var verts: [22528]mesh.Vertex = undefined;
 var indices: [verts.len / 4 * 6]u16 = undefined;
 pub var stream = mesh.Stream{ .vertices = &verts, .indices = &indices };
-pub var deck_vertices: u16 = 0;
 pub var room_end: usize = 0;
 
 fn id(mat: Mat) f32 {
@@ -172,10 +174,8 @@ pub fn build() void {
     side(1);
     for ([_]f32{ -1, 1 }) |s| {
         roof.bank(s);
-        roof.pylon(s);
     }
     gate();
-    deck_vertices = stream.n;
     @import("city.zig").build();
     roof.transit();
     room_end = stream.end;

@@ -1,3 +1,4 @@
+import { marble, radiance } from "./marble";
 import { floodlights } from "./lighting";
 
 // Camera basis is shared by the room, the reflected scene and the gel.
@@ -8,7 +9,7 @@ layout(location=1) in vec3 normal;
 layout(location=2) in float material;
 layout(location=3) in vec3 attributes;
 uniform vec3 eye, right, up, forward;
-uniform vec4 lens, effects, instrument;
+uniform vec4 lens, effects, instrument, arcade;
 uniform int passKind;
 out vec3 pos, norm, data;
 flat out float mat;
@@ -24,14 +25,31 @@ void main() {
     float angle = recoil * .085 + instrument.y * .4;
     mat2 tilt = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
     p = position;
+    if(material==151. || material==152.) {
+      vec3 hub=vec3(.126,.014,-.623);
+      vec3 offset=p-hub;
+      if(material==152.){
+        float spin=effects.x*1.32+instrument.z*6.28;
+        offset.xy=mat2(cos(spin),sin(spin),-sin(spin),cos(spin))*offset.xy;
+        offset*=1.+.23*recoil;
+      } else {
+        norm=normalize(offset);
+        offset*=1.-.76*recoil;
+      }
+      p=hub+offset+vec3(0.,.008*sin(effects.x*3.1)*arcade.y,-.068*recoil);
+    }
     p.yz = tilt * p.yz;
     norm.yz = tilt * norm.yz;
-    p.x += .245 + p.z * .069 + instrument.x;
-    p.y += -.228 - p.z * .044 + instrument.y;
+    p=vec3(.126,.014,-.623)+(p-vec3(.126,.014,-.623))*.92;
+    p.x += .284 + p.z * .069 + instrument.x;
+    p.y += -.249 - p.z * .044 + instrument.y;
     p.z += recoil * .053;
     pos = p;
     p.z = -p.z;
-    projection = vec4(min(1.35, 1.51 * lens.x / lens.y), 1.51, 0., 0.);
+    // Preserve the marble's circular silhouette on narrow phone screens.
+    float aspect=lens.y/lens.x;
+    float scale=min(1.51,1.19*aspect);
+    projection = vec4(scale/aspect,scale,0.,-.84*(1.-scale/1.51));
   } else {
     if (material >= 148. && material <= 150.) {
       pos.x += mod(effects.x * 14. + 21., 145.) - 60.;
@@ -50,7 +68,7 @@ precision highp int;
 in vec3 pos, norm, data;
 flat in float mat;
 uniform vec3 eye, right, up, forward;
-uniform vec4 effects, instrument, storm, flash;
+uniform vec4 effects, instrument, shock, ball, arcade;
 uniform vec2 texel;
 uniform int passKind;
 uniform bool dark;
@@ -73,7 +91,8 @@ vec3 grade(vec3 value) {
   float edge = dot(screen, screen);
   value *= 1.02 - edge * (0.24 + .88 * effects.y);
   value = mix(value, value * vec3(.65,1.,1.14) + vec3(.015,.035,.06), effects.y * .6);
-  value += vec3(.86,.108,.024) * effects.w * edge * 1.5;
+  value += vec3(.07,.56,.85) * effects.w * edge * .48;
+  value+=vec3(.78,.48,.11)*arcade.w*edge*(.25+.52*arcade.y);
   return value;
 }
 `;
@@ -84,6 +103,7 @@ export const room =
   common +
   `
 uniform sampler2D reflection, atlas, grain;
+${marble}
 ${floodlights}
 const vec3 cyan = vec3(.12,.89,1.);
 const vec3 ember = vec3(1.,.19,.049);
@@ -102,7 +122,9 @@ vec3 smog(vec3 ray) {
   c += vec3(.294,.039,.123)*bank*smoothstep(.02,.93,-ray.x*.88-ray.z*.24);
   float flare=pow(max(0.,dot(ray,normalize(vec3(-.31,.59,-1.)))),8.);
   c+=vec3(.18,.13,.28)*flare+vec3(.078,.055,.14)*bank;
-  c+=vec3(.23,.36,.57)*flash.y*flash.y*flash.w;
+  float weather=.5-.5*cos(arcade.x*1.91);
+  c=mix(c,c.brg*vec3(.87,.91,1.03),weather*.54);
+  c+=vec3(.215,.116,.018)*smoothstep(.66,1.,sin(arcade.x*1.47))*bank;
   return c;
 }
 vec3 highrise(vec3 N) {
@@ -133,36 +155,17 @@ vec3 highrise(vec3 N) {
   metal+=accent*.09*exp(-abs(pos.y-8.)*.18)*max(0.,N.z);
   return metal;
 }
-// The projection is evaluated on the actual ground, including both banks.
-// Only the last ring shrinks. The outer circle always marks the damage radius.
-vec3 forecast(vec2 p) {
-  if(storm.w==1. || storm.w==2.) {
-    vec2 q=p-storm.xy;
-    float r=length(q);
-    float theta=atan(q.y,q.x);
-    float inside=1.-smoothstep(storm.z-.01,storm.z+.02,r);
-    if(storm.w==2.) {
-      float blast=flash.y*flash.y;
-      float lip=storm.z*(1.-flash.y*flash.y*flash.y);
-      float veins=abs(sin(theta*7.+sin(r*9.+theta*4.)));
-      float web=exp(-veins*10.)*inside;
-      return vec3(.39,.22,.95)*flash.y*(.5+.5*flash.w)*
-        (inside*blast*.29+.45*web+1.17*exp(-abs(r-lip)*8.)+.33/(.3+r*r));
-    }
-    float ticks=step(.53,fract(theta*7.64+.1));
-    float halo=stroke(r-storm.z,.051)+.52*stroke(r-storm.z+.16,.058)*ticks;
-    float countdown=stroke(r-storm.z*flash.x,.042);
-    float hatch=step(.74,fract((p.x+p.y)*2.5))*inside;
-    float lines=halo+countdown*.61+.39*exp(-3.*abs(r-storm.z));
-    vec3 beam=vec3(1.,.054,.234);
-    return beam*(lines+inside*(.12+.09*sin(effects.x*16.))+.096*hatch)+vec3(.24,.16,.18)*halo;
-  } else if(storm.w==3.) {
-    float d=storm.y-p.y;
-    float field=1.-smoothstep(5.74,6.1,abs(p.x));
-    float dash=stroke(fract((d-abs(fract(p.x*.64)-.5)*.36)*1.8)-.5,.094);
-    return vec3(1.,.31,.024)*field*(.48*exp(-abs(d)*2.)+.26*dash*exp(-abs(d)*.95));
-  }
-  return vec3(0.);
+// Pools of moving light follow the launch and the last pressure wave.
+vec3 resonance(vec2 p) {
+  vec2 delta=p-shock.xy;
+  float r=length(delta);
+  float t=1.-shock.w;
+  float lip=r-shock.z*t*(2.-t);
+  float ray=pow(.5+.5*cos(atan(delta.x,delta.y)*21.+r*2.13),5.);
+  float pulse=shock.w*(.56*exp(-abs(lip)*8.)+.26*ray*exp(-abs(lip)*2.));
+  vec3 vector=vec3(p.x,0.,p.y)-ball.xyz;
+  float pool=step(.001,ball.w)*1.39/(1.+dot(vector,vector)*.84);
+  return vec3(.054,.73,1.)*pool+mix(cyan,rose,.35)*pulse;
 }
 vec3 roadway(vec2 p, float roughness) {
   vec2 joint = abs(fract((p+vec2(1.25,0.))/2.5+.5)-.5)*2.5;
@@ -219,19 +222,21 @@ vec3 wetFloor(vec3 V) {
   vec3 origin=eye+forward*1.7+right*.25;
   vec3 toFloor=pos-origin;
   base+=mix(ember,cyan,instrument.w)*effects.z*effects.z*.67/(1.+dot(toFloor,toFloor));
-  // Contact shadows below the transformer housings and recessed running lights.
-  vec2 plinth=abs(vec2(abs(p.x)-3.9,p.y+(p.x<0.?3.7:6.1)))-vec2(.87,1.2);
-  float occlusion=length(max(plinth,vec2(0.)));
-  base*=1.-.68*exp(-occlusion*2.83);
-  base+=ember*.23*exp(-occlusion*6.);
-  base+=cyan*.78*stroke(abs(p.x)-4.64,.028)*step(.57,fract(p.y*.57));
+  // Painted court markings split the deck into pinball lanes.
+  vec2 court=p+vec2(0.,2.13);
+  float circle=length(court);
+  float stripe=stroke(circle-3.64,.034)+.45*stroke(circle-3.84,.025);
+  float tick=step(.55,fract(atan(court.x,court.y)*10.19));
+  stripe+=stroke(circle-3.79,.108)*tick;
+  base+=mix(cyan,rose,.5-.5*cos(arcade.x*1.72))*.26*stripe;
+  base+=cyan*.56*stroke(abs(p.x)-4.64,.028)*step(.57,fract(p.y*.57));
   for(int i=0;i<2;i++){
     float side=float(i*2-1);
     vec2 local=(p-landing(side).xz)*vec2(.32,.37);
     float sq=dot(local,local);
     base+=beamTint(side)*exp(-1.8*sq)*(.094+.18*grit);
   }
-  base+=forecast(p);
+  base+=resonance(p);
   return base;
 }
 vec3 highDeck(vec3 V) {
@@ -253,7 +258,7 @@ vec3 highDeck(vec3 V) {
   c+=cyan*route*step(5.22,x)*step(x,6.96)*(.23+.17*sin(x*5.-effects.x*4.));
   c+=vec3(.66,.31,.13)*stroke(x-5.14,.059)*step(.26,fract(p.y*1.41));
   c+=vec3(.13,.48,.6)*pow5(1.-abs(V.y))*.4;
-  return c+forecast(p);
+  return c+resonance(p);
 }
 vec3 screen(int id) {
   int i=id-30;
@@ -262,7 +267,7 @@ vec3 screen(int id) {
   float ink=texture(atlas,uv).a;
   if(id<40) {
     if(ink<.28) discard;
-    if(id==37) return data.y>.69 ? vec3(.88,1.,1.) : (data.x<instrument.z ? cyan : vec3(.12,.23,.28));
+    if(id==37) return data.y>.69 ? vec3(.88,1.,1.) : (instrument.z==0. || data.x<instrument.z ? cyan : vec3(.12,.23,.28));
     if(id==36) return vec3(.71,.83,.88);
     if(id==30 || id==31) return mix((id==30 ? ember : cyan),vec3(1.),.59);
     if(id==35) return ember*.84;
@@ -291,6 +296,13 @@ void main() {
   vec3 N=normalize(norm), V=view(), R=reflect(-V,N);
   vec3 fog=smog(-V);
   bool tool=passKind==2;
+  if(id==151) { color=vec4(grade(pearl(V,N)),1.);return; }
+  if(id==152 || id==153) {
+    vec3 ringColor=id==152 ? mix(vec3(.95,.31,.042),cyan,sat(instrument.w)) : cyan;
+    if(instrument.w>1.) ringColor=vec3(.09,1.,.38);
+    color=vec4(grade(ringColor+.24*effects.z),1.);
+    return;
+  }
   if(id==22) {
     vec2 q=V.xz/(.13+abs(V.y));
     float cloud=texture(grain,q*.006+vec2(.00007*effects.x,0.)).r;
@@ -397,6 +409,8 @@ export const gel =
   common +
   `
 uniform sampler2D backdrop;
+${marble}
+${radiance}
 vec3 hash3(vec3 p) {
   p = fract(p * vec3(.1031,.1030,.0973));
   p += dot(p, p.yxz + 33.33);
@@ -459,24 +473,22 @@ vec3 lightbox(vec3 r) {
         +sign*(.73*bar+.26*mask+.31*smoothstep(.82,.95,-r.z));
 }
 void main() {
-  if(mat>=160.) {
-    vec3 plasma = mat==161. ? vec3(.73,.47,1.) : mat==163. ? vec3(1.,.64,.055) :
-                  (mat==162. || mat==164.) ? vec3(1.,.28,.008) : vec3(1.,.042,.18);
-    float dist=abs(2.*data.x-1.);
-    float strength=exp(-dist*dist*5.);
-    if(mat==160. || mat==162.) {
-      float line=stroke(data.y-.27,.014)+.49*stroke(data.y-.34,.006);
-      float scan=step(.68,fract(data.y*46.-effects.x*2.4));
-      float hue=mat==160. ? .62 : 1.;
-      strength=hue*(line+square(1.-data.y)*(.45+.24*scan));
-      if(flash.y>0.) plasma=vec3(.71,.29,1.);
-    } else if(mat==161. || mat==164. || mat==163.) {
-      plasma+=vec3(.46,.81,1.)*pow(strength,5.)*.8;
-    }
-    if(mat==161.) strength*=.31+.47*flash.w;
-    if(mat==162. || mat==164.) strength*=.56;
-    float fade=smoothstep(.27,1.8,length(eye-pos));
-    color=vec4(plasma,strength*data.z*fade);
+  if(mat>=160.) { color=energy();return; }
+  if(mat>=131.) {
+    vec3 V=view();
+    vec3 N=normalize(data);
+    float edge=1.-sat(dot(N,V));
+    vec3 c=pearl(V,N);
+    if(mat==131.) {
+      float facet=abs(dot(norm,V));
+      float equator=dot(N,normalize(vec3(.34,1.,.32*cos(effects.x))));
+      c=mix(c*.19+vec3(.18,.042,.112),vec3(1.,.032,.28),.51*facet);
+      c+=vec3(1.,.46,.81)*(stroke(abs(equator)-.27,.048)+.38*pow(edge,3.));
+    }else if(mat==132.) {
+      c=vec3(.007,.003,.021)+vec3(1.,.27,.021)*pow(edge,5.)*.49;
+    }else if(mat==134.) c+=vec3(.95,.16,.48);
+    else c+=vec3(.008,.78,1.)*(.18+.62*pow(edge,2.));
+    color=vec4(grade(c),1.);
     return;
   }
   int id = int(mat)%10;
@@ -494,10 +506,10 @@ void main() {
     color = vec4(shadow,alpha*(1.-smoothstep(.64,1.,r)));
     return;
   }
-  if (id==5 || id==6) {
+  if (id==6) {
     float edge = abs(data.x*2.-1.);
     float intensity = exp(-edge*edge*6.);
-    vec3 beam = id==5 ? vec3(1.,.45,.1) : vec3(.29,.94,1.);
+    vec3 beam = vec3(.29,.94,1.);
     color = vec4(beam+.62*pow(intensity,6.),intensity*data.z);
     return;
   }
@@ -523,17 +535,10 @@ void main() {
     behind.b = texture(backdrop,uv-offset*.94).b;
   }
   float flash = fract(mat);
-  if (id==4 || id==9) {
+  if (id==9) {
     vec3 reflection = vec3(.13,.56,.72) * (.32+.6*abs(N.y)+.24*R.x);
     vec3 ice = mix(behind.bgr,reflection,.62)+glass*.42+sheen;
     ice += vec3(.31,1.,.91) * (.13+.67*edge*edge+.5*flash);
-    if (id==4) {
-      vec3 bevel = smoothstep(vec3(0.), fwidth(data)*1.25, data);
-      float rim = 1.-min(bevel.x,min(bevel.y,bevel.z));
-      float facet = dot(data,vec3(.15,.6,.35));
-      ice += vec3(.49,.96,1.)*(rim*.55+.31*facet);
-      ice += vec3(.18,.37,.5)*smoothstep(.57,.81,cos(R.y*28.+R.x*17.));
-    }
     color = vec4(grade(ice),1.);
     return;
   }

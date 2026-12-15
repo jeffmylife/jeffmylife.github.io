@@ -1,7 +1,6 @@
 const m = @import("math.zig");
 const soft = @import("soft.zig");
 const mesh = @import("mesh.zig");
-const gallery = @import("gallery.zig");
 const Vec = m.Vec;
 
 pub const Ray = struct {
@@ -30,34 +29,15 @@ pub const Ray = struct {
         if (t > 0 and t < self.distance) self.distance = t;
     }
 
-    // Use the same quads as the renderer for the deck, rails and gantry.
-    // A miss through the open roof leaves no sparks hanging in the air.
-    pub fn deck(self: *Ray) bool {
-        const initial = self.distance;
-        var i: usize = 0;
-        while (i < gallery.deck_vertices) : (i += 4) {
-            const q = gallery.stream.vertices[i..][0..4];
-            self.triangle(q[0].p, q[1].p, q[2].p);
-            self.triangle(q[2].p, q[3].p, q[0].p);
-        }
-        return self.distance < initial;
-    }
-
-    pub fn intersect(self: *Ray, body: *const soft.Body, sealed: bool) bool {
+    pub fn intersect(self: *Ray, body: *const soft.Body) bool {
         const initial = self.distance;
         const diff = body.center.sub(self.origin);
         const along = m.clamp(diff.dot(self.direction), 0, initial);
         // Cheap conservative broad phase before tessellating candidates.
         if (diff.sub(self.direction.mul(along)).length2() > 4 * body.radius * body.radius) return false;
-        if (sealed) {
-            var points: [mesh.prism_vertices.len]Vec = undefined;
-            for (&points, mesh.prism_vertices) |*p, q| p.* = body.center.add(q.mul(body.radius));
-            for (mesh.prism_faces) |face| self.triangle(points[face[0]], points[face[1]], points[face[2]]);
-        } else {
-            var points: [mesh.vertex_count]Vec = undefined;
-            mesh.sample(body, &points);
-            for (mesh.faces) |face| self.triangle(points[face[0]], points[face[1]], points[face[2]]);
-        }
+        var points: [mesh.vertex_count]Vec = undefined;
+        mesh.sample(body, &points);
+        for (mesh.faces) |face| self.triangle(points[face[0]], points[face[1]], points[face[2]]);
         return self.distance < initial;
     }
 };

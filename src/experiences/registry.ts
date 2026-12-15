@@ -14,7 +14,7 @@ export const EXPERIENCE_REGISTRY: Record<string, ExperienceEntry> = {
     id: "jello-fps",
     title: "Soft Breach",
     description:
-      "A first-person game about defending the Commit Gate, with volumetric soft bodies simulated in WebAssembly.",
+      "A rooftop trick-shot arcade with guided pinballs and volumetric jellies simulated in WebAssembly.",
     Component: lazy(() => import("./jello-fps/Experience")),
   },
   "waist-field-wasm": {

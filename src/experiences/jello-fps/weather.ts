@@ -5,7 +5,7 @@ import { floodlights } from "./lighting";
 export const rainVertex = `#version 300 es
 uniform vec3 eye, right, up, forward;
 uniform vec4 lens, effects;
-uniform vec4 storm, flash;
+uniform vec4 ball, arcade;
 ${floodlights}
 uniform vec2 texel;
 out vec2 uv;
@@ -71,7 +71,8 @@ void main() {
   vec2 spot=p.xz-mix(landing(side),fixture(side),clamp(p.y/7.36,0.,1.)).xz;
   vec3 tint=mix(vec3(.49,.76,1.),vec3(1.,.52,.4),heat);
   float lit=1.-smoothstep(.7,3.4,length(spot));
-  if(storm.w==1.) tint=mix(tint,vec3(1.,.08,.19),1.-smoothstep(2.,3.8,length(p.xz-storm.xy)));
+  tint+=vec3(.2,.86,1.)*step(.0001,ball.w)*exp(-0.55*length(p-ball.xyz));
+  tint=mix(tint,tint.brg,.34*sin(arcade.x*1.34)*sin(arcade.x*1.34));
   light=vec4(tint+lit*beamTint(side)*.36,fade*(.14+.33*seed.y+.37*lit));
 }`;
 

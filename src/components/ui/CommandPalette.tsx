@@ -18,7 +18,7 @@ const STATIC_PAGES: ContentSummary[] = [
     slug: "",
     href: "/play",
     title: "Play Soft Breach",
-    summary: "A first-person shooter with jello physics. Defend the Commit Gate in WebAssembly and WebGL2.",
+    summary: "First-person trick shots with soft-body jellies, ricochets, portals and slow-motion replays.",
     badge: "game",
   },
   {

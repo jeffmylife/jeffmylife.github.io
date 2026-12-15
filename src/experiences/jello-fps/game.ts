@@ -2,26 +2,30 @@ import { Input, Phase, S, Sound } from "./abi.mjs";
 import { createAudio } from "./audio";
 import { attachControls } from "./controls";
 import { loadEngine } from "./engine";
+import type { PadCommand } from "./gamepad";
 import { attachHUD } from "./hud";
 import type { TrackState } from "./music";
+import { createReplay } from "./replay";
 import { createRenderer } from "./renderer";
 
-export type Mode = "loading" | "ready" | "playing" | "paused" | "breached" | "clear" | "failed";
+export type Mode = "loading" | "ready" | "playing" | "paused" | "clear" | "replay" | "failed";
 
 export type Run = {
   score: number;
-  wave: number;
-  kills: number;
-  accuracy: number;
-  cores: number;
-  dodges: number;
-  cause: number;
+  board: number;
+  shots: number;
+  chain: number;
+  pops: number;
+  banks: number;
+  par: number;
+  seed: number;
+  canReplay: boolean;
 };
 
 interface Hooks {
   change(mode: Mode, run: Run): void;
   controller(connected: boolean): void;
-  confirm(): void;
+  menu(command: PadCommand): void;
   toggleMute(): void;
   soundtrack(state: TrackState): void;
   fallback(): void;
@@ -41,6 +45,7 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
   const sim = await loadEngine(signal);
   const { wasm, state: s } = sim;
   const renderer = createRenderer(gl, sim);
+  const replay = createReplay(sim, canvas, signal);
   const hud = attachHUD(root, sim);
   const audio = createAudio(signal, (state) => {
     if (state === "unavailable" && mode === "ready") audio.pause();
@@ -55,7 +60,7 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
     hooks.toggleMute,
     hooks.fallback,
     hooks.controller,
-    hooks.confirm,
+    hooks.menu,
   );
   let mode: Mode = "ready";
   let visible = false,
@@ -68,6 +73,14 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
     quality = 1,
     slow = 0;
   let pokeUntil = 0;
+  let previewId = -1;
+  function inspect(board: number, seed = 1) {
+    if (mode === "playing" || mode === "replay" || previewId === board) return;
+    previewId = board;
+    if (board < 0) wasm.endView();
+    else wasm.preview(board, seed);
+    schedule();
+  }
   let width = 0,
     height = 0;
   let muted = false;
@@ -75,20 +88,36 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
     mode = next;
     hooks.change(mode, {
       score: s[S.score],
-      wave: s[S.wave],
-      kills: s[S.kills],
-      accuracy: Math.round((100 * s[S.hits]) / Math.max(1, s[S.shots])),
-      cores: s[S.cores],
-      dodges: s[S.dodges],
-      cause: s[S.lastDamage],
+      board: s[S.board],
+      shots: s[S.shots],
+      chain: s[S.bestChain],
+      pops: s[S.pops],
+      banks: s[S.banks],
+      par: s[S.par],
+      seed: s[S.seed],
+      canReplay: replay.available(),
     });
   }
+  function exitReplay() {
+    if (mode !== "replay") return;
+    replay.stop();
+    audio.pause();
+    change("clear");
+    schedule();
+  }
   function pause() {
+    if (mode === "replay") return exitReplay();
     audio.pause();
     if (mode !== "playing") return;
     controls.stop();
     change("paused");
     schedule();
+  }
+  function reset(board: number, seed: number) {
+    replay.reset();
+    wasm.reset(false, board, seed);
+    audio.play(Sound.start, false);
+    hud.update(performance.now(), true);
   }
   function schedule() {
     cancelAnimationFrame(request);
@@ -126,10 +155,13 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
     request = 0;
     const gap = now - then;
     const live = mode === "playing";
-    const moving = live || (mode === "ready" && (!motion.matches || now < pokeUntil));
+    const watching = mode === "replay";
+    const browsing = previewId >= 0;
+    const moving =
+      live || watching || ((mode === "ready" || browsing) && (!motion.matches || now < pokeUntil));
     // Leave high-refresh displays at their native tempo in a run. Limit
     // the idle gallery to 60 Hz and let a reduced-motion gallery sleep.
-    if (!live && moving && gap < 15) {
+    if (!live && !watching && moving && gap < 15) {
       request = requestAnimationFrame(frame);
       return;
     }
@@ -140,23 +172,42 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
       frames = elapsed = 0;
     }
     then = now;
+    if (watching) {
+      const sounds = replay.update(dt, motion.matches);
+      if (sounds) audio.play(sounds, true, s[S.chain], s[S.pops]);
+      renderer.draw(dt, portrait, motion.matches, 0, 0, true);
+      if (replay.ended()) exitReplay();
+      else request = requestAnimationFrame(frame);
+      return;
+    }
+    if (browsing) {
+      if (moving) wasm.step(dt * 0.72, 0, 0, 0, 0, 0);
+      const side = motion.matches ? 0 : Math.sin(s[S.time] * 0.46) * 1.2;
+      wasm.observe(side, 2.62, 10.65, -Math.atan2(side, 15.25), 0.096);
+      renderer.draw(dt, portrait, motion.matches, 0, 0, true, true);
+      if (moving) request = requestAnimationFrame(frame);
+      return;
+    }
     const input = controls.sample(dt);
     if (live && mode !== "playing") return; // Controller paused or disconnected.
     if (moving) {
       const start = performance.now();
-      const practice = live && !s[S.shots] ? Input.practice : 0;
-      wasm.step(dt, input.x, input.z, input.yaw, input.pitch, input.buttons | practice);
+      if (live && input.buttons & Input.retry) reset(s[S.board], s[S.seed]);
+      else {
+        wasm.step(dt, input.x, input.z, input.yaw, input.pitch, input.buttons);
+        if (live) replay.record(dt, input.x, input.z, input.yaw, input.pitch, input.buttons);
+      }
       elapsed += performance.now() - start;
       frames++;
-      if (live) audio.play(s[S.event], !!s[S.focusing]);
+      if (live) audio.play(s[S.event], !!s[S.focusing], s[S.chain], s[S.pops]);
     }
     hud.update(now);
     wasm.pack();
     renderer.draw(dt, portrait, motion.matches, input.yaw, input.pitch);
-    if (live && s[S.phase] !== Phase.playing) {
+    if (live && s[S.phase] === Phase.clear && s[S.finish] <= 0) {
       controls.stop();
-      audio.finish(s[S.phase] === Phase.clear);
-      change(s[S.phase] === Phase.clear ? "clear" : "breached");
+      audio.finish();
+      change("clear");
       return;
     }
     if (now - since >= 600 || !moving) {
@@ -208,7 +259,7 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
   canvas.addEventListener(
     "pointerdown",
     (event) => {
-      if (mode !== "ready" || event.button !== 0) return;
+      if (mode !== "ready" || previewId >= 0 || event.button !== 0) return;
       if (!renderer.poke(event.offsetX / canvas.clientWidth, event.offsetY / canvas.clientHeight)) return;
       pokeUntil = performance.now() + 950;
       if (!request) schedule();
@@ -230,6 +281,18 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
   dimensions();
   return {
     pause,
+    inspect,
+    exitReplay,
+    orbit: replay.move,
+    freeze: replay.freeze,
+    watch() {
+      if (mode !== "clear" || !replay.available()) return;
+      change("replay");
+      replay.begin();
+      if (!muted) audio.start();
+      hud.stats(0, 0);
+      schedule();
+    },
     sensitivity: controls.sensitivity,
     music(value: number) {
       audio.music(value);
@@ -246,20 +309,22 @@ export async function openGame(root: HTMLElement, signal: AbortSignal, hooks: Ho
       if (value && mode !== "playing") audio.pause();
       if (!value && mode === "playing") audio.start();
     },
-    start(restart: boolean, touch: boolean) {
-      if (mode === "playing") return;
-      if (restart || mode !== "paused") wasm.reset(false);
-      hud.update(performance.now(), true);
+    start(board: number, seed: number, touch: boolean, resume = false) {
+      if (mode === "playing" || mode === "replay") return;
+      if (!muted) audio.start();
+      if (previewId === board) seed = s[S.seed];
+      inspect(-1);
+      if (!resume || mode !== "paused") reset(board, seed);
+      else hud.update(performance.now(), true);
       change("playing");
       controls.start(touch);
-      if (!muted) audio.start();
-      if (restart) audio.play(Sound.wave, false);
       schedule();
     },
     home() {
       controls.stop();
       audio.pause();
-      wasm.reset(true);
+      inspect(-1);
+      wasm.reset(true, 0, 1);
       change("ready");
       schedule();
     },

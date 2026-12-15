@@ -3,10 +3,14 @@ import { floatsPerVertex, S, T } from "./abi.mjs";
 interface Engine extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   init(): number;
-  reset(gallery: boolean): void;
+  reset(gallery: boolean, board: number, seed: number): void;
   poke(x: number, y: number): number;
   step(dt: number, x: number, z: number, yaw: number, pitch: number, input: number): void;
   pack(): void;
+  rewind(): boolean;
+  preview(board: number, seed: number): void;
+  endView(): void;
+  observe(x: number, y: number, z: number, yaw: number, pitch: number): void;
   vertexPtr(): number;
   vertexCapacity(): number;
   indexPtr(): number;

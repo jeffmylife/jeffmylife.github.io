@@ -115,7 +115,6 @@ pub fn init() void {
             }
         }
     }
-    initPrism();
 }
 
 pub fn sample(body: *const soft.Body, points: *[vertex_count]Vec) void {
@@ -144,35 +143,4 @@ pub fn liquid(s: *Stream, body: *const soft.Body, color: f32, flash: f32) void {
         s.triangle(base + f[0], base + f[1], base + f[2]);
     }
     for (verts) |*vert| vert.n = vert.n.unit();
-}
-
-pub var prism_faces: [32]Face = undefined;
-pub var prism_vertices: [18]Vec = undefined;
-fn initPrism() void {
-    for (0..8) |i| {
-        const a = num(i) * 0.7853982 + 0.23;
-        const t: u16 = @intCast(i);
-        const j: u16 = @intCast((i + 1) % 8);
-        prism_vertices[i] = v(@cos(a), 0.43, @sin(a)).mul(1.08);
-        prism_vertices[i + 8] = v(@cos(a + 0.24), -0.43, @sin(a + 0.24)).mul(1.08);
-        prism_faces[4 * i] = .{ 16, j, t };
-        prism_faces[4 * i + 1] = .{ 17, t + 8, j + 8 };
-        prism_faces[4 * i + 2] = .{ t, j, t + 8 };
-        prism_faces[4 * i + 3] = .{ j, j + 8, t + 8 };
-    }
-    prism_vertices[16] = v(0, 1.36, 0);
-    prism_vertices[17] = v(0, -1.36, 0);
-}
-
-pub fn prism(s: *Stream, body: *const soft.Body, flash: f32) void {
-    const barycentric = [_]Vec{ v(1, 0, 0), v(0, 1, 0), v(0, 0, 1) };
-    for (prism_faces) |face| {
-        const a = prism_vertices[face[0]];
-        const n = prism_vertices[face[1]].sub(a).cross(prism_vertices[face[2]].sub(a)).unit();
-        s.triangle(s.n, s.n + 1, s.n + 2);
-        inline for (face, 0..) |i, j| {
-            const q = prism_vertices[i];
-            s.put(body.center.add(q.mul(body.radius)), n, 4 + flash * 0.75, barycentric[j]);
-        }
-    }
 }

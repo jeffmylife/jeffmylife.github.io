@@ -29,7 +29,7 @@ export function makeDecals() {
     }
   }
   cell(0);
-  label("I N T A K E", 6, 152);
+  label("A R C A D E", 6, 152);
   cell(1);
   label("COMMIT GATE", 8, 185);
   for (let i = 0; i < 3; i++) {
@@ -41,13 +41,13 @@ export function makeDecals() {
   cell(5);
   mark();
   cell(6);
-  label("K – 0 1", 5, 137);
+  label("S – 0 9", 5, 137);
   cell(7);
-  label("PULSE", -63, 33);
+  label("S P L I T", -63, 33);
   for (let i = 0; i < 8; i++) c.fillRect(i * 27 - 106, -14, 21, 65);
   c.fillRect(-106, 71, 210, 4);
   cell(8);
-  label("G A T E", 5, 138);
+  label("B A N K", 5, 138);
   cell(9);
   label("←   W A I S T", 5, 193);
   // Four bespoke billboards. White coverage becomes luminous ink.

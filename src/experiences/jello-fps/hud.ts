@@ -1,50 +1,40 @@
-import { Hazard, Phase, S, T } from "./abi.mjs";
-import { createRadar } from "./radar";
+import { Phase, S, Sound, T } from "./abi.mjs";
+import { boards, number } from "./boards";
 import type { Simulation } from "./engine";
 
-// React owns menu transitions. The live HUD only touches the DOM on changes,
-// with quantized meter updates and an independent half-second performance readout.
+// Only transitions belong in React. The frame callback rewrites a counter
+// when its value changes and samples the range indicator at 24 Hz.
 export function attachHUD(root: HTMLElement, { state: s, targets }: Simulation) {
   const find = (name: string) => root.querySelector<HTMLElement>(`[data-hud="${name}"]`)!;
   const score = find("score"),
-    wave = find("wave"),
-    integrity = find("integrity");
-  const remaining = find("remaining"),
-    focus = find("focus"),
-    seal = find("seal");
-  const points = find("points"),
-    streak = find("streak"),
+    board = find("board"),
+    par = find("par"),
+    left = find("remaining"),
+    shots = find("shots");
+  const reward = find("reward"),
+    chain = find("chain"),
+    points = find("points"),
     reticle = find("reticle");
-  const message = find("message"),
-    danger = find("danger");
-  const incoming = find("incoming"),
-    order = find("order"),
-    countdown = find("countdown"),
-    timer = find("timer");
   const lesson = find("lesson"),
-    critical = find("critical"),
-    boss = find("boss"),
-    bossMeter = find("bossMeter");
-  const radar = createRadar(find("radar") as HTMLCanvasElement, s, targets);
+    action = find("action"),
+    travel = find("travel"),
+    danger = find("danger");
   const meter = find("stats"),
     fps = find("fps"),
     cost = find("cost"),
     nodes = find("nodes"),
     constraints = find("constraints");
-  const scale = Array.from({ length: 101 }, (_, i) => `scaleX(${i / 100})`);
-  const seconds = Array.from({ length: 71 }, (_, i) => (i / 10).toFixed(1) + "s");
-  let lastTick = -1,
-    lastTimer = -1,
-    lastHP = -1;
-  let lastScore = -1,
-    lastWave = -1,
-    lastIntegrity = -1,
-    lastRemaining = -1;
-  let lastFocus = -1,
-    lastSeal = -1,
-    lastNodes = -1,
-    lastWarning = 0;
-  let next = 0;
+  const scales = Array.from({ length: 101 }, (_, i) => `scaleX(${i / 100})`);
+  const reach = Array.from({ length: 13 }, (_, i) => `Split · ${i} in reach`);
+  const boostReach = Array.from({ length: 13 }, (_, i) => `Wide split · ${i} in reach`);
+  let lastNodes = -1,
+    lastShots = -1,
+    lastScore = -1,
+    lastLeft = -1,
+    lastTravel = -1,
+    next = 0,
+    emptyUntil = 0;
+  let side = 0;
 
   function stats(rate: number, ms: number) {
     meter.hidden = rate <= 0;
@@ -58,142 +48,125 @@ export function attachHUD(root: HTMLElement, { state: s, targets }: Simulation) 
       lastNodes = s[S.nodes];
     }
     if (s[S.phase] === Phase.gallery) return;
-    const hit = s[S.hit] > 0;
-    const core = s[S.critical] > 0;
-    const armor = s[S.deflected] > 0;
-    if (critical.hidden === (core || armor)) critical.hidden = !(core || armor);
-    if (reticle.hasAttribute("data-core") !== core) reticle.toggleAttribute("data-core", core);
-    if (critical.hasAttribute("data-armor") !== armor) {
-      critical.toggleAttribute("data-armor", armor);
-      critical.textContent = armor ? "Armor · Hit core" : "Core ×3";
+    const id = s[S.board];
+    if (reset) {
+      board.textContent = `${number(id)} / ${boards[id].name}`;
+      par.textContent = String(s[S.par]);
+      emptyUntil = 0;
     }
-    if (reticle.hasAttribute("data-hit") !== hit) reticle.toggleAttribute("data-hit", hit);
-    const firing = s[S.kick] > 0.5;
-    if (reticle.hasAttribute("data-firing") !== firing) reticle.toggleAttribute("data-firing", firing);
-
-    if (s[S.score] !== lastScore) {
+    if (s[S.event] & Sound.empty) emptyUntil = now + 1350;
+    if (s[S.event] & Sound.launch) emptyUntil = 0;
+    if (lastShots !== s[S.shots]) {
+      lastShots = s[S.shots];
+      shots.textContent = String(lastShots);
+    }
+    if (lastScore !== s[S.score]) {
       lastScore = s[S.score];
       score.textContent = String(lastScore).padStart(5, "0");
-      points.textContent = `+${s[S.points]}`;
-      streak.textContent = s[S.streak] > 1 ? `×${s[S.streak]}` : "";
+      const label =
+        s[S.reward] === Sound.boost
+          ? "High shot"
+          : s[S.reward] === Sound.gold
+            ? "Chain reaction"
+            : s[S.reward] === Sound.linked
+              ? "Double hit"
+              : s[S.reward] === Sound.buds
+                ? "Bloom"
+                : s[S.reward] === Sound.bank
+                  ? "Bank shot"
+                  : s[S.chain] > 1
+                    ? "Combo"
+                    : "Pop";
+      chain.textContent = s[S.chain] > 1 ? `×${s[S.chain]}` : "";
+      points.textContent = `${label}  +${s[S.points]}`;
+      reward.dataset.beat = String(s[S.pops] % 2);
     }
-    if (points.hidden !== s[S.alert] <= 0) points.hidden = s[S.alert] <= 0;
-    if (streak.hidden !== s[S.streak] <= 1) streak.hidden = s[S.streak] <= 1;
-    if (s[S.integrity] !== lastIntegrity) {
-      lastIntegrity = s[S.integrity];
-      integrity.setAttribute("aria-label", `Gate integrity ${lastIntegrity} of 5`);
-      for (let i = 0; i < integrity.children.length; i++) {
-        integrity.children[i].toggleAttribute("data-lost", i >= lastIntegrity);
-      }
+    if (s[S.remaining] !== lastLeft) {
+      lastLeft = s[S.remaining];
+      left.textContent = String(lastLeft);
     }
-    if (s[S.wave] !== lastWave) {
-      lastWave = s[S.wave];
-      wave.textContent = `0${lastWave}`;
-    }
-    if (s[S.remaining] !== lastRemaining) {
-      lastRemaining = s[S.remaining];
-      remaining.textContent = String(lastRemaining);
-    }
+    const show = s[S.alert] > 0;
+    if (reward.hidden === show) reward.hidden = !show;
+    const hit = s[S.impact] > 0.16;
+    if (reticle.hasAttribute("data-hit") !== hit) reticle.toggleAttribute("data-hit", hit);
     if (!reset && now < next) return;
-    next = now + 50;
-    radar();
-    const hp = Math.ceil(s[S.crown] * 100);
-    if (lastHP !== hp) {
-      lastHP = hp;
-      boss.hidden = hp <= 0;
-      bossMeter.style.transform = scale[hp];
+    next = now + 41;
+    const pad = root.dataset.controller === "true",
+      touch = !pad && root.dataset.touch === "true";
+    const near = s[S.near],
+      flying = s[S.flight] > 0;
+    const tick = Math.round(s[S.flight] * 100);
+    if (tick !== lastTravel) {
+      travel.style.transform = scales[tick];
+      lastTravel = tick;
     }
-    const mark = s[S.hazard] === Hazard.mark;
-    const sweep = s[S.hazard] === Hazard.sweep && s[S.arrival] >= 0;
-    const pad = root.dataset.controller === "true";
-    const touch = !pad && root.dataset.touch === "true";
-    const warningOn = mark || sweep;
-    if (incoming.hidden === warningOn) incoming.hidden = !warningOn;
-    if (warningOn) {
-      const dangerZone = !!s[S.danger];
-      const time = s[S.arrival];
-      const state = !dangerZone ? "safe" : mark ? "strike" : "sweep";
-      if (incoming.dataset.kind !== state) incoming.dataset.kind = state;
-      let command: string;
-      if (!dangerZone) command = mark ? "Outside strike zone" : "Clear of sweep";
-      else if (mark) command = pad || touch ? "Move · Left stick" : "Move out · W A S D";
-      else if (time > 0.52) command = "Take a ramp or jump on cue";
-      else command = pad ? "Jump now · A / Cross" : touch ? "Jump now · ↑" : "Jump now · Space";
-      if (order.textContent !== command) order.textContent = command;
-      const tick = Math.max(0, Math.min(seconds.length - 1, Math.ceil(time * 10)));
-      if (lastTick !== tick) {
-        lastTick = tick;
-        countdown.textContent = seconds[tick];
-      }
-      const progress = mark ? s[S.clock] / s[S.duration] : time / 3;
-      const delta = Math.min(100, Math.max(0, Math.round(100 * progress)));
-      if (lastTimer !== delta) {
-        lastTimer = delta;
-        timer.style.transform = scale[delta];
-      }
+    const waitingForWheel = id === 1 && s[S.remaining] === 8 && near < 8;
+    const state = near && !waitingForWheel ? "armed" : s[S.boosted] ? "boost" : flying ? "flight" : "idle";
+    if (reticle.dataset.state !== state) reticle.dataset.state = state;
+    if (action.dataset.state !== state) action.dataset.state = state;
+    let command = "";
+    if (s[S.phase] === Phase.clear) command = "Board clear";
+    else if (now < emptyUntil) command = "Launch a ball first";
+    else if (near) command = s[S.boosted] ? boostReach[near] : reach[near];
+    else if (s[S.boosted]) command = flying ? "Boosted shot" : "Wide split · +100 per pop";
+    else if (s[S.guiding]) command = "Steering";
+    else if (s[S.focusing]) command = "Slow motion";
+    else if (flying) command = "Ball in play";
+    if (action.textContent !== command) {
+      action.textContent = command;
+      action.hidden = !command;
     }
-    let hint = "";
-    if (!s[S.shots] && !s[S.time]) {
-      hint = pad
-        ? "Aim with right stick · RT / R2 to start"
-        : touch
-          ? "Swipe to aim · Hold the crosshair to start"
-          : "Mouse or arrows to aim · Left click or 1 to start";
-    } else if (!warningOn && s[S.wave] === 1 && s[S.intermission] === 0 && s[S.time] < 3.35) {
-      hint =
-        s[S.seal] < 1
-          ? "Shoot the glass to shatter nearby targets"
-          : pad
-            ? "LT / L2 to seal · LB / L1 to slow time"
-            : touch
-              ? "Tap ◇ to seal · Hold focus to slow time"
-              : "Right click or 2 to seal · Hold Shift to slow time";
+    let tip = "";
+    if (!s[S.shots]) {
+      if (id === 0)
+        tip = pad
+          ? "Right stick to aim · RT / R2 to launch"
+          : touch
+            ? "Swipe to aim · Tap the ball to launch"
+            : "Mouse or arrows to aim · Left click or 1 to launch";
+      else tip = boards[id].tip;
+    } else if (s[S.phase] === Phase.playing) {
+      if (flying && near && waitingForWheel) tip = "Split when all 8 are in reach";
+      else if (flying && near)
+        tip = pad
+          ? "LT / L2 to split now"
+          : touch
+            ? "Tap the star to split now"
+            : "Right click or 2 to split now";
+      else if (id === 0 && !s[S.pops]) tip = "Aim for the gold jelly in the middle";
+      else if (id === 1 && !s[S.splits] && !flying) tip = "Hold launch to slow the ball, then split it";
+      else if (id === 4 && !flying && !s[S.boosted] && s[S.shots] === 1)
+        tip = pad
+          ? "Jump with A and launch for a wider split"
+          : touch
+            ? "Tap jump, then launch for a wider split"
+            : "Jump with Space and launch for a wider split";
+      else if (s[S.time] < 6 && id >= 2 && !flying) tip = boards[id].tip;
     }
-    if (lesson.textContent !== hint) {
-      lesson.textContent = hint;
-      lesson.hidden = !hint;
+    if (lesson.textContent !== tip) {
+      lesson.textContent = tip;
+      lesson.hidden = !tip;
     }
-    const f = Math.round(100 * s[S.focus]),
-      z = Math.round(100 * s[S.seal]);
-    if (f !== lastFocus) {
-      lastFocus = f;
-      focus.style.transform = scale[f];
-    }
-    if (z !== lastSeal) {
-      lastSeal = z;
-      seal.style.transform = scale[z];
-    }
-    focus.toggleAttribute("data-empty", !!s[S.exhausted]);
-    let notice = "";
-    if (s[S.damage] > 0) {
-      if (s[S.lastDamage] === 1) notice = "Strike hit · −1 gate";
-      else if (s[S.lastDamage] === 2) notice = "Sweep hit · −1 gate";
-      else notice = "Payload escaped · −1 gate";
-    } else if (s[S.intermission] > 0) notice = "Wave clear · Focus full";
-    else if (s[S.evadeTime] > 0) notice = "Dodged · +Focus";
-    else if (!warningOn && s[S.focusing]) notice = "Observation focus";
-    else if (!warningOn && s[S.exhausted]) notice = "Focus recharging";
-    if (message.textContent !== notice) message.textContent = notice;
-
-    // Indicate which way to turn when a runner approaches outside the view.
-    let warning = 0,
-      nearest = 3;
+    // Only point the way if there are no targets in front of the player.
+    let direction = 0,
+      best = -2;
     const cos = Math.cos(s[S.yaw]),
       sin = Math.sin(s[S.yaw]);
     for (let i = 0; i < targets.length; i += T.length) {
-      if (targets[i + T.radius] === 0 || targets[i + T.seal] > 0 || targets[i + T.z] < nearest) continue;
+      if (!targets[i + T.radius]) continue;
       const x = targets[i] - s[S.x],
-        z = targets[i + 2] - s[S.z];
-      const side = x * cos + z * sin,
-        depth = x * sin - z * cos;
-      if (depth > Math.abs(side) * 1.12) continue;
-      warning = side > 0 ? 1 : -1;
-      nearest = targets[i + T.z];
+        z = targets[i + T.z] - s[S.z];
+      const ahead = (x * sin - z * cos) / Math.max(0.01, Math.hypot(x, z));
+      if (ahead > best) {
+        best = ahead;
+        direction = x * cos + z * sin > 0 ? 1 : -1;
+      }
     }
-    if (warning !== lastWarning) {
-      lastWarning = warning;
-      danger.hidden = warning === 0;
-      danger.toggleAttribute("data-right", warning > 0);
+    if (best > (root.clientWidth < root.clientHeight ? 0.84 : 0.65)) direction = 0;
+    if (side !== direction) {
+      side = direction;
+      danger.hidden = !side;
+      danger.toggleAttribute("data-right", side > 0);
     }
   }
   return { update, stats };

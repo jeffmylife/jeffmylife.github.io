@@ -1,4 +1,4 @@
-import { floatsPerVertex, Hazard, Phase, S, Sound, T } from "./abi.mjs";
+import { floatsPerVertex, Phase, S, T } from "./abi.mjs";
 import { makeDecals } from "./decals";
 import type { Simulation } from "./engine";
 import { gel, room, vertex } from "./shaders";
@@ -56,8 +56,9 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       texel: loc("texel"),
       effects: loc("effects"),
       instrument: loc("instrument"),
-      storm: loc("storm"),
-      flash: loc("flash"),
+      shock: loc("shock"),
+      ball: loc("ball"),
+      arcade: loc("arcade"),
       dark: loc("dark"),
       bodies: loc("bodies[0]"),
     };
@@ -162,7 +163,6 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       glowW = 0,
       glowH = 0;
     let night = false;
-    let warmupTime = 0;
     function resize() {
       width = gl.drawingBufferWidth;
       height = gl.drawingBufferHeight;
@@ -183,8 +183,7 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
     const s = sim.state;
     let sway = 0,
       rise = 0,
-      focus = 0,
-      sealFlash = 0;
+      focus = 0;
     let fx = 1,
       fy = 1,
       shiftX = 0,
@@ -201,12 +200,17 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       gl.uniform3f(p.forward, sin * cp, sp, -cos * cp);
       gl.uniform4f(p.lens, fx, fy, shiftX, shiftY);
       gl.uniform1i(p.dark, Number(night));
-      gl.uniform4f(p.effects, s[S.time] + warmupTime, focus, s[S.kick] * (reduced ? 0.32 : 1), s[S.damage]);
-      gl.uniform4f(p.instrument, sway, rise, s[S.seal], sealFlash);
-      gl.uniform4f(p.storm, s[S.markX], s[S.markZ], s[S.radius], s[S.hazard]);
-      const time = s[S.clock];
-      const arc = s[S.hazard] === Hazard.discharge ? Math.max(0, time / 0.58) : 0;
-      gl.uniform4f(p.flash, time / Math.max(0.01, s[S.duration]), arc, s[S.danger], reduced ? 0 : 1);
+      gl.uniform4f(
+        p.effects,
+        s[S.time],
+        focus,
+        s[S.kick] * (reduced ? 0.28 : 1),
+        s[S.impact] * (reduced ? 0.14 : 0.74),
+      );
+      gl.uniform4f(p.instrument, sway, rise, s[S.flight], s[S.boosted] ? 2 : s[S.guiding]);
+      gl.uniform4f(p.shock, s[S.waveX], s[S.waveZ], s[S.ringSize], s[S.ripple]);
+      gl.uniform4f(p.ball, s[S.ballX], s[S.ballY], s[S.ballZ], s[S.flight]);
+      gl.uniform4f(p.arcade, s[S.board], reduced ? 0 : 1, s[S.chain], s[S.finish]);
     }
     function bindPass(p: ReturnType<typeof pipeline>, vao: WebGLVertexArrayObject, pass: number) {
       gl.useProgram(p.program);
@@ -236,10 +240,17 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);
     }
-    function draw(dt: number, portrait: boolean, reduced: boolean, turn: number, look: number) {
+    function draw(
+      dt: number,
+      portrait: boolean,
+      reduced: boolean,
+      turn: number,
+      look: number,
+      replay = false,
+      preview = false,
+    ) {
       const ease = Math.min(1, dt * 14);
-      if (s[S.event] & (Sound.pulse | Sound.seal)) sealFlash = Number(!!(s[S.event] & Sound.seal));
-      focus += (s[S.focusing] - focus) * ease;
+      focus = replay ? 0 : focus + (Math.max(s[S.focusing], s[S.guiding] * 0.32) - focus) * ease;
       const bob = reduced ? 0 : s[S.movement] * 0.008;
       sway += (Math.sin(s[S.stride]) * bob - sway) * ease;
       rise += (Math.cos(2 * s[S.stride]) * bob * 0.61 - rise) * ease;
@@ -255,8 +266,6 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
         gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, sim.indices, 0, s[S.end]);
       }
       const menu = s[S.phase] === Phase.gallery;
-      if (menu) warmupTime = 0;
-      else if (!s[S.shots] && !reduced) warmupTime += dt;
       const aspect = width / height;
       fy = menu
         ? portrait
@@ -266,12 +275,20 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       fx = fy / aspect;
       shiftX = menu && !portrait ? 0.365 : 0;
       shiftY = menu && portrait ? 0.48 : 0;
+      if (preview) {
+        // The board selector leaves the broad right pane (or the strip at
+        // the top in portrait) to the live miniatures.
+        fy = portrait ? Math.min(0.8, aspect * 1.32) : Math.min(1.56, aspect * 0.81);
+        fx = fy / aspect;
+        shiftX = portrait ? 0 : 0.39;
+        shiftY = portrait ? 0.6 : 0;
+      }
       prepare(architecture, reduced);
       prepare(liquid, reduced);
       for (let i = 0, j = 0; i < sim.targets.length; i += T.length, j += 4) {
-        bodies[j] = sim.targets[i + T.coreX];
-        bodies[j + 1] = sim.targets[i + T.coreY];
-        bodies[j + 2] = sim.targets[i + T.coreZ];
+        bodies[j] = sim.targets[i + T.x];
+        bodies[j + 1] = sim.targets[i + T.y];
+        bodies[j + 2] = sim.targets[i + T.z];
         bodies[j + 3] = sim.targets[i + T.radius];
       }
       gl.uniform4fv(liquid.bodies, bodies);
@@ -290,6 +307,13 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       drawRange(6, sim.roomEnd);
       bindPass(liquid, moving.vao, 0);
       drawRange(shadows, solids);
+      // Reflect the luminous links, trails and portals on wet pavement too.
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+      drawRange(solids, s[S.end]);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.target);
       gl.bindTexture(gl.TEXTURE_2D, reflection);
@@ -319,7 +343,7 @@ export function createRenderer(gl: WebGL2RenderingContext, sim: Simulation) {
       gl.drawArrays(gl.TRIANGLES, 0, 6 * (reduced ? 1900 : 7200));
       gl.depthMask(true);
       gl.disable(gl.BLEND);
-      if (s[S.phase] !== Phase.gallery) {
+      if (!replay && s[S.phase] === Phase.playing) {
         gl.clear(gl.DEPTH_BUFFER_BIT);
         bindPass(architecture, fixed.vao, 2);
         drawRange(sim.roomEnd, sim.roomIndices.length);

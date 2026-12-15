@@ -1,5 +1,4 @@
-// The two banks form continuous escape routes. Pylons split the approach
-// into three sight lines without blocking the player apron at the gate.
+// The raised banks double as springboards for angled pinball shots.
 const arena = @import("arena.zig");
 const g = @import("gallery.zig");
 const m = @import("math.zig");
@@ -36,31 +35,6 @@ pub fn bank(s: f32) void {
     box(v(8.48 * s, 7.57, z), v(0.95, 0.4, 0.72), .metal);
     box(v(8.48 * s, 7.38, z), v(0.77, 0.095, 0.6), .lamp);
     box(v(10.38 * s, 8.27, z), v(0.21, 0.28, 0.21), .beacon);
-}
-
-pub fn pylon(s: f32) void {
-    const x = arena.pillar_x * s;
-    const z = arena.pillarZ(x);
-    const w = arena.pillar_half_x;
-    const d = arena.pillar_half_z;
-    const h = arena.pillar_height;
-    box(v(x, h * 0.5, z), v(2 * w - 0.12, h, 2 * d - 0.09), .panelled);
-    box(v(x, 0.23, z), v(w * 2, 0.46, 2 * d), .black);
-    box(v(x, 0.49, z), v(2 * w, 0.06, 2 * d), .amber);
-    box(v(x, h - 0.24, z), v(2 * w, 0.48, 2 * d), .metal);
-    box(v(x, h - 0.14, z), v(2 * w + 0.015, 0.065, 2 * d + 0.016), .lamp);
-    for ([_]f32{ -1, 1 }) |dir| {
-        const edge = x + dir * (w - 0.104);
-        box(v(edge, h * 0.5, z), v(0.17, h - 0.06, 2 * d - 0.004), .black);
-        box(v(edge + 0.072 * dir, 2.4, z), v(0.064, 1.45, d * 1.68), .slate);
-        box(v(edge + dir * 0.109, 2.32, z), v(0.019, 1.4, 0.063), .mint);
-        const face = z + d * dir;
-        box(v(x, 2.06, face - dir * 0.025), v(1.23, 1.96, 0.071), .enamel);
-        g.sign(x, 2.31, face + 0.013 * dir, 0.47 * dir, 0.44, if (s < 0) .number_one else .number_two);
-        g.sign(x, 0.88, face, 0.61 * dir, 0.084, .hazard);
-        box(v(x, 1.49, face + 0.01 * dir), v(0.79, 0.063, 0.041), .amber);
-        box(v(edge, 2.54, z + d), v(0.045, 0.91, 0.045), .mint);
-    }
 }
 
 // A suspended transit line crosses behind the intake. All rail cars are
