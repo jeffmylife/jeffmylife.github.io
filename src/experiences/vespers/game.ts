@@ -191,6 +191,7 @@ export class Game {
   private intro = 0;
   private entered = false;
   private scale = 1;
+  private smoothWindows = 0;
   private slow = 0;
   private samples = 0;
   private active = false;
@@ -267,10 +268,16 @@ export class Game {
   private quality(dt: number) {
     if (dt > 0.12 || dt <= 0) return;
     this.slow += dt > 0.024 ? 1 : 0;
-    if (++this.samples < 100) return;
+    if (++this.samples < 48) return;
     const before = this.scale;
-    if (this.slow > 27) this.scale = Math.max(0.56, this.scale - 0.15);
-    else if (this.slow < 3 && this.scale < 1) this.scale = Math.min(1, this.scale + 0.04);
+    // Shed excess pixels during the entrance. Recover detail only after
+    // several uninterrupted windows to avoid reallocating on every strike.
+    this.smoothWindows = this.slow < 2 ? this.smoothWindows + 1 : 0;
+    if (this.slow > 7) this.scale = Math.max(0.56, this.scale - (this.slow > 16 ? 0.16 : 0.09));
+    else if (this.smoothWindows >= 6 && this.scale < 1) {
+      this.scale = Math.min(1, this.scale + 0.05);
+      this.smoothWindows = 0;
+    }
     if (before !== this.scale) this.resize();
     this.samples = this.slow = 0;
   }

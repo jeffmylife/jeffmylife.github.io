@@ -147,7 +147,7 @@ export class Arena {
   }
   resize(width: number, height: number, cheap = false) {
     this.renderer.setSize(width, height, false);
-    this.film.resize(width, height, cheap);
+    this.film.resize(width, height);
     const shadowSize = cheap ? 768 : 1536;
     if (this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);

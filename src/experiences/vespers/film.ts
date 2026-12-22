@@ -53,10 +53,29 @@ const printShader = `
   uniform float flare;
   uniform float hurt;
   uniform float blaze;
+  // Use the final composite to smooth high-contrast silhouettes. Sampling
+  // along the local edge preserves fine lines across the mask and armour
+  // without a second multisampled HDR colour/depth buffer or resolve.
+  vec3 edgeFilter(vec2 uv) {
+    vec3 center=texture2D(field,uv).rgb;
+    vec2 pixel=1./vec2(textureSize(field,0));
+    vec3 luma=vec3(.2126,.7152,.0722);
+    vec4 y=vec4(
+      dot(texture2D(field,uv+pixel*vec2(-.54,-.54)).rgb,luma),
+      dot(texture2D(field,uv+pixel*vec2( .54,-.54)).rgb,luma),
+      dot(texture2D(field,uv+pixel*vec2(-.54, .54)).rgb,luma),
+      dot(texture2D(field,uv+pixel*vec2( .54, .54)).rgb,luma));
+    vec4 e=y/(y+vec4(.25));
+    vec2 tangent=vec2((e.x+e.y)-(e.z+e.w),(e.y+e.w)-(e.x+e.z));
+    float contrast=max(abs(tangent.x),abs(tangent.y));
+    vec2 d=pixel*tangent*.67/max(contrast,.04);
+    vec3 pair=.5*(texture2D(field,uv-d).rgb+texture2D(field,uv+d).rgb);
+    return mix(center,pair,smoothstep(.024,.26,contrast)*.65);
+  }
   void main() {
     vec2 p=vUv*2.-1.;
     float side=dot(p,p);
-    vec3 c=texture2D(field,vUv).rgb;
+    vec3 c=edgeFilter(vUv);
     vec3 b=texture2D(bloom,vUv).rgb;
     float light=dot(c,vec3(.2126,.7152,.0722));
     // Split tone the shadows and warm the glass as the second phase opens.
@@ -91,7 +110,7 @@ export class Film {
     const geom = new BufferGeometry();
     geom.setAttribute("position", new Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     const precision = renderer.extensions.has("EXT_color_buffer_float") ? HalfFloatType : undefined;
-    this.main = new WebGLRenderTarget(2, 2, { type: precision, samples: 2 });
+    this.main = new WebGLRenderTarget(2, 2, { type: precision });
     this.low = new WebGLRenderTarget(2, 2, { type: precision, depthBuffer: false });
     this.blur = new WebGLRenderTarget(2, 2, { type: precision, depthBuffer: false });
     this.filter = new ShaderMaterial({
@@ -124,11 +143,7 @@ export class Film {
     this.screen.frustumCulled = false;
     this.scene.add(this.screen);
   }
-  resize(w: number, h: number, cheap: boolean) {
-    if (this.main.samples !== (cheap ? 0 : 2)) {
-      this.main.dispose();
-      this.main.samples = cheap ? 0 : 2;
-    }
+  resize(w: number, h: number) {
     this.main.setSize(w, h);
     this.low.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     this.blur.setSize(this.low.width, this.low.height);
