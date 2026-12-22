@@ -10,6 +10,12 @@ export interface ExperienceEntry {
 }
 
 export const EXPERIENCE_REGISTRY: Record<string, ExperienceEntry> = {
+  vespers: {
+    id: "vespers",
+    title: "Ashen Vespers",
+    description: "A 3D duel with the Hollow Saint. Choose a broadsword or elemental magic.",
+    Component: lazy(() => import("./vespers/Experience")),
+  },
   "jello-fps": {
     id: "jello-fps",
     title: "Soft Breach",

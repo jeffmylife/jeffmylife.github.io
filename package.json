@@ -13,6 +13,8 @@
     "check": "pnpm content:validate && pnpm typecheck && pnpm lint && pnpm build",
     "wasm:build": "zig build-exe wasm/waist-field/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip -femit-bin=public/wasm/waist-field.wasm",
     "wasm:fps": "zig build-exe wasm/jello-fps/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 262144 --initial-memory=2097152 --max-memory=2097152 -femit-bin=public/wasm/jello-fps.wasm",
+    "wasm:vespers": "zig build-exe wasm/vespers/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 131072 --initial-memory=1048576 --max-memory=1048576 -femit-bin=public/wasm/vespers.wasm",
+    "vespers:standalone": "node scripts/build-vespers.mjs",
     "test:wasm": "node --test wasm/*/engine.test.mjs"
   },
   "dependencies": {
@@ -34,6 +36,7 @@
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
     "shiki": "4.6.1",
+    "three": "0.188.0",
     "unified": "11.0.5",
     "unist-util-visit": "5.2.0",
     "yaml": "2.9.1",
@@ -47,6 +50,8 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "0.188.0",
+    "esbuild": "0.28.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",

@@ -22,11 +22,17 @@ pnpm check
 # Local dev (includes drafts & /specimen)
 pnpm dev
 
-# Rebuild Soft Breach after Zig edits and test both WASM experiences
+# Rebuild the affected game after Zig edits and test all WASM experiences
 pnpm wasm:fps
+pnpm wasm:vespers
 pnpm test:wasm
+
+# Package Ashen Vespers for offline use
+pnpm vespers:standalone
 ```
 
 See [Soft Breach](./wasm/jello-fps/README.md) for controls, engine layout, and the procedural score.
+
+See [Ashen Vespers](./wasm/vespers/README.md) for the 3D duel, controls, art sources and offline build.
 
 See [AGENTS.md](./AGENTS.md) and [DESIGN.md](./DESIGN.md) for architecture and design-system guardrails.

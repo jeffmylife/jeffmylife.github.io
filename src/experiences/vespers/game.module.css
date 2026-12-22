@@ -1,0 +1,1158 @@
+:global(body):has(> :global(main) > .game[data-full="true"]:not([style*="display: none"]))
+  > :is(header, footer) {
+  display: none;
+}
+
+.game {
+  --margin: clamp(18px, 3.3cqw, 68px);
+  --gutter: clamp(16px, 4.2cqh, 54px);
+  --heading: var(--font-source-serif), Georgia, serif;
+  width: 100%;
+  height: min(80dvh, 760px);
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: dark;
+  position: relative;
+  overflow: hidden;
+  container-type: size;
+  isolation: isolate;
+  font: 400 1rem/1.45 var(--font-sans);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.game[data-full="true"],
+.game:fullscreen {
+  height: 100dvh;
+}
+.game :is(h1, h2, p) {
+  margin: 0;
+}
+.game [hidden] {
+  display: none;
+}
+.game :is(a, button) {
+  color: inherit;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+  line-height: 1.1;
+  touch-action: manipulation;
+}
+.game :is(button, a):focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 5px;
+}
+.game button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+.game :is(button, a) svg {
+  flex-shrink: 0;
+}
+.game :is(button, a):hover {
+  color: var(--accent-soft);
+}
+.game canvas,
+.art,
+.scrim,
+.veil,
+.hud,
+.entry {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+.game canvas {
+  outline: none;
+  touch-action: none;
+}
+.game:is([data-mode="title"], [data-mode="failed"]) canvas {
+  visibility: hidden;
+}
+.game[data-mode="playing"] {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+.game noscript {
+  position: absolute;
+  left: 4%;
+  bottom: 4%;
+  padding: 1rem;
+  background: var(--paper);
+}
+.art {
+  background: var(--paper) url("/vespers/vespers.webp") 62% 50% / cover no-repeat;
+}
+.scrim {
+  background: var(--ash-scrim);
+}
+.game[data-mode="title"] .scrim {
+  display: none;
+}
+.top {
+  position: absolute;
+  z-index: 4;
+  left: max(var(--margin), env(safe-area-inset-left));
+  right: max(var(--margin), env(safe-area-inset-right));
+  top: max(var(--gutter), env(safe-area-inset-top));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.top > * {
+  pointer-events: auto;
+}
+.game .exit,
+.game .book,
+.game .secondary {
+  gap: 0.65rem;
+  color: var(--muted);
+  font: 500 0.82rem/1.2 var(--font-sans);
+  letter-spacing: 0.04em;
+  padding: 0.65rem 0.5rem;
+}
+.exit svg {
+  width: 17px;
+  height: 17px;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  color: var(--ink);
+  gap: 8px;
+}
+.tools button,
+.game .close {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--ash-fine);
+  background-color: var(--ash-scrim);
+  border-radius: 50%;
+}
+.tools button:hover,
+.game .close:hover {
+  background-color: var(--surface);
+  border-color: var(--accent);
+}
+.tools svg,
+.close svg,
+.book svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.55;
+}
+.title,
+.interlude,
+.guide {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  color: var(--ink);
+  text-shadow: var(--ash-type);
+}
+.title {
+  position: absolute;
+  top: 51%;
+  left: 27%;
+  width: 45%;
+  max-width: 46rem;
+  transform: translate(-50%, -50%);
+}
+.wordmark {
+  font: 400 clamp(40px, min(7.3cqw, 12.5cqh), 8.7rem)/0.99 var(--heading);
+  letter-spacing: 0.075em;
+  padding-left: 0.075em;
+  font-optical-sizing: auto;
+  text-transform: uppercase;
+  color: var(--accent-soft);
+}
+.wordmark span {
+  display: block;
+  font-size: 0.541em;
+  margin-bottom: 0.19em;
+  padding-left: 0.41em;
+  letter-spacing: 0.48em;
+  color: var(--accent);
+}
+.ornament {
+  display: block;
+  width: 73%;
+  height: auto;
+  color: var(--rule-strong);
+}
+.title .ornament {
+  margin: 1.3cqh auto 4.4cqh;
+}
+.eyebrow,
+.bossName,
+.entry span,
+.interlude h2,
+.guide h2 {
+  font-family: var(--heading);
+  font-weight: 400;
+  line-height: 1.22;
+  text-transform: uppercase;
+}
+.eyebrow {
+  font-size: clamp(0.68rem, 1.02cqw, 0.92rem);
+  letter-spacing: 0.27em;
+  padding-left: 0.27em;
+  color: var(--muted);
+}
+.paths {
+  margin-top: 1.9cqh;
+  width: 94%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(12px, 1.5cqw, 23px);
+}
+.paths button {
+  position: relative;
+  min-width: 40%;
+  padding: 0.63em 0.47em;
+  gap: 0.41em;
+  font: 500 clamp(17px, 1.72cqw, 29px)/1.22 var(--heading);
+  letter-spacing: 0.021em;
+  color: var(--muted);
+  border-block: 1px solid transparent;
+}
+.paths button svg {
+  width: 1.62em;
+  height: 1.62em;
+}
+.paths button[aria-pressed="true"] {
+  color: var(--accent-soft);
+  border-block-color: var(--rule-strong);
+  background: color-mix(in srgb, var(--rule-strong) 16%, transparent);
+}
+.paths button[aria-pressed="true"]::before,
+.paths button[aria-pressed="true"]::after,
+.begin span::before,
+.begin span::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.paths button[aria-pressed="true"]::after,
+.begin span::after {
+  left: 100%;
+}
+.title .pathLine {
+  font: italic 400 clamp(0.95rem, 1.24cqw, 1.26rem)/1.4 var(--heading);
+  color: var(--muted);
+  margin-top: 1.6cqh;
+}
+.game .begin {
+  width: min(74%, 22.75rem);
+  height: clamp(50px, 7.2cqh, 70px);
+  position: relative;
+  padding: 1px;
+  margin-top: 4.3cqh;
+  clip-path: var(--ash-cut);
+  background: var(--accent);
+  color: var(--paper);
+  text-shadow: none;
+  font: 600 clamp(0.96rem, 1.28cqw, 1.3rem)/1.2 var(--heading);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.begin::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  clip-path: var(--ash-cut);
+  background: var(--paper);
+}
+.begin span {
+  background: var(--accent);
+  width: calc(100% - 5px);
+  height: calc(100% - 5px);
+  clip-path: var(--ash-cut);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding-left: 0.14em;
+}
+.begin span::before {
+  left: 8%;
+}
+.begin span::after {
+  left: 92%;
+}
+.game .begin:hover,
+.game .begin:focus-visible {
+  background: var(--ink);
+  color: var(--paper);
+}
+.begin:hover span,
+.begin:focus-visible span {
+  background: var(--accent-soft);
+}
+.game .begin:focus-visible span {
+  outline: 1px solid var(--paper);
+  outline-offset: -8px;
+}
+.game .book {
+  margin-top: 1.35cqh;
+}
+.veil {
+  background: var(--ash-scrim);
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: max(3cqh, 16px) 5cqw;
+}
+.game[data-mode="title"] .veil {
+  background: var(--ash-deep);
+}
+.game:not([data-mode="title"]) .veil {
+  background: transparent;
+}
+.guide,
+.interlude {
+  width: min(700px, 88cqw);
+  position: relative;
+}
+.guide h2,
+.interlude h2 {
+  color: var(--accent-soft);
+  letter-spacing: 0.081em;
+  padding-left: 0.081em;
+  font-size: clamp(2.1rem, min(6.65cqw, 10.5cqh), 7rem);
+  margin-top: 1.6cqh;
+}
+.interlude .ornament {
+  width: min(440px, 75%);
+}
+.interlude .eyebrow span {
+  padding: 0 0.55em;
+  color: var(--accent);
+}
+.interlude .verdict {
+  font: 400 clamp(1rem, 1.8cqw, 1.6rem)/1.45 var(--heading);
+  margin: 1.5cqh 0 2.6cqh;
+}
+.game .tip,
+.game .footnote {
+  font: 400 1.05rem/1.46 var(--heading);
+  max-width: 48ch;
+  margin-top: 2.6cqh;
+  color: var(--muted);
+}
+.stats {
+  display: flex;
+  justify-content: space-evenly;
+  width: min(580px, 96%);
+  padding-block: 1.6cqh;
+  border-block: 1px solid var(--ash-fine);
+  font: 400 clamp(1.45rem, 2.5cqw, 2.3rem)/1.22 var(--heading);
+  font-variant-numeric: tabular-nums;
+}
+.stats small {
+  display: block;
+  margin-top: 0.25rem;
+  font: 500 0.73rem/1.3 var(--font-sans);
+  color: var(--muted);
+}
+.choices {
+  display: flex;
+  gap: 1rem;
+  margin-top: 1.6cqh;
+}
+.game .close {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.guide h2 {
+  font-size: clamp(2rem, min(5.33cqw, 7.9cqh), 4.4rem);
+}
+.instructions {
+  margin-top: 4cqh;
+  display: grid;
+  grid-template-columns: 0.86fr 1fr;
+  gap: 4cqw;
+  text-align: left;
+}
+.binding {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.46rem 0;
+  align-items: baseline;
+  border-bottom: 1px solid var(--ash-fine);
+  color: var(--ink);
+  font: 500 0.92rem/1.35 var(--font-sans);
+}
+.binding kbd {
+  color: var(--accent);
+  font: 400 0.83rem/1 var(--font-mono);
+  white-space: nowrap;
+}
+.notes {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 0.85rem;
+}
+.notes p {
+  color: var(--ink);
+  font: 400 1.06rem/1.47 var(--heading);
+}
+.notes b {
+  color: var(--accent);
+  font-weight: 600;
+}
+.game .footnote {
+  max-width: 66ch;
+  font-size: 0.97rem;
+  margin: 3cqh 0 1.7cqh;
+}
+
+/* In combat, never intercept a mouse click meant for the canvas. */
+.hud {
+  display: none;
+  pointer-events: none;
+  text-shadow: var(--ash-type);
+}
+.game[data-mode="playing"] .hud {
+  display: block;
+}
+.vitals,
+.actions,
+.bossBar,
+.movement {
+  position: absolute;
+  display: flex;
+  align-items: center;
+}
+.vitals {
+  top: max(var(--gutter), env(safe-area-inset-top));
+  left: max(var(--margin), env(safe-area-inset-left));
+  gap: 0;
+}
+.crest {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(40px, 4.2cqw, 74px);
+  aspect-ratio: 1;
+  background: var(--ash-deep);
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  color: var(--accent);
+  z-index: 1;
+  box-shadow: var(--ash-edge);
+}
+.crest::before,
+.skillIcon::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--ash-fine);
+  border-radius: 50%;
+}
+.crest svg {
+  width: 63%;
+}
+.resources {
+  width: clamp(195px, 19cqw, 364px);
+  margin-left: -5px;
+}
+.resources > div,
+.blood,
+.poise,
+.charge {
+  background: var(--ash-deep);
+  box-shadow: var(--ash-edge);
+  border: 1px solid var(--rule-strong);
+  position: relative;
+  overflow: hidden;
+}
+.resources i,
+.blood i,
+.poise i,
+.charge i {
+  display: block;
+  position: absolute;
+  transform-origin: left center;
+  inset: 1px;
+  background: var(--signal);
+}
+.health {
+  height: 15px;
+}
+.health span {
+  display: block;
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 600 10px/1 var(--font-sans);
+}
+.stamina,
+.mana {
+  height: 9px;
+  margin-top: 4px;
+  width: 83%;
+}
+.mana {
+  width: 75%;
+}
+.stamina i {
+  background: var(--ok);
+}
+.mana i {
+  background: var(--aether);
+}
+.bossBar {
+  width: min(47cqw, 920px);
+  bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  flex-direction: column;
+}
+.bossName {
+  text-align: center;
+  letter-spacing: 0.074em;
+  font-size: clamp(0.87rem, 1.33cqw, 1.5rem);
+  margin-bottom: 7px;
+  color: var(--ink);
+}
+.blood {
+  height: clamp(11px, 1.74cqh, 16px);
+  width: 100%;
+  border-color: var(--accent);
+}
+.blood i:first-child,
+.poise i,
+.charge i {
+  background: var(--accent);
+}
+.blood i + i {
+  background: var(--signal-soft);
+  border-top: 2px solid var(--signal);
+}
+.game[data-phase="2"] .blood i + i {
+  background: var(--signal);
+}
+.game[data-phase="2"] .bossName {
+  color: var(--accent-soft);
+}
+.bossBar::after,
+.bossBar::before {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 13px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  box-shadow: var(--ash-edge);
+  transform: translate(-50%, 50%) rotate(45deg);
+  position: absolute;
+  left: 0;
+  bottom: calc(11px + clamp(5.5px, 0.87cqh, 8px));
+  z-index: 1;
+}
+.bossBar::after {
+  left: 100%;
+}
+.poise {
+  margin-top: 4px;
+  height: 7px;
+  width: 67%;
+}
+.damage {
+  position: absolute;
+  right: 3px;
+  top: 0;
+  font: 500 1.28rem/1 var(--heading);
+  color: var(--accent-soft);
+}
+.cue {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  font: italic 500 1.15rem/1.2 var(--heading);
+  color: var(--accent-soft);
+  white-space: nowrap;
+}
+.actions,
+.movement {
+  bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  left: max(var(--margin), env(safe-area-inset-left));
+  gap: clamp(5px, 0.85cqw, 18px);
+  color: var(--ink);
+}
+.game .skill {
+  align-items: center;
+  flex-direction: column;
+  position: relative;
+  pointer-events: none;
+  min-width: 3.7cqw;
+}
+.skillIcon {
+  position: relative;
+  width: clamp(33px, 3.27cqw, 58px);
+  height: auto;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--rule-strong);
+  border-radius: 50%;
+  color: var(--accent-soft);
+  background-color: var(--ash-scrim);
+}
+.skillIcon svg {
+  width: 67%;
+}
+.skillName,
+.movement span {
+  display: inline-flex;
+  margin-top: 6px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font: 500 clamp(10px, 0.82cqw, 14px)/1.2 var(--font-sans);
+}
+.hud kbd {
+  display: inline-block;
+  padding: 0.16em 0.25em;
+  font: 500 1em/1 var(--font-mono);
+  border: 1px solid var(--ash-fine);
+  background: var(--ash-scrim);
+  color: var(--accent);
+  border-radius: 2px;
+}
+.skill:is([data-state="empty"], [data-state="cooling"]) .skillIcon {
+  color: var(--subtle);
+  border-color: var(--ash-fine);
+}
+.skill[data-state="cooling"] svg {
+  opacity: 0.31;
+}
+.skill[data-state="cooling"]::after {
+  content: attr(data-timer);
+  position: absolute;
+  top: 30%;
+  transform: translateY(-50%);
+  font: 600 1rem/1 var(--font-sans);
+  color: var(--ink);
+}
+.skill[data-state="counter"] .skillIcon,
+.game[data-guarding="true"] [data-command="special"] .skillIcon {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: var(--accent-soft);
+}
+.flasks {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  font: 600 0.8rem/1 var(--font-sans);
+  color: var(--accent-soft);
+}
+.charge {
+  position: absolute;
+  height: 8px;
+  width: 116%;
+  top: -13px;
+  display: none;
+}
+.game[data-charging="true"] .charge {
+  display: block;
+}
+.movement {
+  left: auto;
+  right: max(var(--margin), env(safe-area-inset-right));
+  gap: 1.2cqw;
+}
+.stickArea,
+.game :is([data-command="jump"], [data-command="dash"]),
+.entry {
+  display: none;
+}
+.game[data-entrance="true"] .hud > * {
+  display: none;
+}
+.game[data-entrance="true"] .entry {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 1rem;
+  padding: 0 0 6cqh;
+}
+.entry span {
+  font-size: clamp(1.08rem, 2.35cqw, 2.3rem);
+  letter-spacing: 0.12em;
+}
+.entry small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.game[data-device="touch"] .movement {
+  display: none;
+}
+.game[data-device="touch"] .stickArea {
+  display: block;
+  position: absolute;
+  inset: 33% 60% 0 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+.stick {
+  position: absolute;
+  width: clamp(96px, 23cqmin, 155px);
+  aspect-ratio: 1;
+  left: max(6cqw, env(safe-area-inset-left));
+  bottom: max(7cqh, env(safe-area-inset-bottom));
+  border: 1px solid var(--ash-fine);
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--ash-scrim) 40%, transparent);
+  display: grid;
+  place-items: center;
+}
+.stick i {
+  width: 35%;
+  aspect-ratio: 1;
+  background-color: var(--ash-scrim);
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+}
+.game[data-device="touch"] .actions {
+  --pad: clamp(42px, 12cqmin, 77px);
+  display: block;
+  width: calc(3.85 * var(--pad));
+  height: calc(2.99 * var(--pad));
+  left: auto;
+  right: max(2.3cqw, env(safe-area-inset-right));
+  bottom: max(5cqh, env(safe-area-inset-bottom));
+}
+.game[data-device="touch"] .skill {
+  display: flex;
+  position: absolute;
+  width: var(--pad);
+  aspect-ratio: 1;
+  touch-action: none;
+  pointer-events: auto;
+}
+.game[data-device="touch"] .skill:active .skillIcon {
+  background: var(--surface-raised);
+  border-color: var(--accent-soft);
+}
+.game[data-device="touch"] .skillIcon {
+  width: 100%;
+}
+.game[data-device="touch"] .skillName {
+  display: none;
+}
+.game[data-device="touch"] .skill[data-state="cooling"]::after {
+  top: 50%;
+}
+.game[data-device="touch"] [data-command="primary"] {
+  width: calc(var(--pad) * 1.36);
+  bottom: 33%;
+  right: 7%;
+}
+.game[data-device="touch"] [data-command="secondary"] {
+  top: -12%;
+  right: 17%;
+}
+.game[data-device="touch"] [data-command="special"] {
+  left: 22%;
+  top: 13%;
+}
+.game[data-device="touch"] [data-command="heal"] {
+  left: -2%;
+  top: 46%;
+}
+.game[data-device="touch"] [data-command="dash"] {
+  width: calc(var(--pad) * 1.13);
+  left: 27%;
+  bottom: -5%;
+}
+.game[data-device="touch"] [data-command="jump"] {
+  bottom: -4%;
+  right: 0;
+}
+.game[data-device="touch"] .bossBar {
+  top: 5cqh;
+  bottom: auto;
+  width: 41%;
+}
+.game[data-device="touch"] .cue {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.game[data-entrance="true"][data-device="touch"] .stickArea,
+.game[data-entrance="true"][data-device="touch"] .actions {
+  display: none;
+}
+
+@container (max-width: 1110px) {
+  .game .movement {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .game .skillName {
+    font-size: 0;
+  }
+  .game .skillName kbd {
+    font-size: 0.76rem;
+  }
+  .title {
+    width: 48%;
+    left: 27.3%;
+  }
+  .paths button {
+    min-width: 44%;
+    font-size: clamp(16px, 1.88cqw, 22px);
+  }
+  .game[data-device="touch"] .resources {
+    width: 15cqw;
+  }
+  .game[data-device="touch"] .bossName {
+    font-size: 0.76rem;
+  }
+  .game[data-device="touch"] .damage {
+    right: -35px;
+    font-size: 1rem;
+  }
+}
+@container (max-aspect-ratio: 5/4) {
+  .title {
+    width: 51%;
+    left: 28%;
+  }
+  .art {
+    background-position-x: 55%;
+  }
+  .paths {
+    gap: 12px;
+  }
+  .paths button {
+    font-size: clamp(15px, 2.14cqw, 20px);
+    gap: 0.25em;
+    min-width: 42%;
+  }
+  .game .begin {
+    width: min(85%, 340px);
+  }
+  .game .pathLine {
+    font-size: min(2.3cqw, 18px);
+  }
+  .game .bossBar {
+    width: 52%;
+  }
+  .game .movement {
+    right: 2cqw;
+  }
+}
+@container (max-aspect-ratio: 1/1) {
+  .game .art {
+    height: 64%;
+    background-position: 87% 27%;
+    background-size: cover;
+    mask-image: linear-gradient(to top, transparent, var(--paper) 35%);
+  }
+  .game .title {
+    width: min(96%, 560px);
+    top: auto;
+    bottom: max(3.4cqh, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .wordmark {
+    font-size: clamp(43px, min(14.4cqw, 8.35cqh), 88px);
+  }
+  .title .ornament {
+    margin: 0.45cqh 0 1.5cqh;
+    width: min(74%, 345px);
+  }
+  .title .eyebrow {
+    font-size: 0.73rem;
+  }
+  .paths {
+    width: min(93%, 400px);
+    gap: 14px;
+    margin-top: 1.35cqh;
+  }
+  .paths button {
+    font-size: clamp(16px, min(4.8cqw, 2.5cqh), 25px);
+    min-width: 44%;
+    gap: 0.4em;
+    padding: 0.53em 0.32em;
+  }
+  .game .pathLine {
+    font-size: clamp(15px, 2cqh, 18px);
+    margin-top: 1.15cqh;
+  }
+  .game .begin {
+    width: min(78%, 352px);
+    height: clamp(49px, 6.83cqh, 65px);
+    margin-top: 2.85cqh;
+  }
+  .game .book {
+    margin-top: 0.9cqh;
+  }
+  .game .exit {
+    background: var(--ash-scrim);
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--ash-fine);
+  }
+  .game .top,
+  .game .vitals {
+    top: max(2.5cqh, env(safe-area-inset-top));
+  }
+  .game .bossBar,
+  .game[data-device="touch"] .bossBar {
+    top: max(86px, 11cqh);
+    bottom: auto;
+    width: 76%;
+  }
+  .game .bossName,
+  .game[data-device="touch"] .bossName {
+    font-size: clamp(0.79rem, 3.2cqw, 1.1rem);
+  }
+  .game .damage,
+  .game[data-device="touch"] .damage {
+    right: -22px;
+    font-size: 0.91rem;
+  }
+  .game .cue {
+    top: calc(100% + 6px);
+    bottom: auto;
+    font-size: 0.97rem;
+  }
+  .game .resources,
+  .game[data-device="touch"] .resources {
+    width: 40cqw;
+  }
+  .game .health {
+    height: 13px;
+  }
+  .game .stamina,
+  .game .mana {
+    height: 8px;
+    margin-top: 3px;
+  }
+  .game .tools {
+    gap: 5px;
+  }
+  .game .tools button {
+    width: 36px;
+    height: 36px;
+  }
+  .game[data-device="touch"] .actions {
+    bottom: max(6cqh, env(safe-area-inset-bottom));
+  }
+  .game .stick {
+    bottom: max(7cqh, env(safe-area-inset-bottom));
+  }
+}
+@container (max-width: 660px) {
+  .game .guide {
+    padding-top: 8px;
+  }
+  .instructions {
+    width: 96%;
+    display: flex;
+    flex-direction: column;
+    gap: 2.3cqh;
+    margin-top: 2cqh;
+  }
+  .notes {
+    gap: 0.6rem;
+  }
+  .notes p,
+  .game .footnote {
+    font-size: 0.97rem;
+    line-height: 1.38;
+  }
+  .binding {
+    font-size: 0.82rem;
+    padding: 0.33rem 0;
+  }
+  .game .close {
+    width: 32px;
+    height: 32px;
+  }
+  .game .guide h2 {
+    font-size: 1.86rem;
+  }
+  .game .interlude {
+    margin-top: 3.6rem;
+  }
+  .game .choices {
+    gap: 0.3rem;
+  }
+  .game .choices .secondary {
+    font-size: 0.79rem;
+  }
+  .game .stats small {
+    font-size: 0.67rem;
+  }
+}
+@container (max-height: 580px) and (min-aspect-ratio: 1/1) {
+  .game .top,
+  .game .vitals {
+    top: max(3cqh, env(safe-area-inset-top));
+  }
+  .game .exit {
+    font-size: 0.75rem;
+  }
+  .game .title {
+    left: 28%;
+    width: 46%;
+    top: 52%;
+  }
+  .wordmark {
+    font-size: min(11.7cqh, 7.4cqw);
+  }
+  .title .ornament {
+    margin: 0.1cqh 0 2cqh;
+    width: 63%;
+    height: 5.7cqh;
+  }
+  .title .eyebrow {
+    font-size: 0.62rem;
+  }
+  .paths {
+    margin-top: 1.8cqh;
+    gap: 8px;
+  }
+  .paths button {
+    min-width: 42%;
+    font-size: clamp(14px, 3.9cqh, 18px);
+    padding: 0.42em 0.4em;
+  }
+  .paths button svg {
+    width: 1.46em;
+    height: 1.46em;
+  }
+  .game .pathLine {
+    font-size: 0.91rem;
+    margin-top: 1.7cqh;
+  }
+  .game .begin {
+    margin-top: 3.2cqh;
+    height: clamp(39px, 10.4cqh, 52px);
+    font-size: 0.9rem;
+  }
+  .game .book {
+    margin-top: 0.5cqh;
+    padding: 0.54rem;
+    font-size: 0.75rem;
+  }
+  .game .tools {
+    gap: 5px;
+  }
+  .game .tools button {
+    width: 35px;
+    height: 35px;
+  }
+  .game .bossName {
+    margin-bottom: 4px;
+  }
+  .game .vitals .health {
+    height: 12px;
+  }
+  .game .stamina,
+  .game .mana {
+    height: 7px;
+    margin-top: 3px;
+  }
+  .game .crest {
+    width: 38px;
+  }
+  .game .bossBar {
+    width: 39%;
+  }
+  .game .interlude .ornament {
+    height: 22px;
+  }
+  .game .interlude {
+    margin-top: 1cqh;
+  }
+  .game .interlude h2 {
+    font-size: 8.2cqh;
+  }
+  .game .stats {
+    font-size: 1.36rem;
+  }
+  .game .verdict {
+    margin: 0 auto 2cqh;
+  }
+  .game .tip {
+    font-size: 0.91rem;
+    margin-top: 1.6cqh;
+  }
+  .game .choices {
+    margin-top: 1cqh;
+  }
+  .game .eyebrow {
+    font-size: 0.63rem;
+  }
+  .game .guide h2 {
+    font-size: 1.59rem;
+  }
+  .instructions {
+    margin-top: 1.6cqh;
+    gap: 3cqw;
+  }
+  .notes {
+    gap: 0.38rem;
+  }
+  .notes p,
+  .game .footnote {
+    font-size: 0.89rem;
+    line-height: 1.28;
+  }
+  .binding {
+    font-size: 0.78rem;
+    padding: 0.29rem 0;
+  }
+  .game .footnote {
+    margin: 1.8cqh auto 0.4cqh;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paths button,
+  .tools button,
+  .begin span {
+    transition:
+      background-color 0.16s,
+      color 0.16s,
+      border-color 0.16s;
+  }
+  .title,
+  .interlude,
+  .guide {
+    animation: enter 0.36s ease-out;
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

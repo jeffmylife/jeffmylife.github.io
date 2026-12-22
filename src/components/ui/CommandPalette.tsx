@@ -13,6 +13,15 @@ interface CommandPaletteProps {
 
 const STATIC_PAGES: ContentSummary[] = [
   {
+    id: "page/play/vespers",
+    collection: "projects",
+    slug: "",
+    href: "/play/vespers",
+    title: "Play Ashen Vespers",
+    summary: "A dark fantasy boss fight with elemental spells or a heavy broadsword.",
+    badge: "game",
+  },
+  {
     id: "page/play",
     collection: "projects",
     slug: "",

@@ -351,3 +351,28 @@ body {
     color: #000000;
   }
 }
+
+/* In-world materials on the Ashen Vespers canvas have a fixed dark surface
+   in both site themes. These tokens are confined to the playable experience. */
+[data-ashen] {
+  --paper: #08090b;
+  --surface: #191918;
+  --surface-raised: #2e271e;
+  --ink: #f4ecdd;
+  --muted: #c9bdaa;
+  --subtle: #a89a86;
+  --rule: #5d4e39;
+  --rule-strong: #a88754;
+  --accent: #e6c692;
+  --accent-soft: #f7e3be;
+  --signal: #c14736;
+  --signal-soft: #661d21;
+  --ok: #a3b891;
+  --aether: #8ec9dc;
+  --ash-scrim: rgb(6 7 10 / 72%);
+  --ash-fine: rgb(237 210 167 / 31%);
+  --ash-deep: rgb(3 4 7 / 88%);
+  --ash-type: 0 1px 2px #000, 0 2px 8px #000;
+  --ash-edge: 0 0 0 1px #151311, inset 0 0 0 1px #151311;
+  --ash-cut: polygon(0 50%, 9px 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 9px 100%);
+}
