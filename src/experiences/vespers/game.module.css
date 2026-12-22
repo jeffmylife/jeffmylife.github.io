@@ -307,8 +307,68 @@
   outline: 1px solid var(--paper);
   outline-offset: -8px;
 }
+.extras {
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, 1.25cqw, 24px);
+}
 .game .book {
   margin-top: 1.35cqh;
+  white-space: nowrap;
+}
+.game .takeover {
+  position: absolute;
+  z-index: 5;
+  top: max(var(--gutter), env(safe-area-inset-top));
+  right: calc(max(var(--margin), env(safe-area-inset-right)) + 150px);
+  background: var(--ash-scrim);
+  color: var(--ink);
+  border: 1px solid var(--ash-fine);
+  gap: 0.7rem;
+  padding: 0.63rem 0.95rem;
+  font: 500 0.77rem/1.2 var(--font-sans);
+  white-space: nowrap;
+}
+.takeover span {
+  border-right: 1px solid var(--ash-fine);
+  padding-right: 0.7rem;
+  color: var(--accent);
+  font: 500 0.7rem/1.2 var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.game[data-entrance="true"] .takeover {
+  visibility: hidden;
+}
+.game[data-device="touch"] .takeover {
+  top: auto;
+  bottom: max(var(--gutter), env(safe-area-inset-bottom));
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+.game[data-run="replay"][data-device="touch"] :is(.actions, .stickArea) {
+  display: none;
+}
+@container (max-aspect-ratio: 1/1) {
+  .game .takeover {
+    top: auto;
+    bottom: max(var(--gutter), env(safe-area-inset-bottom));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+  .game[data-run="replay"][data-mode="playing"] :is(.actions, .movement) {
+    display: none;
+  }
+}
+@container (max-width: 640px) and (min-aspect-ratio: 1/1) {
+  .game:not([data-device="touch"]) .takeover {
+    top: calc(var(--gutter) + 54px);
+    right: var(--margin);
+    left: auto;
+    transform: none;
+  }
 }
 .veil {
   background: var(--ash-scrim);

@@ -30,7 +30,8 @@ pub const Fans = struct {
         if (b.blaze == 0) return;
 
         const stoop: f32 = if (b.action == .stagger) 0.54 else 0;
-        const brace: f32 = if (b.action == .ascend) 0.31 else 0;
+        const release: f32 = if (b.action == .ascend) m.ease((b.clock - 0.41) / 0.57) * (1 - m.ease((b.clock - 1.4) / 1.16)) else 0;
+        const brace: f32 = 0.22 * release;
         const fall = b.fall;
         // Lift the train out of the opponent's way if they pass underneath.
         const gap = player.sub(b.pos).flat();
@@ -48,7 +49,7 @@ pub const Fans = struct {
             const raise = arch + brace - stoop + 0.24 * b.recoil - 0.24 * drag;
             const lift = m.mix(-1.03, m.mix(raise, 0.38 + u * 0.85, tuck), opening * (1 - fall));
             const angle: f32 = if (short) 0.057 else 0.219;
-            const wind = angle + 0.084 * ripple + 0.3 * (1 - u) + 0.072 * side * turn;
+            const wind = angle + 0.084 * ripple + 0.3 * (1 - u) + 0.072 * side * turn - release * 0.36;
             const sweep = m.mix(1.16, m.mix(wind + drag - 0.18 * b.recoil, -0.15, tuck), opening * (1 - 0.71 * fall));
             const freq: f32 = (if (short) @as(f32, 17.9) else 12.3) - 3.5 * u;
             q.pitch_velocity += m.dt * freq * ((lift - q.lift) * freq - 1.06 * q.pitch_velocity);

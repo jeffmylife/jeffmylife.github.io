@@ -12,6 +12,7 @@ const keys: Record<string, number> = {
   ArrowDown: K.back,
   KeyJ: K.primary,
   KeyK: K.secondary,
+  KeyE: K.secondary,
   KeyL: K.special,
   KeyQ: K.special,
   KeyF: K.heal,
@@ -31,6 +32,8 @@ export class Input {
   private reach = 1;
   private thumb;
   private queued = 0;
+  private lastSample = 0;
+  private secondaryDown = -Infinity;
   private pad = 0;
   private suppressed = 0;
   private padEnabled = typeof navigator.getGamepads === "function";
@@ -95,7 +98,19 @@ export class Input {
     root.addEventListener(
       "contextmenu",
       (e) => {
-        if (this.active()) e.preventDefault();
+        if (!this.active()) return;
+        e.preventDefault();
+        // Some trackpads send only a contextmenu for a two-finger tap.
+        // When a normal secondary press arrived first, count it just once.
+        if (
+          e.target instanceof HTMLCanvasElement &&
+          this.device === "keys" &&
+          !(this.pointer & K.secondary) &&
+          e.timeStamp - this.secondaryDown > 400
+        ) {
+          this.skip();
+          this.queued |= K.secondary;
+        }
       },
       opts,
     );
@@ -111,7 +126,9 @@ export class Input {
         if (!action && !stick && !e.target.matches("canvas")) return;
         if (mouse) this.use("keys");
         e.preventDefault();
-        if (this.skip() && !stick && !action) return;
+        if (this.skip() && !mouse && !stick && !action) return;
+        // Touch controls stay hidden during playback until Take control.
+        if (!mouse && root.dataset.run === "replay") return;
         if (
           stick ||
           (!mouse && !action && e.clientX < root.getBoundingClientRect().left + root.clientWidth * 0.45)
@@ -126,11 +143,12 @@ export class Input {
         } else {
           const bit = action
             ? Number(action.dataset.press)
-            : e.button === 2
+            : e.button === 2 || (mouse && e.ctrlKey)
               ? K.secondary
               : e.button === 1
                 ? K.special
                 : K.primary;
+          if (mouse && bit === K.secondary) this.secondaryDown = e.timeStamp;
           this.fingers.set(e.pointerId, bit);
           this.pointer |= bit;
           this.queued |= bit;
@@ -187,8 +205,7 @@ export class Input {
       return;
     }
     if (!pad) {
-      if (this.device === "pad")
-        this.use(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys");
+      if (this.device === "pad") this.use(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys");
       this.menu = this.suppressed = this.pad = this.padX = this.padY = 0;
       return;
     }
@@ -254,13 +271,17 @@ export class Input {
   }
   sample() {
     const mask = this.keyboard | this.pointer | this.pad | this.queued;
-    this.queued = 0;
-    return mask;
+    // Preserve a release edge if another click landed between two physics
+    // samples. Otherwise two quick taps could look like one held charge.
+    this.queued &= this.lastSample;
+    this.lastSample = mask & ~this.queued;
+    return this.lastSample;
   }
   clear() {
     this.keys.clear();
     this.fingers.clear();
-    this.keyboard = this.pointer = this.pad = this.queued = this.padX = this.padY = 0;
+    this.keyboard = this.pointer = this.pad = this.queued = this.lastSample = this.padX = this.padY = 0;
+    this.secondaryDown = -Infinity;
     this.resetStick();
   }
   dispose() {

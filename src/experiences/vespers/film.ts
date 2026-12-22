@@ -1,6 +1,11 @@
 import {
   BufferGeometry,
   Camera,
+  DepthTexture,
+  Matrix4,
+  type PerspectiveCamera,
+  Vector3,
+  Vector4,
   Float32BufferAttribute,
   HalfFloatType,
   Mesh,
@@ -28,27 +33,67 @@ const sampleShader = `
   uniform sampler2D field;
   uniform vec2 stepSize;
   uniform bool scatter;
+  uniform sampler2D depthMap;
+  uniform vec2 clips;
   void main() {
-    vec3 light=vec3(0.);
+    vec4 light;
     if(scatter){
-      light=texture2D(field,vUv).rgb*.227;
-      light+=texture2D(field,vUv+stepSize*1.3846).rgb*.316;
-      light+=texture2D(field,vUv-stepSize*1.3846).rgb*.316;
-      light+=texture2D(field,vUv+stepSize*3.2308).rgb*.0705;
-      light+=texture2D(field,vUv-stepSize*3.2308).rgb*.0705;
+      light=texture2D(field,vUv)*.227;
+      light+=texture2D(field,vUv+stepSize*1.3846)*.316;
+      light+=texture2D(field,vUv-stepSize*1.3846)*.316;
+      light+=texture2D(field,vUv+stepSize*3.2308)*.0705;
+      light+=texture2D(field,vUv-stepSize*3.2308)*.0705;
     } else {
       vec2 o=stepSize*.5;
       vec3 col=.25*(texture2D(field,vUv+o).rgb+texture2D(field,vUv-o).rgb+
         texture2D(field,vUv+o*vec2(1.,-1.)).rgb+texture2D(field,vUv-o*vec2(1.,-1.)).rgb);
-      light=max(vec3(0.),min(col,vec3(5.))-vec3(.67));
+      float y=dot(col,vec3(.2126,.7152,.0722));
+      float z=texture2D(depthMap,vUv).r;
+      float farMask=smoothstep(clips.y-.0007,clips.y,z);
+      float knee=smoothstep(.28,1.12,y);
+      light=vec4(min(col,vec3(6.))*knee,farMask*smoothstep(.089,.98,y));
     }
-    gl_FragColor=vec4(light,1.);
+    gl_FragColor=light;
+  }
+`;
+// A second, coarser bloom lobe. The alpha channel holds visible cloud
+// light, so the belfries and even the moving crown occlude the shafts.
+const shaftsShader = `
+  varying vec2 vUv;
+  uniform sampler2D field;
+  uniform vec3 source;
+  uniform vec2 scale;
+  void main(){
+    vec2 dx=vec2(scale.x,0.),dy=vec2(0.,scale.y);
+    vec3 glow=texture2D(field,vUv).rgb*.24;
+    glow+=.13*(texture2D(field,vUv+dx).rgb+texture2D(field,vUv-dx).rgb+
+               texture2D(field,vUv+dy).rgb+texture2D(field,vUv-dy).rgb);
+    glow+=.06*(texture2D(field,vUv+dx+dy).rgb+texture2D(field,vUv-dx+dy).rgb+
+               texture2D(field,vUv+dx-dy).rgb+texture2D(field,vUv-dx-dy).rgb);
+    float air=0.;
+    if(source.z>.001) {
+      vec2 toLight=source.xy-vUv;
+      for(int i=0;i<15;i++){
+        float k=(float(i)+.5)/15.;
+        vec2 aperture=vUv+toLight*k*.73;
+        vec2 edge=abs(aperture-.5);
+        float lit=texture2D(field,aperture).a;
+        air+=lit*(1.-smoothstep(.46,.5,max(edge.x,edge.y)))*(1.-.58*k);
+      }
+      air*=source.z*.094*max(0.,1.-dot(toLight,toLight)*.94);
+    }
+    gl_FragColor=vec4(glow,air);
   }
 `;
 const printShader = `
   varying vec2 vUv;
   uniform sampler2D field;
   uniform sampler2D bloom;
+  uniform sampler2D veil;
+  uniform sampler2D depthMap;
+  uniform vec2 clips;
+  uniform mat4 reprojection;
+  uniform float shutter;
   uniform float grit;
   uniform float flare;
   uniform float hurt;
@@ -56,27 +101,47 @@ const printShader = `
   // Use the final composite to smooth high-contrast silhouettes. Sampling
   // along the local edge preserves fine lines across the mask and armour
   // without a second multisampled HDR colour/depth buffer or resolve.
-  vec3 edgeFilter(vec2 uv) {
+  vec3 edgeFilter(vec2 uv,float depth,float background) {
     vec3 center=texture2D(field,uv).rgb;
     vec2 pixel=1./vec2(textureSize(field,0));
+    vec2 offset=pixel*(.57+.58*background);
     vec3 luma=vec3(.2126,.7152,.0722);
-    vec4 y=vec4(
-      dot(texture2D(field,uv+pixel*vec2(-.54,-.54)).rgb,luma),
-      dot(texture2D(field,uv+pixel*vec2( .54,-.54)).rgb,luma),
-      dot(texture2D(field,uv+pixel*vec2(-.54, .54)).rgb,luma),
-      dot(texture2D(field,uv+pixel*vec2( .54, .54)).rgb,luma));
-    vec4 e=y/(y+vec4(.25));
+    vec3 nw=texture2D(field,uv-offset).rgb;
+    vec3 ne=texture2D(field,uv+offset*vec2(1.,-1.)).rgb;
+    vec3 sw=texture2D(field,uv+offset*vec2(-1.,1.)).rgb;
+    vec3 se=texture2D(field,uv+offset).rgb;
+    vec4 y=vec4(dot(nw,luma),dot(ne,luma),dot(sw,luma),dot(se,luma));
+    vec4 e=y/(y+vec4(.21));
     vec2 tangent=vec2((e.x+e.y)-(e.z+e.w),(e.y+e.w)-(e.x+e.z));
     float contrast=max(abs(tangent.x),abs(tangent.y));
-    vec2 d=pixel*tangent*.67/max(contrast,.04);
+    vec2 d=pixel*tangent*.75/max(contrast,.035);
     vec3 pair=.5*(texture2D(field,uv-d).rgb+texture2D(field,uv+d).rgb);
-    return mix(center,pair,smoothstep(.024,.26,contrast)*.65);
+    center=mix(center,pair,smoothstep(.037,.27,contrast)*.67);
+    center=mix(center,(nw+ne+sw+se)*.25,.082+background*.47);
+    if(shutter>.0&&background>.04){
+      // Reproject only distant surfaces during an orbit. No prior colour
+      // buffer is blended, so neither moving weapon can leave a ghost.
+      vec4 prev=reprojection*vec4(uv*2.-1.,depth*2.-1.,1.);
+      vec2 v=(prev.xy/max(.1,prev.w)*.5+.5-uv)*shutter;
+      float len=length(v);
+      float motion=background*smoothstep(.00056,.0046,len);
+      v*=min(1.,.010/max(.0001,len));
+      if(motion>.03){
+        vec3 blur=texture2D(field,uv-v*.45).rgb+texture2D(field,uv+v*.45).rgb;
+        blur+=texture2D(field,uv-v*.1667).rgb+texture2D(field,uv+v*.1667).rgb;
+        center=mix(center,blur*.25,.72*motion);
+      }
+    }
+    return center;
   }
   void main() {
     vec2 p=vUv*2.-1.;
     float side=dot(p,p);
-    vec3 c=edgeFilter(vUv);
+    float z=texture2D(depthMap,vUv).r;
+    float background=smoothstep(clips.x,clips.y,z);
+    vec3 c=edgeFilter(vUv,z,background);
     vec3 b=texture2D(bloom,vUv).rgb;
+    vec4 air=texture2D(veil,vUv);
     float light=dot(c,vec3(.2126,.7152,.0722));
     // Split tone the shadows and warm the glass as the second phase opens.
     float sky=smoothstep(.24,1.,vUv.y);
@@ -85,7 +150,9 @@ const printShader = `
     c*=mix(cool,vec3(1.06,.96,.85),smoothstep(.05,.57,light));
     c=c*.93+light*.07;
     c*=.90-.31*sky;
-    c+=b*.168 + flare*vec3(.35,.19,.09);
+    vec3 scatter=mix(vec3(.22,.37,.48),vec3(.57,.21,.072),blaze);
+    c+=b*.106+air.rgb*.058 + flare*vec3(.19,.091,.042);
+    c+=scatter*air.a*(.066+.192*background);
     c*=edge;
     c+=vec3(.18,.003,.001)*hurt*smoothstep(.50,1.54,side);
     gl_FragColor=vec4(c,1.);
@@ -104,13 +171,21 @@ export class Film {
   private readonly main;
   private readonly low;
   private readonly blur;
+  private readonly veil;
+  private readonly shafts;
+  private readonly last = new Matrix4();
+  private readonly transform = new Matrix4();
+  private readonly direction = new Vector4();
+  private readonly clips = new Uniform(new Vector2());
+  private initialized = false;
   private readonly filter;
   private readonly print;
   constructor(private readonly renderer: WebGLRenderer) {
     const geom = new BufferGeometry();
     geom.setAttribute("position", new Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     const precision = renderer.extensions.has("EXT_color_buffer_float") ? HalfFloatType : undefined;
-    this.main = new WebGLRenderTarget(2, 2, { type: precision });
+    this.main = new WebGLRenderTarget(2, 2, { type: precision, depthTexture: new DepthTexture(2, 2) });
+    this.veil = new WebGLRenderTarget(2, 2, { type: precision, depthBuffer: false });
     this.low = new WebGLRenderTarget(2, 2, { type: precision, depthBuffer: false });
     this.blur = new WebGLRenderTarget(2, 2, { type: precision, depthBuffer: false });
     this.filter = new ShaderMaterial({
@@ -118,6 +193,8 @@ export class Film {
         field: new Uniform(this.main.texture),
         stepSize: new Uniform(new Vector2()),
         scatter: new Uniform(false),
+        depthMap: new Uniform(this.main.depthTexture),
+        clips: this.clips,
       },
       vertexShader,
       fragmentShader: sampleShader,
@@ -125,10 +202,27 @@ export class Film {
       depthWrite: false,
       depthTest: false,
     });
+    this.shafts = new ShaderMaterial({
+      uniforms: {
+        field: new Uniform(this.low.texture),
+        source: new Uniform(new Vector3()),
+        scale: new Uniform(new Vector2()),
+      },
+      vertexShader,
+      fragmentShader: shaftsShader,
+      toneMapped: false,
+      depthTest: false,
+      depthWrite: false,
+    });
     this.print = new ShaderMaterial({
       uniforms: {
         field: new Uniform(this.main.texture),
         bloom: new Uniform(this.low.texture),
+        veil: new Uniform(this.veil.texture),
+        depthMap: new Uniform(this.main.depthTexture),
+        clips: this.clips,
+        reprojection: new Uniform(this.transform),
+        shutter: new Uniform(0),
         grit: new Uniform(0),
         flare: new Uniform(0),
         hurt: new Uniform(0),
@@ -147,11 +241,15 @@ export class Film {
     this.main.setSize(w, h);
     this.low.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     this.blur.setSize(this.low.width, this.low.height);
+    this.veil.setSize(Math.ceil(w / 8), Math.ceil(h / 8));
+    this.initialized = false;
   }
-  draw(scene: Scene, camera: Camera, s: Frame, flash: number) {
+  draw(scene: Scene, camera: PerspectiveCamera, s: Frame, flash: number, dt: number) {
     const r = this.renderer;
     r.setRenderTarget(this.main);
     r.render(scene, camera);
+    const range = camera.far / (camera.far - camera.near);
+    this.clips.value.set(range * (1 - camera.near / 1040), range * (1 - camera.near / 2500));
     this.screen.material = this.filter;
     const f = this.filter.uniforms;
     f.field.value = this.main.texture;
@@ -170,7 +268,28 @@ export class Film {
     r.setRenderTarget(this.low);
     r.render(this.scene, this.camera);
 
+    const v = this.shafts.uniforms;
+    const dir = this.direction
+      .set(0.14, 0.251, -1, 0)
+      .applyMatrix4(camera.matrixWorldInverse)
+      .applyMatrix4(camera.projectionMatrix);
+    const behind = dir.w < 0.14;
+    if (behind) v.source.value.set(0, 0, 0);
+    else {
+      const x = dir.x / dir.w,
+        y = dir.y / dir.w;
+      const fade = clamp((1.45 - Math.max(Math.abs(x), Math.abs(y))) * 2.5);
+      v.source.value.set(x * 0.5 + 0.5, y * 0.5 + 0.5, fade);
+    }
+    v.scale.value.set(5.7 / this.low.width, 5.7 / this.low.height);
+    this.screen.material = this.shafts;
+    r.setRenderTarget(this.veil);
+    r.render(this.scene, this.camera);
     const p = this.print.uniforms;
+    this.transform.multiplyMatrices(this.last, camera.matrixWorld).multiply(camera.projectionMatrixInverse);
+    this.last.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    p.shutter.value = dt > 0 && this.initialized ? Math.min(0.69, 0.0056 / dt) : 0;
+    this.initialized = true;
     this.screen.material = this.print;
     p.grit.value = Math.floor(s.time * 22) % 101;
     p.flare.value = flash;
@@ -183,6 +302,8 @@ export class Film {
     this.main.dispose();
     this.low.dispose();
     this.blur.dispose();
+    this.veil.dispose();
+    this.shafts.dispose();
     this.filter.dispose();
     this.print.dispose();
     this.screen.geometry.dispose();

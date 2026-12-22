@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@base-ui/react/button";
-import { ArrowLeft, BookOpen, Expand, Minimize, Pause, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowLeft, BookOpen, Expand, Minimize, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { bindings, Glyph, Hud, Ornament } from "./Hud";
@@ -43,8 +43,8 @@ function Guide({ mage, device, close }: { mage: boolean; device: Device; close: 
                 Tap <b>Cinder</b> for a quick bolt. Hold and release to spend mana on a fireball.
               </p>
               <p>
-                Chill Ilyr with <b>Frost lance</b>. Cast <b>Storm</b> before the frost fades to shatter it
-                for extra damage.
+                Chill Ilyr with <b>Frost lance</b>. Cast <b>Storm</b> before the frost fades to shatter it for
+                extra damage.
               </p>
               <p>
                 <b>Blink</b> just before impact to recover mana and stamina.
@@ -53,8 +53,8 @@ function Guide({ mage, device, close }: { mage: boolean; device: Device; close: 
           ) : (
             <>
               <p>
-                Hold <b>Heavy cut</b> to wind up. Release when the blade shines. A <b>thrust</b> fits a
-                shorter opening.
+                Tap twice for a cut and a return stroke. Hold for a <b>heavy cut</b> and release when the
+                blade shines. <b>Thrust</b> for a quick opening.
               </p>
               <p>
                 <b>Parry</b> as a blow lands, then cut for a riposte. Hold to block at the cost of stamina.
@@ -67,8 +67,8 @@ function Guide({ mage, device, close }: { mage: boolean; device: Device; close: 
         </div>
       </div>
       <p className={css.footnote}>
-        You face Ilyr automatically. Fill the gold bar under his health to stagger him. Each flask restores
-        44 health.
+        You face Ilyr automatically. Fill the gold bar under his health to stagger him. Each flask restores 44
+        health.
       </p>
       <Button className={css.secondary} onClick={close}>
         <ArrowLeft size={16} /> Back
@@ -83,6 +83,8 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
   const [screen, setScreen] = useState<Screen>("title");
   const [guide, setGuide] = useState(false);
   const [mage, setMage] = useState(false);
+  const [run, setRun] = useState<"duel" | "replay" | "practice">("duel");
+  const watching = run === "replay";
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [device, setDevice] = useState<Device>("keys");
@@ -94,14 +96,21 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
   const playing = screen === "playing";
 
   function play() {
+    begin(false);
+  }
+  function begin(watch: boolean) {
     if (!ready || !game.current) return;
     if (screen === "paused") game.current.resume();
-    else game.current.start(mage);
+    else {
+      setRun(watch ? "replay" : "duel");
+      game.current.start(mage, watch);
+    }
     setScreen("playing");
     setGuide(false);
   }
   function leave() {
     game.current?.exit();
+    setRun("duel");
     setScreen("title");
     setGuide(false);
   }
@@ -199,9 +208,7 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
       if (abort.signal.aborted) return;
       setGuide(false);
       setError(
-        e instanceof Error
-          ? e.message
-          : "The 3D arena could not load. Check your connection and try again.",
+        e instanceof Error ? e.message : "The 3D arena could not load. Check your connection and try again.",
       );
       setScreen("failed");
     }
@@ -212,6 +219,7 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
           root,
           {
             paused: () => setScreen("paused"),
+            takeover: () => setRun("practice"),
             menu: (cmd) => menu(cmd),
             device: setDevice,
             finish: (result) => {
@@ -254,6 +262,7 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
       data-ashen=""
       data-full={fullViewport}
       data-mode={screen}
+      data-run={run}
       data-device={device}
       data-path={mage ? "mage" : "sword"}
     >
@@ -261,6 +270,11 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
       <Hud mage={mage} device={device} />
       {(screen === "title" || screen === "failed") && <div className={css.art} aria-hidden="true" />}
       {!playing && <div className={css.scrim} />}
+      {playing && watching && (
+        <Button className={css.takeover} onClick={() => game.current?.takeControl()}>
+          <span>Replay</span> Take control
+        </Button>
+      )}
       {!guide && (
         <div className={css.top}>
           {fullViewport && !playing && (
@@ -316,9 +330,14 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
           <Button className={css.begin} onClick={play} disabled={!ready} data-begin="">
             <span>{!ready ? "Preparing arena…" : "Begin duel"}</span>
           </Button>
-          <Button className={css.book} onClick={() => setGuide(true)}>
-            <BookOpen /> How to play
-          </Button>
+          <div className={css.extras}>
+            <Button className={css.book} onClick={() => setGuide(true)}>
+              <BookOpen /> How to play
+            </Button>
+            <Button className={css.book} disabled={!ready} onClick={() => begin(true)}>
+              <Play /> Watch duel
+            </Button>
+          </div>
         </div>
       )}
       {!guide && (screen === "paused" || screen === "over") && (
@@ -326,7 +345,13 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
           <div className={css.interlude}>
             <p className={css.eyebrow}>
               {mage ? "Mage" : "Broadsword"} <span>◇</span>{" "}
-              {screen === "paused" ? "Ashen Vespers" : "Phase " + (outcome?.phase === 2 ? "II" : "I")}
+              {watching
+                ? "Replay"
+                : run === "practice"
+                  ? "Practice"
+                  : screen === "paused"
+                    ? "Ashen Vespers"
+                    : "Phase " + (outcome?.phase === 2 ? "II" : "I")}
             </p>
             <h2>{screen === "paused" ? "Paused" : outcome?.won ? "Saint felled" : "Fallen"}</h2>
             <Ornament />
@@ -355,12 +380,26 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
                   </span>
                 </div>
                 <p className={css.tip}>
-                  {outcome.won ? "Best time on this path  ·  " + time(outcome.best) : outcome.tip}
+                  {watching
+                    ? "Move or attack during a replay to take control."
+                    : run === "practice"
+                      ? "Practice runs don’t count toward your best time."
+                      : outcome.won
+                        ? "Best time on this path  ·  " + time(outcome.best)
+                        : outcome.tip}
                 </p>
               </>
             )}
             <Button className={css.begin} onClick={play}>
-              <span>{screen === "paused" ? "Resume" : outcome?.won ? "Duel again" : "Try again"}</span>
+              <span>
+                {screen === "paused"
+                  ? "Resume"
+                  : run !== "duel"
+                    ? "Begin duel"
+                    : outcome?.won
+                      ? "Duel again"
+                      : "Try again"}
+              </span>
             </Button>
             <div className={css.choices}>
               <Button className={css.secondary} onClick={() => setGuide(true)}>

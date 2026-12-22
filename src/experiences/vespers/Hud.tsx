@@ -91,8 +91,8 @@ export const bindings = [
   ["Dodge", "Space", "A", "Dodge"],
   ["Jump", "Shift", "B", "Jump"],
   ["Mend", "F", "Y", "Flask"],
-  ["Primary", "Left click / J", "RT", "Large sigil"],
-  ["Secondary", "Right click / K", "RB", "Upper sigil"],
+  ["Primary", "Click / J", "RT", "Large sigil"],
+  ["Secondary", "E / K / Right click", "RB", "Upper sigil"],
   ["Special", "Q / L", "LB", "Left sigil"],
 ] as const;
 
@@ -116,7 +116,7 @@ function skills(mage: boolean): Skill[] {
       command: "secondary",
       symbol: mage ? "ice" : "thrust",
       name: mage ? "Frost" : "Thrust",
-      key: "K",
+      key: "E",
       pad: "RB",
     },
     {

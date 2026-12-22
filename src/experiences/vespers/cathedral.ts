@@ -1,20 +1,19 @@
 import {
   BufferGeometry,
-  CircleGeometry,
   DoubleSide,
   Float32BufferAttribute,
   Group,
   Mesh,
   MeshStandardMaterial,
   Vector3,
-  Vector4,
   type Camera,
   type Scene,
   type Texture,
 } from "three";
-import { Forge, bronze, clamp, fire, gold, randomSequence, tau, type P, type Pigment } from "./forge";
+import { Forge, bronze, fire, gold, randomSequence, tau, type P, type Pigment } from "./forge";
+import { apse, belfry, offerings } from "./reliquary";
 import { makeMetal } from "./materials";
-import type { Body, Point, World } from "./bindings";
+import type { World } from "./bindings";
 import type { loadTextures } from "./scene";
 
 const basalt: Pigment = [0x302f33, 0.16, 0.88];
@@ -227,18 +226,14 @@ function rim() {
       [random() * 0.5, t, random() * 0.46],
     );
     if (i % 2 === 0)
-      a.block([Math.sin(t) * 957, 0.72, Math.cos(t) * 957], [2, 1.2, i % 8 === 0 ? 28 : 12], lip, [
-        0,
-        t,
-        0,
-      ]);
+      a.block([Math.sin(t) * 957, 0.72, Math.cos(t) * 957], [2, 1.2, i % 8 === 0 ? 28 : 12], lip, [0, t, 0]);
     if (i % 23 === 0)
       a.block([Math.sin(t) * 1019, 0.58, Math.cos(t) * 1019], [104, 46, 72], stone, [0, t, 0.032]);
   }
   return a;
 }
 
-function pennant() {
+function pennant(brocade: Texture) {
   const geo = new BufferGeometry(),
     pos = [],
     uv = [],
@@ -247,7 +242,7 @@ function pennant() {
     for (let j = 0; j < 9; j++) {
       const k = i * 9 + j;
       pos.push((j - 4) * 12, -i * 17 + (i === 24 ? Math.sin(j * 741) * 57 : 0), 0);
-      uv.push(j / 8, i / 24);
+      uv.push(j / 8, 1 - i / 24);
       if (i > 0 && j > 0) faces.push(k - 10, k - 1, k, k - 10, k, k - 9);
     }
   geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
@@ -255,7 +250,12 @@ function pennant() {
   geo.setIndex(faces);
   geo.computeVertexNormals();
   const time = { value: 0 };
-  const cloth = new MeshStandardMaterial({ color: 0x761711, side: DoubleSide, roughness: 0.91 });
+  const cloth = new MeshStandardMaterial({
+    map: brocade,
+    color: 0xe6a9a4,
+    side: DoubleSide,
+    roughness: 0.91,
+  });
   cloth.onBeforeCompile = (s) => {
     s.uniforms.bannerTime = time;
     s.vertexShader =
@@ -264,11 +264,11 @@ function pennant() {
         "#include <begin_vertex>",
         `
       #include <begin_vertex>
-      clothUv = uv;
-      float a = bannerTime * 2.3 - uv.y*7. + uv.x*3.;
-      transformed.z += uv.y*(37. + 29.*sin(a)+9.*sin(a*2.9));
-      transformed.x += uv.y*(52. + 19.*sin(a*1.1+uv.x*2.));
-      transformed.y += 16.*uv.y*sin(a+1.6);
+      clothUv = vec2(uv.x,1.-uv.y);
+      float a = bannerTime * 2.3 - clothUv.y*7. + uv.x*3.;
+      transformed.z += clothUv.y*(37. + 29.*sin(a)+9.*sin(a*2.9));
+      transformed.x += clothUv.y*(52. + 19.*sin(a*1.1+uv.x*2.));
+      transformed.y += 16.*clothUv.y*sin(a+1.6);
     `,
       );
     s.fragmentShader =
@@ -278,9 +278,9 @@ function pennant() {
         `
       float x = abs(clothUv.x-.5);
       if (clothUv.y > .88-.18*sin(79.*clothUv.x)*sin(31.*x)) discard;
-      float sun = abs(length(vec2(x,(clothUv.y-.25)*4.))-.28);
-      if(abs(x-.425)<.015 || sun<.022 || (x<.018 && clothUv.y<.54)) diffuseColor.rgb=vec3(.41,.18,.043);
       diffuseColor.rgb *= .85+.23*sin(26.*x+clothUv.y*3.);
+      diffuseColor.rgb *= texture2D(map, vMapUv).rgb;
+      diffuseColor.rgb += vec3(.054,.005,.002)*clothUv.y;
     `,
       );
   };
@@ -362,13 +362,16 @@ function remnants() {
 export class Cathedral {
   readonly fires: Vector3[] = [];
   private readonly bowls: Mesh[] = [];
-  private readonly flags = pennant();
+  private readonly flags;
+  private readonly bells: Mesh[] = [];
+  private readonly swords: Mesh[] = [];
+  private readonly heights: number[] = [];
   private readonly distant: Group[] = [];
   private readonly target = new Vector3();
-  private readonly contact = Array.from({ length: 6 }, () => new Vector4());
 
   constructor(scene: Scene, art: Assets, grain: Texture) {
     const mat = makeMetal(grain).surface;
+    this.flags = pennant(art.brocade);
     const surface = new MeshStandardMaterial({
       map: art.masonry,
       normalMap: art.relief,
@@ -377,58 +380,12 @@ export class Cathedral {
       metalness: 0.11,
       side: DoubleSide,
     });
-    const floor = new Mesh(
-      new CircleGeometry(1048, 160),
-      new MeshStandardMaterial({
-        map: art.stone,
-        color: 0x8794a3,
-        bumpMap: art.stone,
-        bumpScale: 2.6,
-        roughness: 0.69,
-        metalness: 0.18,
-      }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    // The long evening shadow and the ambient occlusion directly beneath
-    // each moving boot operate at very different scales.
-    floor.material.onBeforeCompile = (shader) => {
-      shader.uniforms.contacts = { value: this.contact };
-      shader.vertexShader =
-        "varying vec2 flagstone;\n" +
-        shader.vertexShader.replace(
-          "#include <begin_vertex>",
-          `
-        #include <begin_vertex>
-        flagstone = (modelMatrix * vec4(position,1.)).xz;
-      `,
-        );
-      shader.fragmentShader =
-        "varying vec2 flagstone; uniform vec4 contacts[6];\n" +
-        shader.fragmentShader
-          .replace(
-            "#include <roughnessmap_fragment>",
-            `
-          #include <roughnessmap_fragment>
-          float wear = texture2D(map,vMapUv).r;
-          roughnessFactor = clamp(roughnessFactor + (.23 - wear)*.92, .42, .92);
-        `,
-          )
-          .replace(
-            "#include <opaque_fragment>",
-            `
-          float occlusion = 1.;
-          for(int i=0;i<6;i++){
-            vec2 r = flagstone - contacts[i].xy;
-            float proximity = max(0., 1. - dot(r,r) * contacts[i].w);
-            occlusion *= 1. - proximity*proximity*contacts[i].z;
-          }
-          outgoingLight *= occlusion;
-          #include <opaque_fragment>
-        `,
-          );
-    };
-    scene.add(floor, rim().mesh(mat, false), dressed(detritus(), surface), dressed(remnants(), surface));
+    // Micro-detail and distant stone are below a pixel in the rough
+    // reflection. Layer 1 is visible only to the main camera.
+    for (const near of [rim().mesh(mat, false), dressed(detritus(), surface), dressed(remnants(), surface)]) {
+      near.layers.set(1);
+      scene.add(near);
+    }
 
     const random = randomSequence(3737);
     const { minster, cloister } = art.models;
@@ -437,6 +394,7 @@ export class Cathedral {
         if (item instanceof Mesh) {
           item.material.color.setHex(source === minster ? 0x464453 : 0x686574);
           item.material.roughness = 0.96;
+          item.layers.set(1);
         }
       });
     // Each ruin stands at its own depth. Keep the middle of the opening
@@ -466,26 +424,39 @@ export class Cathedral {
     const support = dressed(pillar(), surface);
     const span = dressed(arcade(false), surface),
       broken = dressed(arcade(true), surface);
-    const radius = 1490,
+    const pendulum = belfry(mat);
+    const glass = apse(art.rose, mat);
+    const radius = 1630,
       spacing = Math.asin(340 / radius);
-    for (const [i, angle] of [0.03, 1.132, 2.194, 3.978, 5.36].entries()) {
-      const gate = (i % 2 ? broken : span).clone();
-      const height = [1.18, 0.88, 1.23, 1.06, 0.96][i];
-      const y = [-176, -94, -193, -221, -135][i];
+    for (const [i, angle] of [0.061, 1.154, 2.171, 3.922, 5.22].entries()) {
+      const gate = (i === 1 ? broken : span).clone();
+      const height = [1.14, 1.09, 1.22, 1.23, 1.04][i];
+      const y = [-157, -64, -103, -119, -145][i];
       const bay = new Group();
       bay.position.set(Math.sin(angle) * radius, y, Math.cos(angle) * radius);
       bay.rotation.y = angle;
       bay.scale.y = height;
       gate.position.z = radius * (Math.cos(spacing) - 1);
       bay.add(gate);
+      if (i === 0 || i === 2) {
+        const rose = glass.clone();
+        rose.position.z = gate.position.z - 9;
+        bay.add(rose);
+      } else if (i === 3 || i === 4) {
+        const tower = pendulum.clone();
+        tower.position.z = gate.position.z;
+        this.bells.push(tower.children[0] as Mesh);
+        bay.add(tower);
+      }
       for (const sign of [-1, 1]) {
         const pier = support.clone();
         pier.rotation.y = spacing * sign;
         pier.position.set(sign * 340, 0, gate.position.z);
-        if (sign === 1 && i !== 2) {
+        if ((sign === 1 && i !== 2) || (sign === -1 && (i === 2 || i === 3))) {
           const flag = this.flags.flag.clone();
           flag.rotation.y = Math.PI;
-          flag.position.set(-43, 552, -82);
+          flag.position.set(-43 * sign, 559, -82);
+          flag.scale.set(1.28, 1.24, 1);
           pier.add(flag);
         }
         bay.add(pier);
@@ -495,38 +466,28 @@ export class Cathedral {
     }
 
     const bowl = fireBowl().mesh(mat, false);
+    const votives = [601, 2284, 1723, 68].map((seed) => offerings(mat, seed));
     for (let i = 0; i < 12; i++) {
       const angle = (tau * (i + 0.5)) / 12;
+      const altar = votives[i % 4].clone();
+      const a = angle + (i % 2 ? 0.157 : -0.119);
+      altar.position.set(Math.sin(a) * 1002, 0, Math.cos(a) * 1002);
+      altar.rotation.y = a;
+      altar.layers.set(1);
+      this.swords.push(altar);
+      scene.add(altar);
       const lamp = bowl.clone();
-      lamp.position.set(Math.sin(angle) * 1037, -15, Math.cos(angle) * 1037);
-      this.fires.push(lamp.position.clone().setY(91));
+      const scale = [0.52, 0.92, 1.27, 0.55, 0.89, 0.5, 0.78, 1.29, 0.56, 0.85, 0.49, 1.29][i];
+      lamp.scale.setScalar(scale);
+      lamp.position.set(Math.sin(angle) * 1037, -11 * scale, Math.cos(angle) * 1037);
+      this.heights.push(92 * scale);
+      this.fires.push(lamp.position.clone().setY(92 * scale));
       this.bowls.push(lamp);
       scene.add(lamp);
     }
   }
 
-  private shade(body: Body, index: number, size: number, altitude: number) {
-    const foot = (p: Point, i: number) => {
-      const weight = clamp(1 + (p.y / size + 8) / 26);
-      this.contact[i].set(
-        p.x + body.face.x * 5 * size,
-        p.z + body.face.z * 5 * size,
-        0.78 * weight,
-        1 / (size * 31) ** 2,
-      );
-    };
-    foot(body.foot, index);
-    foot(body.otherFoot, index + 1);
-    this.contact[index + 2].set(
-      body.hip.x,
-      body.hip.z,
-      0.39 * clamp(1 + altitude / (size * 156)),
-      1 / (size * 86) ** 2,
-    );
-  }
   update(camera: Camera, time: number, w: World) {
-    this.shade(w.player, 0, 1, w.frame.y);
-    this.shade(w.saint, 3, 2.36, w.frame.by);
     // Near the parapet the camera can pass behind a brazier. Cull only the
     // foreground bowl and its flame when they would hide the player.
     const x = w.frame.x - camera.position.x,
@@ -539,9 +500,21 @@ export class Cathedral {
       const u = (dx * x + dz * z) / distance;
       const blocked = u > 0 && u < 1 && (dx - u * x) ** 2 + (dz - u * z) ** 2 < 91 ** 2;
       this.bowls[i].visible = !blocked;
-      fire.y = blocked ? -1 : 91;
+      fire.y = blocked ? -1 : this.heights[i];
+      const shrine = this.swords[i],
+        v = shrine.position;
+      const px = v.x - camera.position.x,
+        pz = v.z - camera.position.z;
+      const fraction = (px * x + pz * z) / distance;
+      shrine.visible = !(
+        fraction > 0 &&
+        fraction < 1.03 &&
+        (px - fraction * x) ** 2 + (pz - fraction * z) ** 2 < 137 ** 2
+      );
     }
     this.flags.time.value = time;
+    for (const [i, bell] of this.bells.entries())
+      bell.rotation.z = (0.067 + w.frame.blaze * 0.28) * Math.sin((1.24 + i * 0.18) * time + 1.2 * i);
     camera.getWorldDirection(this.target);
     for (const obj of this.distant) {
       const dx = obj.position.x - camera.position.x,

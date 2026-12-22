@@ -5,22 +5,16 @@ import {
   MeshStandardMaterial,
   Object3D,
   Vector3,
+  type Texture,
   type Camera,
   type Scene,
 } from "three";
 import { Action, Cue, Move, Spell, type Point, type World } from "./bindings";
 import { clamp, randomSequence, tau } from "./forge";
 import type { Figure } from "./figure";
+import { Evocation } from "./evocation";
 import { scenePoint } from "./rig";
-import {
-  Radiance,
-  bloodLight,
-  brassLight,
-  coldLight,
-  emberLight,
-  silverLight,
-  stormLight,
-} from "./radiance";
+import { Radiance, bloodLight, brassLight, coldLight, emberLight, silverLight, stormLight } from "./radiance";
 
 type Pulse = { kind: number; p: Vector3; life: number; age: number; amount: number };
 const center = new Vector3(),
@@ -43,20 +37,40 @@ class Trail {
     s.t = t;
   }
   draw(g: Radiance, t: number, big: boolean, charged: boolean) {
-    const duration = big ? 0.216 : 0.164;
-    const color = big ? bloodLight : charged ? brassLight : 0xb5dfff;
+    const duration = big ? 0.174 : 0.123;
+    const color = big ? 0xf23817 : charged ? brassLight : 0x94c5f3;
     for (let j = 1; j < 32; j++) {
       const a = this.samples[(this.head + 31 - j) % 32],
         b = this.samples[(this.head + 32 - j) % 32];
       if (a.t < t - duration || a.t < 0) break;
       if (b.t - a.t > 0.041 || a.b.distanceToSquared(b.b) > 16700) continue;
       const life = clamp(1 - (t - b.t) / duration);
-      g.quad(a.a, a.b, b.b, b.a, color, 0.01, life * (big ? 0.61 : 0.78));
-      g.line(a.b, b.b, life * (big ? 4.7 : 1.9), big ? emberLight : silverLight, life * 0.97);
-      here.copy(a.a).lerp(a.b, 0.76);
-      next.copy(b.a).lerp(b.b, 0.76);
-      g.line(here, next, 1, color, life * 0.67);
-      if (big) g.glow(a.b.x, a.b.y, a.b.z, 57, emberLight, life * 0.33);
+      const tail = clamp(1 - (t - a.t) / duration);
+      const speed = clamp(a.b.distanceTo(b.b) / (big ? 23 : 9));
+      const force = (big ? 0.97 : charged ? 0.89 : 0.61) * speed;
+      g.ribbon(a.a, a.b, b.b, b.a, color, tail, life, force);
+      g.line(
+        a.b,
+        b.b,
+        tail * (big ? 2.1 : 0.84),
+        big ? emberLight : silverLight,
+        force * life,
+        life * (big ? 2.1 : 0.84),
+      );
+      g.line(a.b, b.b, tail * (big ? 11 : 6), color, force * life * 0.76, life * (big ? 11 : 6), true);
+      for (let i = 0; i < 3; i++) {
+        const pos = 0.83 + 0.048 * i + 0.023 * Math.sin(a.t * (16 + i * 4) + i * 71);
+        here.copy(a.a).lerp(a.b, pos);
+        next.copy(b.a).lerp(b.b, pos);
+        g.line(
+          here,
+          next,
+          (big ? 1.27 : 0.66) * life,
+          color,
+          life * force * (0.21 + 0.17 * Math.sin(i * 31 + a.t * 88)),
+        );
+      }
+      if (big) g.glow(a.b.x, a.b.y, a.b.z, 57, emberLight, life * 0.17);
     }
   }
 }
@@ -130,18 +144,21 @@ function projectiles(g: Radiance, w: World) {
       }
     } else if (k === Spell.shock) {
       const r = age * vx;
-      g.ring(x, 4, z, r, 14, bloodLight, 0.92, 0, tau, 112);
-      g.ring(x, 9, z, r - 5, 3.4, brassLight, 1, 0, tau, 112);
-      g.ring(x, 2, z, r - 24, 37, emberLight, 0.26, 0, tau, 112);
+      g.ring(x, 4, z, r, 11, bloodLight, 0.92, 0, tau, 112);
+      g.ring(x, 9, z, r - 5, 2.6, brassLight, 1, 0, tau, 112);
+      g.ring(x, 2, z, r - 23, 29, emberLight, 0.14, 0, tau, 112);
+      g.wave(x, z, r, t);
       for (let j = 0; j < 132; j++) {
         const a = (j * tau) / 132;
-        const xx = x + r * Math.cos(a),
-          zz = z + r * Math.sin(a);
-        const h = 37 + 22 * Math.sin(t * 23 + j * 33.49);
-        g.glow(xx, 10, zz, 51, emberLight, 0.71, h);
-        here.set(xx, 3, zz);
-        next.set(xx - 8 * Math.cos(a), h, zz - 8 * Math.sin(a));
-        g.line(here, next, 5, emberLight, 0.85, 0);
+        const dx = Math.cos(a),
+          dz = Math.sin(a);
+        const h = 37 + 22 * Math.sin(t * 15 + j * 33.49);
+        const k = (age * 2.48 + 0.618 * j) % 1;
+        const w = r - k * 94;
+        g.glow(x + r * dx, 10, z + r * dz, 59, emberLight, 0.53, h);
+        here.set(x + dx * w, 5 + k * h, z + dz * w);
+        next.set(x + dx * (w + 9), 1 + k * h, z + dz * (w + 9));
+        g.line(here, next, 1.39 * (1 - k), brassLight, 0.92 * (1 - k), 0);
       }
     } else if (k === Spell.disc) {
       const heading = Math.atan2(vz, vx);
@@ -168,7 +185,7 @@ function projectiles(g: Radiance, w: World) {
           z - vz * delay,
           size * 2.3,
           color,
-          0.87,
+          k === Spell.reflected ? 0.78 : 0.42,
           size * 2,
         );
       }
@@ -184,7 +201,8 @@ function projectiles(g: Radiance, w: World) {
           g.line(here, next, 6, coldLight, 0.94, 0.3);
         }
       }
-      g.star(center, 72 + power * 55, ice ? coldLight : brassLight, 1);
+      if (k === Spell.reflected) g.star(center, 101, brassLight, 1.12);
+      else if (ice) g.star(center, 71, coldLight, 0.68);
       g.glow(x, 3, z, 132, color, 0.56, 32);
     }
   }
@@ -192,6 +210,7 @@ function projectiles(g: Radiance, w: World) {
 
 export class Magic {
   private g;
+  private readonly evocation;
   private rubble = new InstancedMesh(
     new DodecahedronGeometry(),
     new MeshStandardMaterial({ color: 0x554947, flatShading: true, roughness: 0.88 }),
@@ -203,8 +222,10 @@ export class Magic {
   private large = new Trail();
   shake = 0;
   flash = 0;
-  constructor(scene: Scene) {
-    this.g = new Radiance(scene);
+  private elapsed = 0;
+  constructor(scene: Scene, field: Texture) {
+    this.g = new Radiance(scene, field);
+    this.evocation = new Evocation(scene, field);
     this.rubble.instanceMatrix.setUsage(DynamicDrawUsage);
     this.rubble.frustumCulled = false;
     this.rubble.receiveShadow = true;
@@ -216,6 +237,7 @@ export class Magic {
     this.shake = this.flash = 0;
     this.feedback.length = 0;
     this.small.clear();
+    this.evocation.reset();
     this.large.clear();
   }
   record(w: World) {
@@ -232,6 +254,7 @@ export class Magic {
       this.large.add(w.saint.grip, w.saint.tip, f.time, true);
   }
   emit(kind: number, x: number, y: number, z: number, amount: number) {
+    this.evocation.emit(kind, x, y, z);
     let life = 0,
       shake = 0,
       flash = 0;
@@ -258,7 +281,7 @@ export class Magic {
         break;
       case Cue.strike:
         life = 0.19;
-        shake = clamp(Math.abs(amount) * 0.085, 1.8, 9);
+        shake = clamp(Math.abs(amount) * 0.097, 2.7, 10);
         break;
       case Cue.flesh:
         life = 0.35;
@@ -313,26 +336,53 @@ export class Magic {
         }
       } else if (kind === Cue.strike || kind === Cue.flesh) {
         const cold = fx.amount < 0;
-        g.star(
-          p,
-          clamp(65 + Math.abs(fx.amount), 51, 172),
-          kind === Cue.flesh ? bloodLight : cold ? coldLight : brassLight,
-          a,
-        );
+        const color = kind === Cue.flesh ? bloodLight : cold ? coldLight : brassLight;
+        const reach = clamp(65 + Math.abs(fx.amount), 51, 172);
+        g.star(p, reach, color, a);
+        for (let j = 0; j < 11; j++) {
+          const angle = j * 7.043 + fx.amount;
+          const cos = Math.cos(angle),
+            sin = Math.sin(angle);
+          const arc = reach * (0.37 + 0.18 * Math.sin(j * 3.49)) * (0.29 + 0.71 * k);
+          here.set(p.x + cos * arc * k, p.y + sin * arc * k, p.z + Math.cos(j * 49) * arc * k);
+          next.set(p.x + cos * arc, p.y + sin * arc, p.z + Math.cos(j * 49) * arc);
+          g.line(here, next, 1.59 * a, j % 3 ? color : silverLight, a, 0.04);
+        }
+        if (s.mage && !cold) g.glow(p.x, p.y + 41 * k, p.z, reach, emberLight, 1 - k, reach * 1.2, 8);
       } else if (kind === Cue.dodge) {
         if (s.mage) {
           g.glow(p.x, 66 + p.y, p.z, 95, stormLight, a, 174);
           g.ring(p.x, 2, p.z, 42 + k * 60, 2, stormLight, a);
         }
       } else if (kind === Cue.change || kind === Cue.win) {
-        g.glow(p.x, 170, p.z, 544, emberLight, a, 720);
-        g.ring(p.x, 4, p.z, 260 + 1190 * k, 11, brassLight, a, 0, tau, 112);
-        for (let j = 0; j < 17; j++) {
-          const x = p.x + Math.cos(j * 13.91) * 147,
-            z = p.z + Math.sin(j * 13.91) * 147;
-          here.set(x, 0, z);
-          next.set(x + 56, 720 + k * 230, z);
-          g.line(here, next, 33, brassLight, a, 0, true);
+        // The mantle sheds a spiral of hot ash. Put the strongest shafts
+        // behind the saint, preserving his silhouette and the incoming wave.
+        const f = w.saint.face;
+        const scale = kind === Cue.win ? 1.34 : 1;
+        const spread = Math.sin(k * 1.54);
+        g.glow(p.x - 96 * f.x, 269, p.z - 96 * f.z, 475, emberLight, 0.83 * a, 590);
+        for (let j = 0; j < 39; j++) {
+          const theta = (((j * 0.618034) % 1) - 0.5) * 3.6 + k * 0.21;
+          const d = 146 + 74 * Math.sin(j * 17.31) + 237 * spread;
+          const x = Math.sin(theta) * f.z - Math.cos(theta) * f.x;
+          const z = -Math.cos(theta) * f.z - Math.sin(theta) * f.x;
+          const height = 261 + 427 * (0.5 + 0.5 * Math.sin(j * 72.53)) + k * 159;
+          const wide = (6 + 4 * Math.sin(j * 31.3)) * scale;
+          here.set(p.x + x * d, 3, p.z + z * d);
+          next.set(p.x + x * (d + 37) + k * 61, height, p.z + z * (d + 37));
+          g.line(here, next, wide * 2.7, emberLight, 0.37 * a, 0, true);
+          g.line(here, next, wide * 0.34, brassLight, 0.66 * a, 0, true);
+          g.glow(here.x, height * 0.34, here.z, wide * 6.4, emberLight, 0.58 * a, height * 0.59, 8);
+        }
+        for (let j = 0; j < 96; j++) {
+          const u = j * 2.39996 + spread * 1.28;
+          const h = (j * 0.239 + k * 1.3) % 1;
+          const r = (122 + 126 * spread + Math.sin(47 * j) * 34) * scale;
+          const xx = p.x + r * Math.cos(u),
+            zz = p.z + r * Math.sin(u);
+          here.set(xx, 572 * h, zz);
+          next.set(xx + 15 * Math.sin(u), 572 * h - 29, zz - 15 * Math.cos(u));
+          g.line(here, next, 1.68 * (1 - h), brassLight, (1 - k) * (1 - h), 0.01);
         }
       } else {
         const tint = kind === Cue.shatter ? coldLight : kind === Cue.toll ? bloodLight : brassLight;
@@ -432,7 +482,7 @@ export class Magic {
             : 0x6ebdef;
     if (s.mage) {
       scenePoint(here, hand).lerp(scenePoint(point, tip), 0.85);
-      g.glow(here.x, here.y, here.z, 60 + power * 90, orb, 0.84 + power * 0.72);
+      g.glow(here.x, here.y, here.z, 47 + power * 76, orb, 0.69 + power * 0.41);
       g.star(here, 27 + power * 58, orb, 0.92 + power);
     }
     if (charging || s.action === Action.mend || s.action === Action.guard || s.counter > 0) {
@@ -470,7 +520,9 @@ export class Magic {
     const g = this.g,
       s = w.frame,
       t = s.time + s.ended;
-    g.clear(cam);
+    this.elapsed += dt;
+    g.clear(cam, this.elapsed);
+    this.evocation.draw(w, dt, g);
     this.warning(w, boss, t);
     this.player(w, t);
     projectiles(g, w);
@@ -505,6 +557,7 @@ export class Magic {
     const motes = this.sparks;
     for (let i = 0; i < motes.length; i += 5) {
       const speed = motes[i + 4];
+      const t = this.elapsed;
       const x = (((motes[i] + t * 0.023) % 1) - 0.5) * 2900;
       const z = (motes[i + 1] - 0.5) * 2810;
       const u = (motes[i + 2] + t * (0.018 + 0.067 * speed)) % 1;
@@ -525,18 +578,21 @@ export class Magic {
       );
     }
     for (let i = 0; i < lamps.length; i++) {
+      const t = this.elapsed;
       const { x, y, z } = lamps[i];
       if (y < 0 || cam.position.distanceToSquared(lamps[i]) < 154 ** 2) continue;
       const f = 0.79 + Math.cos(i * 31 + t * 13) * 0.092 + Math.sin(17.16 * t + i) * 0.14;
-      g.glow(x, y + 20, z, 201, emberLight, 0.64 * f, 219);
-      g.glow(x, y + 34, z, 79, brassLight, 0.87 * f, 135);
+      const dim = clamp(y / 90, 0.48, 1.24);
+      g.glow(x, y + 20, z, 181 * dim, emberLight, 0.57 * f, 188 * dim);
+      g.glow(x, y + 27 * dim, z, 64 * dim, brassLight, 0.82 * f, 94 * dim);
+      g.glow(x, y + 61 * dim, z, 56 * dim, emberLight, 1.61 * f, 94 * dim, 8);
       g.glow(x, 4, z, 178, emberLight, 0.42 * f, 44);
       for (let j = 0; j < 23; j++) {
         const u = (motes[j * 7 + 2] + t * (0.9 + motes[j * 7]) + 0.73 * i) % 1;
         const xx = x + 28 * (motes[j * 7 + 3] - 0.5) + 16 * u * u + Math.sin(i + j + u * 6) * 6;
         const zz = z + 31 * (motes[j * 7 + 4] - 0.5);
-        const size = (1 - u) ** 1.54 * 22;
-        const h = y + u * (100 + motes[j * 7] * 38);
+        const size = (1 - u) ** 1.54 * 19 * dim;
+        const h = y + u * (91 + motes[j * 7] * 27) * dim;
         g.glow(xx, h, zz, 1 + size, j % 3 ? emberLight : brassLight, 0.83 * (1 - u), 2 + size * 2.7);
         if (j % 2) g.glow(xx + 5, h + u * 83, zz, 1.65, brassLight, 0.86, 3, 3);
       }

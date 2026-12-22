@@ -7,6 +7,7 @@ import {
   Uniform,
   Vector3,
   type Scene,
+  type Texture,
 } from "three";
 import { randomSequence, tau } from "./forge";
 
@@ -24,29 +25,18 @@ const fragmentShader = `
   varying vec2 height;
   uniform float t;
   uniform float red;
-  float hash(vec2 p){
-    vec3 p3=fract(p.xyx*vec3(.1031,.1030,.0973));
-    p3+=dot(p3,p3.yzx+33.33);
-    return fract((p3.x+p3.y)*p3.z);
-  }
-  float noise(vec2 p){
-    vec2 cell=floor(p), f=fract(p);
-    f=f*f*(3.-2.*f);
-    return mix(mix(hash(cell),hash(cell+vec2(1.,0.)),f.x),
-      mix(hash(cell+vec2(0.,1.)),hash(cell+vec2(1.,1.)),f.x),f.y);
-  }
+  uniform sampler2D field;
   void main(){
-    vec2 sampleAt=vec2(height.x*.003,at.y*.006)-vec2(.103,.026)*t;
-    float v=noise(sampleAt)*.61;
-    v+=noise(sampleAt*2.19+t*.041)*.26;
-    v+=noise(sampleAt*5.33+t*.095)*.13;
+    vec2 uv=vec2(height.x*.00051,at.y*.00102)-vec2(.023,.009)*t;
+    float v=texture2D(field,uv).r*.76+texture2D(field,uv*2.12+t*.054).r*.24;
+    v=smoothstep(.23,.68,v);
     float high=height.y;
     float d=distance(at,cameraPosition);
     float a=(1.-smoothstep(0.,.59+v*.49,high))*smoothstep(118.,853.,d);
-    vec3 tint=mix(vec3(.07,.091,.127),vec3(.27,.077,.032),red);
+    vec3 tint=mix(vec3(.064,.126,.158),vec3(.192,.062,.039),red);
     float fire=smoothstep(.17,.88,dot(normalize(at.xz),normalize(vec2(-.48,-1.))));
-    tint+=fire*vec3(.227,.099,.025)*(.65+v*.52);
-    gl_FragColor=vec4(tint,a*(.25+.89*v)*(.4+.57*smoothstep(1100.,2090.,length(at.xz))));
+    tint+=fire*mix(vec3(.046,.095,.12),vec3(.25,.071,.03),red)*(.65+v*.52);
+    gl_FragColor=vec4(tint,a*(.18+.63*v)*(.34+.56*smoothstep(1100.,2090.,length(at.xz))));
   }
 `;
 
@@ -55,9 +45,9 @@ const fragmentShader = `
 export class Mist {
   private readonly time = new Uniform(0);
   private readonly red = new Uniform(0);
-  constructor(scene: Scene) {
+  constructor(scene: Scene, field: Texture) {
     const material = new ShaderMaterial({
-      uniforms: { t: this.time, red: this.red },
+      uniforms: { t: this.time, red: this.red, field: new Uniform(field) },
       vertexShader,
       fragmentShader,
       transparent: true,
@@ -87,6 +77,7 @@ export class Mist {
       g.setIndex(indices);
       const cloud = new Mesh(g, material);
       cloud.renderOrder = i + 1;
+      if (i > 0) cloud.layers.set(1);
       scene.add(cloud);
     }
   }

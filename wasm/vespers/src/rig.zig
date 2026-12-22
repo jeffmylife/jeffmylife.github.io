@@ -28,13 +28,23 @@ pub const Skeleton = extern struct {
     nod: f32 = 0,
 
     pub fn arms(s: *Skeleton, grip: Vec, dir: Vec, reach: f32, spacing: f32, giant: bool) void {
-        s.grip = grip;
-        s.tip = grip.add(dir.mul(reach));
-        s.right_hand = grip.add(dir.mul(spacing));
-        s.left_hand = grip.sub(dir.mul(spacing));
         const scale: f32 = if (giant) 2.46 else 1;
         s.right_shoulder = s.neck.local(s.chest, 17 * scale, 3 * scale, 0);
         s.left_shoulder = s.neck.local(s.chest, -17 * scale, 3 * scale, 0);
+        // Simultaneously satisfy the reach of both arms while preserving
+        // two rigid hand sockets. Project the grip, never stretch the hilt.
+        const span = dir.mul(spacing);
+        const right = s.right_shoulder.sub(span);
+        const left = s.left_shoulder.add(span);
+        const length = 52.94 * scale;
+        s.grip = grip;
+        inline for (0..2) |_| {
+            s.grip = right.add(s.grip.sub(right).limited(length));
+            s.grip = left.add(s.grip.sub(left).limited(length));
+        }
+        s.tip = s.grip.add(dir.mul(reach));
+        s.right_hand = s.grip.add(span);
+        s.left_hand = s.grip.sub(span);
         const pole = s.chest.mul(-0.6).add(m.down);
         s.right_elbow = bend(s.right_shoulder, s.right_hand, 26.5 * scale, pole.add(s.chest.right()));
         s.left_elbow = bend(s.left_shoulder, s.left_hand, 26.5 * scale, pole.sub(s.chest.right()));
@@ -65,16 +75,16 @@ pub const Skeleton = extern struct {
             const threshold = if (speed > 5) 5 * size else stride * 0.65;
             if (@max(da, db) > threshold) {
                 feet.progress = 0;
-                feet.moving_right = if (@abs(da - db) < 4 * size) !feet.moving_right else da > db;
+                feet.moving_right = if (gait > 0.48 or @abs(da - db) < 4 * size) !feet.moving_right else da > db;
                 feet.start = if (feet.moving_right) feet.a else feet.b;
-                feet.period = if (giant) m.mix(0.39, 0.285, gait) else m.mix(0.285, 0.192, gait);
+                feet.period = if (giant) m.mix(0.413, 0.322, gait) else m.mix(0.263, 0.174, gait);
                 feet.lift = size * (6.8 + gait * 11.3);
             }
         }
         if (feet.progress < 1) {
             feet.progress = @min(1, feet.progress + m.dt / feet.period);
             const planted = if (feet.moving_right) a else b;
-            const extra = velocity.mul((1.39 - feet.progress) * feet.period).limited(89 * size);
+            const extra = velocity.mul((1.48 - feet.progress) * feet.period).limited(82 * size);
             const goal = planted.add(extra);
             if (feet.progress <= 1.01 * m.dt / feet.period) feet.end = goal;
             feet.end = feet.end.add(goal.sub(feet.end).limited(size * 3.5));
@@ -82,7 +92,7 @@ pub const Skeleton = extern struct {
             if (feet.moving_right) feet.a = next else feet.b = next;
             feet.landed = feet.progress >= 1 and pos.y == 0;
         }
-        const lift = @sin(feet.progress * m.pi) * feet.lift;
+        const lift = @sin(feet.progress * m.pi) * feet.lift * (1.26 - feet.progress * 0.52);
         const sy = pos.y - 8 * size;
         s.right_foot = location.add(feet.a.sub(location).limited(39 * size)).local(f, 0, sy - (if (feet.moving_right) lift else 0) - size * (air * 12 + tuck * 21), -7 * size * air);
         s.left_foot = location.add(feet.b.sub(location).limited(39 * size)).local(f, 0, sy - (if (!feet.moving_right) lift else 0) - size * (air * 28 + tuck * 28), -12 * size * air);

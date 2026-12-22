@@ -87,7 +87,7 @@ export fn snapshot() *const Frame {
         .x = p.pos.x,
         .y = p.pos.y,
         .z = p.pos.z,
-        .velocity = p.vel.flat().length(),
+        .velocity = p.gait.length(),
         .action = m.tag(p.action),
         .clock = p.clock,
         .power = p.power,
@@ -140,6 +140,9 @@ export fn cloak() [*]const m.Vec {
 }
 export fn mantle() [*]const m.Vec {
     return &world.mantle.pos;
+}
+export fn vestments() [*]const m.Vec {
+    return &world.vestments.pos;
 }
 export fn bells() [*]const [drapery.links]m.Vec {
     return &chains;

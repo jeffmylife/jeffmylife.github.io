@@ -24,6 +24,7 @@ pub const World = struct {
     fx: fx.Effects = .{},
     cloak: cloth.Mantle = .{},
     mantle: cloth.Mantle = .{},
+    vestments: cloth.Vestments = .{},
     chain: [3]cloth.Chain = @splat(.{}),
     fans: @import("plumes.zig").Fans = .{},
     rng: m.Random = .{},
@@ -41,6 +42,7 @@ pub const World = struct {
     pub fn init(self: *World, mage: bool, seed: u32) void {
         self.* = .{};
         self.player.mage = mage;
+        if (mage) self.player.angle = -1.15;
         self.rng.seed = seed | 1;
         self.player.pose(self);
         self.boss.pose();
@@ -125,9 +127,12 @@ pub const World = struct {
         }
     }
     pub fn fabric(self: *World) void {
-        self.cloak.step(&self.player.body, self.time, false, 0);
+        const p = &self.player;
+        const roll = if (!p.mage and p.action == .roll) cloth.Roll.init(&p.body, p.roll_dir) else null;
+        self.cloak.step(&p.body, self.time, 0, roll, null);
         const b = &self.boss;
-        self.mantle.step(&b.body, self.time, true, b.blaze);
+        self.mantle.step(&b.body, b.time, b.blaze, null, cloth.Guard.pose(&p.body, roll));
+        self.vestments.step(&b.body, b.time, b.blaze);
         self.fans.step(b, self.player.pos);
         const anchor = b.body.neck;
         for (&self.chain, 0..) |*c, i| {
@@ -174,7 +179,7 @@ pub const World = struct {
         if (self.outcome == .fighting) self.moveShots();
         const p = &self.player;
         const b = &self.boss;
-        if (p.feet.landed and p.vel.flat().length() > 70 and p.action != .roll) {
+        if (p.feet.landed and p.gait.length() > 70 and p.action != .roll) {
             self.emit(.step, if (p.feet.moving_right) p.body.right_foot else p.body.left_foot, 0.43);
         }
         if (b.feet.landed and b.vel.length() > 36) {

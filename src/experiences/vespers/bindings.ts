@@ -148,6 +148,7 @@ type Engine = {
   saintRig(): number;
   cloak(): number;
   mantle(): number;
+  vestments(): number;
   bells(): number;
   plumes(): number;
   shots(): number;
@@ -219,18 +220,19 @@ export function bind(instance: WebAssembly.Instance) {
     .split(" ");
   wasm.restart(0, 1);
   const state = view(wasm.snapshot(), names.length);
-  const frame = {} as Frame;
-  names.forEach((name, index) => {
-    Object.defineProperty(frame, name, { enumerable: true, get: () => state[index] });
-  });
+  const playerPose = view(wasm.hero(), 62);
+  const saintPose = view(wasm.saintRig(), 62);
   return {
     wasm,
-    frame,
+    frame: describe(state, names),
     state,
-    player: skeleton(view(wasm.hero(), 62)),
-    saint: skeleton(view(wasm.saintRig(), 62)),
+    playerPose,
+    saintPose,
+    player: skeleton(playerPose),
+    saint: skeleton(saintPose),
     mantle: view(wasm.mantle(), 17 * 13 * 3),
     cloak: view(wasm.cloak(), 17 * 13 * 3),
+    vestments: view(wasm.vestments(), 7 * 7 * 12 * 3),
     bells: view(wasm.bells(), 3 * 13 * 3),
     plumes: view(wasm.plumes(), 56 * 4),
     shots: view(wasm.shots(), 32 * 10),
@@ -239,3 +241,77 @@ export function bind(instance: WebAssembly.Instance) {
   };
 }
 export type World = ReturnType<typeof bind>;
+
+function describe(state: Float32Array, names: string[]) {
+  const frame = {} as Frame;
+  names.forEach((name, index) => {
+    Object.defineProperty(frame, name, { enumerable: true, get: () => state[index] });
+  });
+  return frame;
+}
+
+// Smooth over the remainder of a 120 Hz step, including on variable-refresh
+// displays. Never write interpolated transforms back to the collision world.
+// Continuous data uses two preallocated arrays. Actions, contact flags and
+// audio always come immediately from the most recent completed tick.
+export class Presentation {
+  private readonly output: World;
+  private readonly tracks;
+  private readonly state;
+  private readonly fields;
+  private readonly shots;
+  private readonly world: World;
+  constructor(world: World) {
+    this.world = world;
+    const names = Object.keys(world.frame);
+    const output = { ...world };
+    this.state = world.state.slice();
+    this.shots = world.shots.slice();
+    output.state = world.state.slice();
+    output.frame = describe(output.state, names);
+    output.shots = world.shots.slice();
+    this.fields = ["time", "ended", "x", "y", "z", "bx", "by", "bz", "blaze", "target", "targetZ"].map(
+      (name) => names.indexOf(name),
+    );
+    this.tracks = (
+      ["playerPose", "saintPose", "mantle", "vestments", "cloak", "bells", "plumes"] as const
+    ).map((key) => {
+      const current = world[key];
+      const last = current.slice();
+      const display = (output[key] = current.slice());
+      return { current, last, display };
+    });
+    output.player = skeleton(output.playerPose);
+    output.saint = skeleton(output.saintPose);
+    this.output = output;
+  }
+  capture() {
+    for (const { current, last } of this.tracks) last.set(current);
+    this.state.set(this.world.state);
+    this.shots.set(this.world.shots);
+  }
+  at(alpha: number) {
+    const w = this.world,
+      display = this.output;
+    for (const { current, last, display: dest } of this.tracks) {
+      for (let i = 0; i < dest.length; i++) dest[i] = last[i] + (current[i] - last[i]) * alpha;
+    }
+    display.state.set(w.state);
+    for (const i of this.fields) display.state[i] = this.state[i] + (w.state[i] - this.state[i]) * alpha;
+    const shots = w.shots;
+    display.shots.set(shots);
+    for (let i = 0; i < shots.length; i += 10) {
+      if (
+        !shots[i + 8] ||
+        !this.shots[i + 8] ||
+        shots[i] !== this.shots[i] ||
+        shots[i + 7] < this.shots[i + 7]
+      )
+        continue;
+      for (let j = i + 1; j <= i + 3; j++)
+        display.shots[j] = this.shots[j] + (shots[j] - this.shots[j]) * alpha;
+      display.shots[i + 7] = this.shots[i + 7] + (shots[i + 7] - this.shots[i + 7]) * alpha;
+    }
+    return display;
+  }
+}

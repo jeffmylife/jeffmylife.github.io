@@ -36,6 +36,9 @@ pub const Saint = struct {
     calm: f32 = 0,
     chill: f32 = 0,
     recoil: f32 = 0,
+    flinch: f32 = 0,
+    hit_side: f32 = 0,
+    gait: f32 = 0,
     flash: f32 = 0,
     time: f32 = 0,
     clock: f32 = 0,
@@ -70,6 +73,7 @@ pub const Saint = struct {
         if (element == .ice) b.chill = 1.98;
         b.recoil = m.clamp(damage / 114, 0.18, 1);
         b.flash = 1;
+        b.hit_side = m.clamp(at.sub(b.pos).dot(b.face.right()) / 52, -1, 1);
         b.impulse = b.face.mul(-@min(108, damage * 1.29));
         w.emit(.strike, at, if (element == .ice or element == .storm) -damage else damage);
         if (b.hp <= 0) {
@@ -94,7 +98,7 @@ pub const Saint = struct {
         b.contacted = false;
         b.landed = false;
         b.deflected_at = -1;
-        if (next == .stagger or next == .ascend) b.previous_pose = b.body;
+        b.previous_pose = b.body;
         b.active = false;
         b.vel = .{};
         b.target = w.player.pos.flat();
@@ -222,6 +226,7 @@ pub const Saint = struct {
         b.time += dt;
         b.recoil = @max(0, b.recoil - dt * 4.8);
         b.flash = @max(0, b.flash - dt * 8.9);
+        b.flinch += (b.recoil - b.flinch) * 0.164;
         b.calm = @max(0, b.calm - dt);
         if (b.calm == 0) b.posture = @max(0, b.posture - 14 * dt);
         b.chill = @max(0, b.chill - dt);
@@ -293,10 +298,19 @@ pub const Saint = struct {
                     else => {},
                 }
             }
-            if (move == .ascend) b.blaze = m.ease((b.clock - 0.45) / 1.05);
+            if (move == .ascend) {
+                if (a < -0.26) b.face = b.face.turn(delta, 1.7 * dt);
+                b.blaze = m.ease((b.clock - 0.32) / 1.13);
+                // The two trains open on the way up. The shock front starts
+                // precisely when the feet come back to the stone.
+                const lift = m.ease((b.clock - 0.16) / 0.79);
+                const fall = m.ease((b.clock - (t.wind - 0.31)) / 0.31);
+                b.pos.y = if (a >= 0) 0 else -131 * (lift - fall);
+            }
             b.vel = b.pos.sub(old).flat().mul(1 / dt);
         }
         b.pos = b.pos.inside(m.radius - 33);
+        b.gait += (m.sat(b.vel.length() / 159) - b.gait) * 0.141;
         b.step_time += b.vel.length() * dt * 0.014;
         b.pose();
         if (move == .stalk or b.action != move) return;
@@ -322,7 +336,7 @@ pub const Saint = struct {
         const rest = m.ease(((b.clock - t.wind - t.strike) / @max(dt, t.recover) - 0.27) / 0.73);
         const hold = wind * (1 - rest);
         const breath = @sin(b.time * 2.2);
-        const walk = m.sat(b.vel.length() / 143);
+        const walk = b.gait;
         var lean: f32 = 0.2;
         var crouch: f32 = 0;
         var twist: f32 = -0.32;
@@ -337,12 +351,17 @@ pub const Saint = struct {
         var gaze: f32 = 0;
         switch (b.action) {
             .stalk => {
-                crouch = (1 - @sin(b.feet.progress * m.pi)) * 10 * walk;
+                const footfall = @sin(b.feet.progress * m.pi);
+                const rock = footfall * (if (b.feet.moving_right) @as(f32, 1) else -1);
+                crouch = (1 - footfall) * 12 * walk;
                 lean += walk * 0.116;
-                x += @sin(b.step_time) * 14 * walk;
+                twist += 0.074 * rock * walk;
+                x += @sin(b.step_time) * 10 * walk;
+                pitch += @sin(b.step_time * 1.66) * walk * 0.035;
+                gaze -= walk * 0.075;
             },
             .cleave => {
-                const drop = m.ease(u * u * 1.12);
+                const drop = m.ease(0.89 * u * u + 0.15 * u);
                 lean += hold * m.mix(-0.36, 0.62, drop);
                 crouch = hold * m.mix(-11, 35, drop);
                 twist += hold * m.mix(0.8, -0.18, drop);
@@ -356,7 +375,7 @@ pub const Saint = struct {
             .reap, .return_cut => {
                 const back = b.action == .return_cut;
                 const level = if (back) 1 - rest else hold;
-                const arc = m.mix(1.97, -1.81, m.ease(u)) * (if (back) @as(f32, -1) else 1);
+                const arc = if (back) m.mix(-1.81 - wind * 0.16, 1.81, m.ease(u)) else m.mix(1.97, -1.81, m.ease(u));
                 crouch = (if (back) @as(f32, 44) else 59) * level;
                 twist = m.mix(twist, arc * 0.59, level);
                 lean += 0.32 * level;
@@ -365,7 +384,7 @@ pub const Saint = struct {
                 z = m.mix(z, 82 * @cos(arc * 0.69), level);
                 yaw = m.mix(yaw, arc, level);
                 pitch = m.mix(pitch, 0.077, level);
-                bank = m.mix(bank, if (back) 1.36 else -1.36, level);
+                bank = m.mix(bank, if (back) m.mix(-1.36, 1.36, wind) else -1.36, level);
                 gaze += level * 0.21;
             },
             .procession => {
@@ -388,7 +407,22 @@ pub const Saint = struct {
                 pitch = m.mix(pitch, -1.81 + 1.98 * drop, hold);
                 gaze = hold * (air * 0.5 + drop * 0.36);
             },
-            .litany, .choir, .ascend => {
+            .ascend => {
+                const lift = m.ease((b.clock - 0.09) / 0.71);
+                const land = m.ease((b.clock - (t.wind - 0.19)) / 0.24);
+                const crush = land - m.ease((b.clock - t.wind - 0.19) / 0.49);
+                const kneel = @sin(m.pi * m.sat(b.clock / 0.58));
+                const open = (lift - land) * (1 - rest);
+                lean += 0.36 * kneel - 0.53 * open + 0.61 * crush;
+                crouch = 32 * kneel - 11 * open + 63 * crush;
+                x += 51 * open;
+                y -= 94 * open + 33 * crush;
+                z -= 16 * open;
+                pitch = m.mix(pitch, -1.52, open);
+                yaw += 0.36 * open;
+                gaze += -0.47 * open + 0.34 * crush;
+            },
+            .litany, .choir => {
                 const high = @sin(m.pi * u);
                 lean -= 0.43 * hold;
                 crouch = -14 * hold;
@@ -407,21 +441,28 @@ pub const Saint = struct {
                 pitch = m.mix(pitch, 0.12, kneel);
             },
         }
-        lean += b.fall * 1.15 - b.recoil * 0.13;
+        const jolt = b.flinch * (if (b.active) @as(f32, 0.21) else 1);
+        lean += b.fall * 1.15 - jolt * 0.154;
+        twist += b.hit_side * jolt * 0.17;
         crouch += b.fall * 91;
         s.face = f;
         s.chest = f.yaw(twist);
         const transfer = (if (b.feet.moving_right) @as(f32, -1) else 1) * @sin(b.feet.progress * m.pi);
         s.hip = b.pos.local(f, 7 * walk * transfer, -151 + crouch, 0);
-        s.neck = s.hip.local(f, 0, -@cos(lean) * (107 + 3.5 * breath), @sin(lean) * 107);
+        s.neck = s.hip.local(f, -b.hit_side * jolt * 17, -@cos(lean) * (107 + 3.5 * breath), @sin(lean) * 107);
         s.head = s.neck.local(f, 0, -31 + lean * 9, 21 + lean * 23);
-        s.nod = 0.05 * breath + gaze + lean * 0.24 - b.recoil * 0.19;
+        s.nod = 0.05 * breath + gaze + lean * 0.24 - jolt * 0.22;
         var grip = s.neck.local(f, x, y, z);
         const dir = f.yaw(yaw);
         s.edge = m.axis(pitch + m.pi * 0.5, dir).mul(@cos(bank)).add(dir.right().mul(@sin(bank)));
         var shaft = m.axis(pitch, dir);
-        if ((b.action == .stagger or b.action == .ascend) and b.clock < 0.18) {
-            const t0 = m.ease(b.clock / 0.18);
+        const blend_time: f32 = switch (b.action) {
+            .stagger, .ascend => 0.18,
+            .stalk => 0,
+            else => 0.118,
+        };
+        if (b.clock < blend_time) {
+            const t0 = m.ease(b.clock / blend_time);
             const old = &b.previous_pose;
             s.hip = old.hip.lerp(s.hip, t0);
             s.neck = old.neck.lerp(s.neck, t0);

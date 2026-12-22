@@ -16,10 +16,12 @@ import {
 } from "three";
 import { Action, Move, type Body, type Point, type World } from "./bindings";
 import { bell, crown, halo, stole, type Role } from "./armour";
+import { headdress, collar } from "./regalia";
 import { staff } from "./weapons";
 import { finish, scenePoint, Skin, type Figures } from "./rig";
 import { embroidery, makeMetal } from "./materials";
 import { clamp } from "./forge";
+import { patina } from "./patina";
 import { Plumes } from "./plumes";
 
 const forward = new Vector3(),
@@ -78,6 +80,87 @@ function makeCloak(role: Role, brocade: Texture) {
   return fabric;
 }
 
+// Dither only fabric between the eye and the player's torso. Work in
+// view space, so the mirror and main pass use their own lines of sight.
+// The shadow map and the cloth simulation remain continuous.
+function keepPlayerVisible(material: MeshStandardMaterial) {
+  const hip = new Vector3(),
+    head = new Vector3(),
+    guard = new Vector3();
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.waist = { value: hip };
+    shader.uniforms.helm = { value: head };
+    shader.uniforms.guard = { value: guard };
+    shader.fragmentShader =
+      `
+      uniform vec3 waist, helm, guard;
+      float behindVeil(vec3 a, vec3 b, vec3 ray) {
+        vec3 eye = normalize(ray);
+        vec3 an = a - dot(eye, a) * eye;
+        vec3 bn = b - dot(eye, b) * eye;
+        vec3 line = bn - an;
+        float at = clamp(-dot(an, line) / max(dot(line,line), .001),0.,1.);
+        float d = length(mix(an,bn,at));
+        float ahead = dot(mix(a,b,at) - ray, eye);
+        return (1.-smoothstep(19.,58.,d))*smoothstep(2.,38.,ahead);
+      }
+    ` +
+      shader.fragmentShader.replace(
+        "#include <alphatest_fragment>",
+        `
+        #include <alphatest_fragment>
+        vec3 h = (viewMatrix * vec4(helm,1.)).xyz;
+        vec3 p = (viewMatrix * vec4(waist,1.)).xyz;
+        vec3 hands = (viewMatrix * vec4(guard,1.)).xyz;
+        float hide = max(behindVeil(p,h,-vViewPosition),behindVeil(h,hands,-vViewPosition));
+        float coverage = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        if (coverage < hide * .986) discard;
+      `,
+      );
+  };
+  return ({ player: p, frame: s }: World) => {
+    scenePoint(hip, p.hip);
+    scenePoint(head, p.head);
+    scenePoint(guard, p.grip);
+    if (!s.mage && s.action === Action.roll) {
+      side.set(s.rollX, 0, s.rollZ).cross(up).normalize();
+      head.sub(hip).applyAxisAngle(side, -p.roll).add(hip);
+      guard.sub(hip).applyAxisAngle(side, -p.roll).add(hip);
+    }
+  };
+}
+
+function makeVestments(material: MeshStandardMaterial) {
+  const geo = new BufferGeometry();
+  const uv = [],
+    indices = [];
+  for (let panel = 0; panel < 7; panel++) {
+    for (let j = 0; j < 12; j++)
+      for (let i = 0; i < 7; i++) {
+        const n = panel * 84 + j * 7 + i;
+        uv.push(i / 6, 1 - j / 11);
+        if (i && j) indices.push(n - 8, n - 7, n, n - 8, n, n - 1);
+      }
+  }
+  geo.setAttribute(
+    "position",
+    new Float32BufferAttribute(new Float32Array(7 * 84 * 3), 3).setUsage(DynamicDrawUsage),
+  );
+  geo.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  const cloth = new Mesh(geo, material);
+  cloth.frustumCulled = false;
+  cloth.castShadow = cloth.receiveShadow = true;
+  return cloth;
+}
+
+function drape(fabric: Mesh, points: Float32Array) {
+  const attr = fabric.geometry.attributes.position;
+  for (let i = 0; i < points.length; i += 3) attr.setXYZ(i / 3, points[i], -points[i + 1], points[i + 2]);
+  attr.needsUpdate = true;
+  fabric.geometry.computeVertexNormals();
+}
+
 function makeChains() {
   const mat = new MeshStandardMaterial({
     color: 0xb5834a,
@@ -105,6 +188,8 @@ export class Figure {
   private chains;
   private bells;
   private cloak;
+  private vestments;
+  private readonly clearView;
 
   private giant;
   private mage;
@@ -116,14 +201,19 @@ export class Figure {
     this.material = makeMetal(grain);
     const mat = this.material.surface;
     this.skin = new Skin(models[role], role);
+    patina(models[role], role, grain, this.material.heat);
     this.head = new Group();
-    this.stole = this.giant ? stole().mesh(mat) : null;
+    this.stole = (this.giant ? stole() : collar(this.mage)).mesh(mat);
     if (this.giant) {
-      finish(models.mask, 0xbdac92, 0.091, 0.85);
+      finish(models.mask, 0xe1d6bd, 0.091, 0.85);
+      patina(models.mask, "bone", grain, this.material.heat);
       this.head.add(crown().mesh(mat), models.mask);
-    }
+    } else this.head.add(headdress(this.mage).mesh(mat));
     this.weapon = this.mage ? staff().mesh(mat) : this.giant ? models.scythe : models.blade;
-    if (this.weapon instanceof Group) finish(this.weapon, 0xfff5e3, 0.65, 0.68);
+    if (this.weapon instanceof Group) {
+      finish(this.weapon, 0xfff5e3, 0.65, 0.68);
+      patina(this.weapon, this.giant ? "poleaxe" : "burden", grain, this.material.heat);
+    }
     this.halo = this.giant ? halo().mesh(mat, false) : null;
     this.plumes = this.giant ? new Plumes(mat) : null;
     if (this.plumes) this.root.add(this.plumes.mesh);
@@ -148,8 +238,11 @@ export class Figure {
       this.halo.add(carving);
     }
     this.cloak = makeCloak(role, brocade);
+    this.clearView = this.giant ? keepPlayerVisible(this.cloak.material) : null;
+    this.vestments = this.giant ? makeVestments(this.cloak.material) : null;
+    if (this.vestments) this.root.add(this.vestments);
     this.rig.add(this.head, this.skin.group, this.weapon);
-    if (this.stole) this.rig.add(this.stole);
+    this.rig.add(this.stole);
     this.chains = this.giant ? makeChains() : null;
     this.bells = this.giant ? [0, 1, 2].map(() => bell().mesh(mat, false)) : [];
     this.pivot.add(this.rig);
@@ -180,10 +273,8 @@ export class Figure {
     );
     this.material.heat.value = 0.84 + 2.1 * charging + 0.19 * Math.sin(8 * time);
     this.skin.pose(b, k, this.material.glow.value);
-    if (this.stole) {
-      segment(this.stole, b.hip, b.neck, c, k, 45);
-      scenePoint(this.stole.position, b.neck);
-    }
+    segment(this.stole, b.hip, b.neck, c, k, 45);
+    scenePoint(this.stole.position, b.neck);
     scenePoint(this.head.position, b.head);
     orient(this.head, f);
     this.head.scale.setScalar(k);
@@ -202,18 +293,13 @@ export class Figure {
     }
     if (evade && this.mage) {
       this.material.glow.value.setRGB(0.21, 0.63, 1.22);
-      this.pivot.scale.y = 1 - 0.59 * Math.sin((s.clock / 0.41) * Math.PI);
+      this.pivot.scale.y = 1 - 0.11 * Math.sin((s.clock / 0.41) * Math.PI);
     } else this.pivot.scale.y = 1;
 
-    this.cloak.visible = !evade;
-    if (!evade) {
-      const attr = this.cloak.geometry.attributes.position;
-      const points = this.giant ? w.mantle : w.cloak;
-      for (let i = 0; i < points.length; i += 3)
-        attr.setXYZ(i / 3, points[i], -points[i + 1], points[i + 2]);
-      attr.needsUpdate = true;
-      this.cloak.geometry.computeVertexNormals();
-    }
+    this.cloak.scale.y = this.pivot.scale.y;
+    drape(this.cloak, this.giant ? w.mantle : w.cloak);
+    this.clearView?.(w);
+    if (this.vestments) drape(this.vestments, w.vestments);
     if (this.halo && this.chains) {
       this.plumes?.pose(w);
       const h = this.halo;
@@ -221,9 +307,13 @@ export class Figure {
       h.position.addScaledVector(scenePoint(forward, f), -48);
       h.position.y += 54 + Math.sin(time * 1.83) * 6 + s.blaze * 9;
       orient(h, f);
-      h.rotateZ(time * (0.125 + s.blaze * 0.12) + (transition ? s.elapsed * 1.6 : 0));
+      // Integrate the turn over the same normalized phase as the train.
+      // A complete revolution avoids snapping back at the end of the toll.
+      const coronation = transition ? clamp(s.elapsed / (s.wind + s.strike)) : 0;
+      const spin = coronation * coronation * (3 - 2 * coronation);
+      h.rotateZ(time * 0.125 + spin * Math.PI * 2);
       h.rotateX(-0.062);
-      h.scale.setScalar(2.36 + s.blaze * 0.34 + charging * 0.094);
+      h.scale.setScalar(2.36 + s.blaze * 0.34 + charging * 0.094 + 0.56 * Math.sin(Math.PI * spin));
       for (let i = 0; i < 3; i++) {
         for (let j = 0; j < 12; j++) {
           const a = (13 * i + j) * 3;

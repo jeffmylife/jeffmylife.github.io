@@ -1,9 +1,10 @@
 import { DefaultLoadingManager } from "three";
-import { Action, bind, Cue, Move, type Frame, type World } from "./bindings";
+import { Action, bind, Cue, Move, Presentation, type Frame, type World } from "./bindings";
 import { AudioScene } from "./audio";
 import { Input, type Device, type MenuCommand } from "./input";
 import { Arena, loadTextures } from "./scene";
 import { clamp } from "./forge";
+import { entranceTicks, Replay, warmupTicks } from "./replays";
 
 export type Outcome = {
   won: boolean;
@@ -20,6 +21,7 @@ export type Events = {
   device: (kind: Device) => void;
   menu: (command: MenuCommand) => void;
   paused: () => void;
+  takeover: () => void;
   finish: (result: Outcome) => void;
   fail: (error: Error) => void;
 };
@@ -35,13 +37,13 @@ const advice: Record<number, string> = {
   [Move.returnCut]: "The second sweep comes back from the other side. Save stamina for it.",
 };
 
-function finish(s: Frame): Outcome {
+function finish(s: Frame, practice: boolean): Outcome {
   const won = s.result === 1;
   let best = 0;
   const id = "vespers.fastest." + (s.mage ? "mage" : "sword");
   try {
     best = Number(localStorage.getItem(id)) || 0;
-    if (won && (!best || best > s.time)) {
+    if (won && !practice && (!best || best > s.time)) {
       best = s.time;
       localStorage.setItem(id, String(best));
     }
@@ -180,6 +182,7 @@ function meters(root: HTMLElement) {
 const step = 1 / 120;
 export class Game {
   private readonly meter;
+  private readonly presentation;
   private readonly audio = new AudioScene();
   private readonly input;
   private readonly watch;
@@ -190,6 +193,8 @@ export class Game {
   private debt = 0;
   private intro = 0;
   private entered = false;
+  private replay: Replay | null = null;
+  private practice = false;
   private scale = 1;
   private smoothWindows = 0;
   private slow = 0;
@@ -206,6 +211,7 @@ export class Game {
     private readonly events: Events,
   ) {
     this.meter = meters(root);
+    this.presentation = new Presentation(world);
     this.input = new Input(
       root,
       () => this.active,
@@ -216,8 +222,7 @@ export class Game {
       events.menu,
       () => {
         if (this.intro <= 0) return false;
-        this.intro = 0;
-        this.root.dataset.entrance = "false";
+        this.skipOpening();
         return true;
       },
     );
@@ -260,7 +265,7 @@ export class Game {
     if (!w || !h || this.disposed) return;
     const mobile = this.input.device === "touch";
     const ratio =
-      Math.min(window.devicePixelRatio || 1, 1.65, Math.sqrt((mobile ? 1300000 : 2350000) / (w * h))) *
+      Math.min(window.devicePixelRatio || 1, 1.65, Math.sqrt((mobile ? 1150000 : 2110000) / (w * h))) *
       this.scale;
     this.arena.resize(Math.round(w * ratio), Math.round(h * ratio), this.scale < 0.83 || mobile);
     if (this.mode === "paused" || this.mode === "over") this.draw(0);
@@ -268,13 +273,13 @@ export class Game {
   private quality(dt: number) {
     if (dt > 0.12 || dt <= 0) return;
     this.slow += dt > 0.024 ? 1 : 0;
-    if (++this.samples < 48) return;
+    if (++this.samples < 32 && this.slow < 9) return;
     const before = this.scale;
     // Shed excess pixels during the entrance. Recover detail only after
     // several uninterrupted windows to avoid reallocating on every strike.
     this.smoothWindows = this.slow < 2 ? this.smoothWindows + 1 : 0;
-    if (this.slow > 7) this.scale = Math.max(0.56, this.scale - (this.slow > 16 ? 0.16 : 0.09));
-    else if (this.smoothWindows >= 6 && this.scale < 1) {
+    if (this.slow > 5) this.scale = Math.max(0.56, this.scale - (this.slow > 8 ? 0.14 : 0.08));
+    else if (this.smoothWindows >= 11 && this.scale < 1) {
       this.scale = Math.min(1, this.scale + 0.05);
       this.smoothWindows = 0;
     }
@@ -291,6 +296,7 @@ export class Game {
       this.clock = now;
       this.debt += dt;
       while (this.debt >= step) {
+        if (this.debt < 2 * step) this.presentation.capture();
         this.advance();
         this.debt -= step;
       }
@@ -300,21 +306,42 @@ export class Game {
       if (s.result && s.ended > 1.52) {
         this.stop();
         this.mode = "over";
-        this.events.finish(finish(s));
+        this.events.finish(finish(s, this.practice));
       }
     }
     this.raf = requestAnimationFrame(this.frame);
   };
+  private skipOpening() {
+    // During a replay preserve the same starting pose and seed, even when
+    // the camera move is skipped or reduced motion is enabled.
+    if (this.replay && this.intro) {
+      for (let i = 0; i < this.intro; i++) this.world.wasm.entrance();
+      this.world.wasm.snapshot();
+      this.presentation.capture();
+    }
+    this.intro = 0;
+    this.root.dataset.entrance = "false";
+  }
+  takeControl() {
+    if (!this.replay || this.world.frame.result) return;
+    this.replay = null;
+    this.skipOpening();
+    this.events.takeover();
+  }
   private advance() {
     const { wasm, frame: s, events } = this.world;
     if (this.intro > 0) {
       wasm.entrance();
       wasm.snapshot();
-      this.intro = Math.max(0, this.intro - step / 2.32);
+      this.intro--;
       if (!this.intro) this.root.dataset.entrance = "false";
       return;
     }
-    wasm.tick(this.input.sample(), this.input.lateral, this.input.forward);
+    const buttons = this.input.sample();
+    const x = this.input.lateral,
+      z = this.input.forward;
+    if (this.replay && (buttons || x || z)) this.takeControl();
+    wasm.tick(this.replay?.sample() ?? buttons, x, z);
     wasm.snapshot();
     this.arena.fx.record(this.world);
     const total = wasm.consume() * 5;
@@ -326,12 +353,20 @@ export class Game {
         z = events[i + 3],
         power = events[i + 4];
       this.arena.fx.emit(n, x, y, z, power);
+      this.arena.terrace.disturb(n, x, z, power);
+      this.arena.rain.disturb(n, x, z, power);
       this.audio.event(n, power, ((z - s.z) * facing.x - (x - s.x) * facing.z) / 490);
       this.meter.cue(n, power);
     }
   }
   private draw(dt: number) {
-    this.arena.render(this.world, dt, this.input.device === "touch", this.intro, this.reduced.matches);
+    this.arena.render(
+      this.presentation.at(this.debt / step),
+      dt,
+      this.input.device === "touch",
+      this.intro / entranceTicks,
+      this.reduced.matches,
+    );
     this.meter.paint(this.world.frame, dt);
   }
   private stop() {
@@ -340,16 +375,20 @@ export class Game {
     this.audio.set(false);
     this.clock = this.debt = 0;
   }
-  start(mage: boolean) {
+  start(mage: boolean, watch = false) {
     this.input.clear();
     this.audio.start();
     this.meter.reset();
-    this.world.wasm.restart(Number(mage), Math.floor(Math.random() * 0xffffffff));
-    for (let i = 0; i < 24; i++) this.world.wasm.entrance();
+    this.replay = watch ? new Replay(mage) : null;
+    this.practice = watch;
+    this.world.wasm.restart(Number(mage), this.replay?.seed ?? Math.floor(Math.random() * 0xffffffff));
+    for (let i = 0; i < warmupTicks; i++) this.world.wasm.entrance();
     this.world.wasm.snapshot();
+    this.presentation.capture();
     this.arena.fx.clear();
     this.arena.reset();
-    this.intro = this.entered || this.reduced.matches ? 0 : 1;
+    this.intro = this.entered && !watch ? 0 : entranceTicks;
+    if (this.reduced.matches) this.skipOpening();
     this.entered = true;
     this.root.dataset.entrance = String(this.intro > 0);
     this.mode = "playing";
@@ -373,6 +412,7 @@ export class Game {
   }
   exit() {
     this.stop();
+    this.replay = null;
     this.mode = "title";
   }
   mute(value: boolean) {

@@ -1,16 +1,39 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { tsImport } from "tsx/esm/api";
-import { blade, mage } from "./replays.mjs";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 
+// Use the standalone game's ESM bundle path so Node exercises the same
+// Three.js implementation as the client without a browser or WebGL context.
+const { outputFiles } = await build({
+  stdin: {
+    resolveDir: fileURLToPath(new URL("../../src/experiences/vespers/", import.meta.url)),
+    contents: `
+      export * from "./bindings";
+      export * from "./replays";
+      export { DuelCamera } from "./camera";
+      export { PerspectiveCamera, Vector3 } from "three";
+    `,
+  },
+  bundle: true,
+  format: "esm",
+  write: false,
+});
 const {
   bind,
+  Presentation,
   Key: K,
   Action,
   Move,
   Cue,
-} = await tsImport("../../src/experiences/vespers/bindings.ts", import.meta.url);
+  DuelCamera,
+  Replay,
+  warmupTicks,
+  entranceTicks,
+  PerspectiveCamera,
+  Vector3,
+} = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 const binary = new WebAssembly.Module(
   readFileSync(new URL("../../public/wasm/vespers.wasm", import.meta.url)),
 );
@@ -41,7 +64,7 @@ function fight(magic = false, seed = 1123) {
   }
   function check() {
     assert.equal(wasm.memory.buffer, world.state.buffer);
-    for (const part of ["state", "shots", "particles", "cloak", "mantle", "bells", "plumes"]) {
+    for (const part of ["state", "shots", "particles", "cloak", "mantle", "vestments", "bells", "plumes"]) {
       assert.ok(world[part].every(Number.isFinite), part);
     }
     for (const pointer of [wasm.saintRig(), wasm.hero()]) {
@@ -65,6 +88,20 @@ function fight(magic = false, seed = 1123) {
         assert.ok(warp <= (1.056 * length) / 12, "overstretched cloak");
       }
     }
+    const skirt = world.vestments;
+    assert.equal(skirt.length, 7 * 7 * 12 * 3);
+    for (const [panel, length] of [136, 114, 166, 191, 191, 166, 114].entries()) {
+      for (let j = 7; j < 84; j++) {
+        const i = (84 * panel + j) * 3;
+        const span = Math.hypot(
+          skirt[i] - skirt[i - 21],
+          skirt[i + 1] - skirt[i - 20],
+          skirt[i + 2] - skirt[i - 19],
+        );
+        assert.ok(span <= (length * 1.071) / 11, "stretched robe panel");
+        assert.ok(skirt[i + 1] <= 0, "hem went through the terrace");
+      }
+    }
   }
   return { world, s, wasm, tick, advance, check, cues };
 }
@@ -85,7 +122,7 @@ test("freestanding ABI, fixed memory, skippable entrance and deterministic resta
     assert.equal(s.wound, Move.stalk);
     advance(204, K.forward | K.right);
     check();
-    return [world.state.slice(), world.mantle.slice(), world.bells.slice()];
+    return [world.state.slice(), world.mantle.slice(), world.vestments.slice(), world.bells.slice()];
   };
   const a = run();
   wasm.restart(0, 1123);
@@ -118,6 +155,102 @@ test("two-handed cut accelerates after release and can only connect once", () =>
     charged = cut(83);
   assert.ok(charged.peak > tap.peak);
   assert.ok(charged.damage > tap.damage * 1.8);
+});
+
+test("two quick taps queue one return stroke from the other shoulder", () => {
+  for (const gap of [12, 31, 60]) {
+    const { world, s, tick, advance, cues } = fight();
+    advance(116, K.forward);
+    const strikes = [];
+    const chambers = [];
+    let previous = s.action;
+    for (let i = 0; i < 139; i++) {
+      const before = cues.length;
+      tick(i === 0 || i === gap ? K.primary : 0);
+      if (s.action === Action.swing && previous !== Action.swing) {
+        const { tip, grip, face } = world.player;
+        chambers.push((tip.z - grip.z) * face.x - (tip.x - grip.x) * face.z);
+      }
+      if (cues.slice(before).includes(Cue.strike)) strikes.push(i);
+      previous = s.action;
+    }
+    assert.equal(strikes.length, 2);
+    assert.ok(strikes[0] >= 20 && strikes[0] <= 34, "tap timing");
+    assert.ok(strikes[1] - strikes[0] < 62, "follow-up missed the link window");
+    assert.equal(chambers.length, 2);
+    assert.ok(chambers[0] * chambers[1] < 0);
+    assert.equal(s.action, Action.idle);
+  }
+});
+
+test("guard cancels a windup and a buffered roll waits for contact", () => {
+  const { s, tick, advance, cues, check } = fight();
+  advance(43, K.primary);
+  tick(K.special);
+  assert.equal(s.action, Action.guard);
+  assert.ok(!cues.includes(Cue.swing));
+  advance(74, K.forward);
+  tick(K.primary);
+  advance(20);
+  tick(K.right | K.dash);
+  assert.equal(s.action, Action.swing);
+  advance(22, K.right);
+  assert.equal(s.action, Action.roll);
+  assert.equal(cues.filter((n) => n === Cue.strike).length, 1);
+  for (let i = 0; i < 45; i++) {
+    tick();
+    if (i % 6 === 0) check();
+  }
+});
+
+test("display interpolation never touches the collision rig or delays the action state", () => {
+  const { world, advance, tick } = fight();
+  advance(78, K.forward);
+  const camera = new Presentation(world);
+  const z = world.frame.z,
+    tip = world.player.tip.y;
+  camera.capture();
+  tick(K.forward | K.secondary);
+  const state = world.state.slice(),
+    pose = world.playerPose.slice(),
+    cloth = world.cloak.slice();
+  const half = camera.at(0.5);
+  assert.equal(half.frame.action, Action.thrust);
+  assert.ok(Math.abs(half.frame.z - (z + world.frame.z) / 2) < 0.0001);
+  assert.ok(Math.abs(half.player.tip.y - (tip + world.player.tip.y) / 2) < 0.0001);
+  assert.deepEqual(world.state, state);
+  assert.deepEqual(world.playerPose, pose);
+  assert.deepEqual(world.cloak, cloth);
+});
+
+test("a crossing roll changes shoulders without whipping the view or losing the leap", () => {
+  const { world, s, tick, wasm } = fight(false, 512);
+  const lens = new DuelCamera();
+  const view = new PerspectiveCamera(55, 16 / 10, 3, 18000);
+  const prior = new Vector3();
+  const look = new Vector3();
+  const projected = new Vector3();
+  for (let i = 0; i < warmupTicks; i++) wasm.entrance();
+  wasm.snapshot();
+  let crossed = false,
+    leapt = false;
+  for (let i = 0; i < 900; i++) {
+    tick(K.forward | (i % 112 === 83 ? K.dash : 0));
+    if (i % 2 === 0) continue;
+    lens.follow(view, world, 1 / 60, false, 0, false, 0);
+    view.getWorldDirection(look);
+    if (i > 1) assert.ok(look.angleTo(prior) < 0.06, "camera snapped during pass");
+    prior.copy(look);
+    const { hip } = world.player;
+    const { neck } = world.saint;
+    projected.set(hip.x, -hip.y, hip.z).project(view);
+    if (projected.x > 0.1) crossed = true;
+    assert.ok(Math.abs(projected.x) < 0.8 && Math.abs(projected.y) < 0.95, "lost player");
+    if (s.move === Move.vault && s.by < -120) leapt = true;
+    projected.set(neck.x, -neck.y + 150, neck.z).project(view);
+    assert.ok(projected.y < 1, "lost the crown");
+  }
+  assert.ok(crossed && leapt);
 });
 
 test("the same charge can be parried, blocked, evaded, or healed afterward", () => {
@@ -181,27 +314,35 @@ test("frost lance chills on contact, storm consumes the chill for a shatter", ()
   assert.equal(s.maxHP - s.bossHP, 51 + 144);
 });
 
-for (const [path, recording] of [
-  ["broadsword", blade],
-  ["mage", mage],
-]) {
+for (const path of ["broadsword", "mage"]) {
   test(path + " can win both phases through normal controller inputs", () => {
-    const { s, wasm, tick, cues, advance, check, world } = fight(recording === mage, recording.seed);
-    for (let i = 0; i < 24; i++) wasm.entrance();
-    const inputs = new Map(recording.inputs);
-    let held = 0;
+    const magic = path === "mage";
+    const recording = new Replay(magic);
+    const { s, wasm, tick, cues, advance, check, world } = fight(magic, recording.seed);
+    for (let i = 0; i < warmupTicks + entranceTicks; i++) wasm.entrance();
+    let highest = 0;
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
     for (let i = 0; i < recording.ticks; i++) {
-      held = inputs.get(i) ?? held;
-      tick(held);
+      tick(recording.sample());
+      if (s.move === Move.ascend) highest = Math.max(highest, -s.by);
+      for (const [rig, max] of [
+        [world.player, 53],
+        [world.saint, 53 * 2.46],
+      ]) {
+        assert.ok(distance(rig.shoulder, rig.hand) <= max + 0.01);
+        assert.ok(distance(rig.otherShoulder, rig.otherHand) <= max + 0.01);
+      }
       assert.ok(s.speed < 2300, "unexpected discontinuity in boss movement");
       if (i % 120 === 0) check();
     }
     assert.equal(s.result, 1);
     assert.equal(s.phase, 2);
+    assert.ok(highest > 120 && s.by === 0);
     assert.ok(s.hp > 0);
     assert.equal(s.bossHP, 0);
     assert.ok(cues.includes(Cue.change) && cues.includes(Cue.stagger));
-    assert.ok(cues.includes(recording === mage ? Cue.shatter : Cue.parry));
+    assert.ok(cues.includes(magic ? Cue.shatter : Cue.parry));
+    assert.equal(recording.sample(), 0);
     assert.ok(world.plumes[0] !== world.plumes[17 * 4]);
     const time = s.time;
     advance(210, K.primary);

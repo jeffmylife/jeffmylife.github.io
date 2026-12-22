@@ -8,7 +8,7 @@ import {
   type Texture,
 } from "three";
 import type { Role } from "./armour";
-import { randomSequence, tau } from "./forge";
+import { randomSequence } from "./forge";
 
 // Pigment, pitting and scratches are object-space. A turning shoulder carries
 // its patina with it. Metals, cloth and the eyes share the same draw call.
@@ -103,81 +103,9 @@ export function embroidery(role: Role, brocade: Texture) {
   const size = 768,
     c = paper(size),
     random = randomSequence(1245234);
-  const boss = role === "saint",
-    mage = role === "mage";
-  const cloth = [22, 72, 112];
+  const boss = role === "saint";
   c.scale(size / 512, size / 512);
-  if (!mage) {
-    c.drawImage(brocade.image as HTMLImageElement, 0, 0, 512, 512);
-  } else {
-    const image = c.createImageData(size, size);
-    for (let x = 0; x < size; x++) {
-      for (let y = 0; y < size; y++) {
-        const u = x / size,
-          t = y / size,
-          pos = (y * size + x) * 4;
-        const folds = u * 39 + Math.sin(u * 23 + t * 4) + Math.sin(u * 6 + t * 3);
-        const dye =
-          0.86 + Math.cos(folds) * 0.21 + Math.sin(3.5 * folds) * 0.074 + random() * 0.22 - t ** 4 * 0.33;
-        for (let j = 0; j < 3; j++) image.data[pos + j] = cloth[j] * dye;
-        image.data[pos + 3] = 255;
-      }
-    }
-    c.putImageData(image, 0, 0);
-    c.strokeStyle = mage ? "rgba(190,224,214,.8)" : "rgba(218,167,88,.86)";
-    c.fillStyle = c.strokeStyle;
-    c.lineCap = "round";
-    c.lineWidth = 2.4;
-    c.strokeRect(16, 8, 480, 464);
-    c.lineWidth = 1.4;
-    c.strokeRect(23, 16, 466, 461);
-    for (const x of [13, 499]) {
-      for (let y = 12; y < 474; y += 22) {
-        c.beginPath();
-        c.moveTo(x, y);
-        c.bezierCurveTo(x - 10, y + 8, x + 10, y + 14, x, y + 22);
-        c.stroke();
-      }
-    }
-    c.save();
-    c.translate(256, 212);
-    c.scale(1, 0.67);
-    // A pierced sun on the knight, a crescent astrolabe on the evoker.
-    for (const r of [84, 89, 117, 123]) {
-      c.beginPath();
-      c.arc(0, 0, r, 0, tau);
-      c.stroke();
-    }
-    for (let i = 0; i < 32; i++) {
-      c.save();
-      c.rotate((i * tau) / 32);
-      c.beginPath();
-      c.moveTo(-6, 90);
-      c.lineTo(0, 113);
-      c.lineTo(6, 90);
-      c.lineTo(0, 102);
-      c.fill();
-      c.beginPath();
-      c.moveTo(-3.5, 121);
-      c.lineTo(0, i % 4 ? 133 : 175);
-      c.lineTo(3.5, 121);
-      c.fill();
-      c.restore();
-    }
-    c.lineWidth = 4;
-    {
-      for (let i = 0; i < 3; i++) {
-        c.rotate(Math.PI / 3);
-        c.beginPath();
-        c.ellipse(0, 0, 31, 83, 0, 0, tau);
-        c.stroke();
-      }
-      c.beginPath();
-      c.arc(0, 0, 13, 0, tau);
-      c.fill();
-    }
-    c.restore();
-  }
+  c.drawImage(brocade.image as HTMLImageElement, 0, 0, 512, 512);
   c.globalCompositeOperation = "destination-out";
   c.fillStyle = "black";
   for (let i = 0; i < 90; i++) {
@@ -207,6 +135,6 @@ export function embroidery(role: Role, brocade: Texture) {
     bumpScale: 0.43,
     emissiveMap: map,
     emissive: 0xffffff,
-    emissiveIntensity: 0.091,
+    emissiveIntensity: role === "mage" ? 0.28 : 0.15,
   });
 }

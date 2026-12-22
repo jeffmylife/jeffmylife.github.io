@@ -5,7 +5,7 @@ import { scenePoint } from "./rig";
 
 const char: Pigment = [0x130f15, 0.55, 0.54];
 const lapis: Pigment = [0x36323f, 0.78, 0.47];
-const coal: Pigment = [0xff4209, 0.33, 0.5, 2.8];
+const coal: Pigment = [0xff550f, 0.33, 0.5, 1.86];
 const patina: Pigment = [0xad5626, 0.68, 0.48, 0.08];
 
 // A charred vane with a plated rachis. Overlapping, split sections interrupt
@@ -95,6 +95,8 @@ export class Plumes {
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
+    // The end of the high fan does not enter the floor's reflected field.
+    mesh.layers.set(1);
     const rng = randomSequence(20261);
     for (let i = 0; i < this.variation.length; i++) {
       this.variation[i] = 0.79 + 0.3 * rng();
@@ -121,16 +123,16 @@ export class Plumes {
         sweep = w.plumes[i * 4 + 2] + (k - 0.94) * 0.27;
       const sin = Math.sin(a),
         cos = Math.cos(a);
-      const extent = (short ? 0.37 + 0.52 * t : 0.81 + 0.87 * t) * k;
+      const extent = (short ? 0.47 + 0.59 * t : 0.89 + 1.21 * t) * k;
       const unfurl = clamp((open - 0.23 * (1 - t)) * 1.3);
       const length = 0.003 + extent * unfurl;
-      const breadth = length * (short ? 1.54 : 1.19);
+      const breadth = length * (short ? 1.57 : 1.24);
       cross.set(-sign * sin, cos, 0);
       axis.set(sign * cos * Math.cos(sweep), sin * Math.cos(sweep), -Math.sin(sweep));
       normal.crossVectors(cross, axis);
       pose.makeBasis(cross, axis, normal);
       pose.scale(scale.set(breadth, length, breadth));
-      pose.setPosition(sign * (41 + 52 * t), -45 + 98 * t, (short ? -87 : -124) + 19 * t);
+      pose.setPosition(sign * (41 + 52 * t), -45 + 98 * t, (short ? -79 : -106) + 19 * t);
       mesh.setMatrixAt(i, pose);
       this.tips[i].set(-25, 204, 0).applyMatrix4(pose).applyMatrix4(mesh.matrix);
     }

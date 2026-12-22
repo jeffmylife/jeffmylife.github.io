@@ -174,6 +174,84 @@ export function crown() {
       );
     a.oval([sign * 9.9, 0.55, 15], [0.72, 0.54, 0.5], ember);
   }
+  // A broken diadem follows the ridge of the bone. Its two jaws stop at
+  // the orbital sockets so the glowing eyes remain visible at a distance.
+  const ruby: Pigment = [0xab1b0b, 0.23, 0.24, 0.97];
+  for (const sign of [-1, 1]) {
+    a.tube(
+      [
+        [0, 2, 20.1],
+        [sign * 3, 5, 19.7],
+        [sign * 6, 7.6, 18.6],
+        [sign * 9.5, 8, 16.6],
+        [sign * 12, 10, 12],
+      ],
+      [0.57, 0.76, 0.62, 0.8, 0.24],
+      bronze,
+      6,
+      19,
+    );
+    a.tube(
+      [
+        [0, 0.5, 19.9],
+        [sign * 4, 3.3, 19.5],
+        [sign * 7.7, 5.6, 18],
+        [sign * 10.6, 8.1, 15],
+      ],
+      [1, 0.24, 0.29, 0.03],
+      gilding,
+      5,
+      15,
+    );
+    a.tube(
+      [
+        [0, -10, 23.3],
+        [sign * 1.2, -3, 20.6],
+        [sign * 3, 3.6, 20.3],
+        [sign * 1.9, 7, 19.7],
+        [0, 12.6, 18.2],
+      ],
+      [0.034, 0.29, 0.4, 0.33, 0.047],
+      bronze,
+      5,
+      17,
+    );
+    for (let i = 0; i < 5; i++) {
+      const u = i / 4;
+      const x = sign * (2.42 + u * 7.4);
+      const z = 19.5 - u * 2.4;
+      const h = 9.4 + 3 * u;
+      a.tube(
+        [
+          [x, h - 5, z],
+          [x, h, z - 1],
+          [x * 1.16, h + 5 + (i % 2) * 5.3, z - 0.5],
+        ],
+        [0.3, 0.62, 0.04],
+        i % 2 ? gold : bronze,
+        5,
+      );
+      a.oval([x, 5.1 + u * 3.1, z], [0.49, 0.52, 0.53], gilding, undefined, 5);
+    }
+    for (let i = 0; i < 4; i++) {
+      const x = sign * (6.6 + 0.74 * i);
+      const length = 9 + i * 5.7;
+      const zz = 15 - i * 0.52;
+      a.tube(
+        [
+          [x, -6, zz],
+          [x * 1.27, -10, zz],
+          [x * 1.35, -length - 6, zz - 1],
+        ],
+        [0.17, 0.21, 0.09],
+        bronze,
+        4,
+      );
+      a.oval([x * 1.35, -length - 6, zz - 1], [0.61, 1.12, 0.68], i % 2 ? gold : ruby, undefined, 6);
+    }
+  }
+  a.oval([0, 4.9, 20.35], [1.45, 3.1, 1.02], bronze);
+  a.oval([0, 4.9, 21.1], [0.83, 1.92, 0.67], ruby);
   return a;
 }
 
@@ -213,6 +291,63 @@ export function stole() {
     }
   }
   a.oval([0, -13, 19.1], [2, 2, 1.5], mail);
+  // Ragged layered ermine and long hackles interrupt the hard shoulder
+  // line. Avoid a regular ring of spikes when the saint leans forward.
+  const rng = randomSequence(813);
+  const ivory: Pigment = [0x857667, 0.13, 0.83];
+  const umber: Pigment = [0x352b26, 0.11, 0.91];
+  const slate: Pigment = [0x17171b, 0.04, 0.79];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 147; i++) {
+      const u = rng(),
+        layer = rng(),
+        k = rng();
+      const x = side * (10 + u * 12.4),
+        y = 2 + layer * 5 + 2 * rng();
+      const z = -15 + 23 * k,
+        reach = 5 + 8 * layer + 10 * rng();
+      const raised = 8 * layer + 2 * rng();
+      const paint = rng() < 0.065 ? ivory : rng() < 0.27 ? umber : slate;
+      a.tube(
+        [
+          [x, y, z],
+          [x * 1.19, y + 4 + raised * 0.37, z - 2],
+          [x + side * reach * 0.6, y + raised + 2, z - 7],
+          [x + side * reach, y + raised + 2 - layer * 5 - k * 7, z - reach * 0.72],
+        ],
+        [2.8, 2.15, 1.2, 0.045],
+        paint,
+        4,
+      );
+    }
+    for (let i = 0; i < 18; i++) {
+      const v = i / 17,
+        sign = side;
+      const ox = sign * (15 + 5 * v);
+      const z = 9 - 11 * v;
+      const len = rng() * 12 + 8;
+      a.tube(
+        [
+          [ox, 3, z],
+          [ox + 3.5 * sign, 5, z + 2],
+          [ox + sign * 7, 3.9, z + 2],
+          [ox + sign * (6 + rng() * 6), -len, z - len * 0.23],
+        ],
+        [1, 2.05, 1.4, 0.02],
+        i % 6 === 0 ? ivory : umber,
+        4,
+        7,
+      );
+    }
+    // Cloak brooch with a scalloped aureole.
+    const x = side * 15.9;
+    a.oval([x, 1, 17.65], [2.41, 2.41, 0.89], bronze);
+    a.oval([x, 1, 18.16], [1.22, 1.74, 0.89], ember);
+    for (let i = 0; i < 13; i++) {
+      const t = (tau * i) / 13;
+      a.oval([x + 2.58 * Math.cos(t), 1 + 2.58 * Math.sin(t), 17.8], [0.51, 0.51, 0.42], gold, undefined, 5);
+    }
+  }
   return a;
 }
 

@@ -8,6 +8,8 @@ import {
   ShaderMaterial,
   Vector3,
   Matrix4,
+  Uniform,
+  type Texture,
   type Camera,
   type Scene,
 } from "three";
@@ -33,18 +35,74 @@ const vertexShader = `
 const fragmentShader = `
   varying vec4 shade;
   varying vec3 uvType;
+  uniform sampler2D field;
+  uniform float clock;
+  float thread(float d,float width,float pixel) {
+    return 1.-smoothstep(width,width+pixel,abs(d));
+  }
+  // A repeated pointed arch encloses a second, counter-rotating tracery.
+  // The only moving boundary on the ground is the time until impact.
+  float rose(vec2 p, float d, float t) {
+    float px=clamp(fwidth(d)*.76,.002,.029);
+    float a=atan(p.y,p.x);
+    float n=fract(a*1.90985932+.087*clock)-.5;
+    float cusp=.82-.32*pow(abs(n)*2.,1.69);
+    float r=abs(d-cusp);
+    float petals=thread(r,.002,px*1.73)+thread(r-.03,.001,px)*.41;
+    float wheel=abs(fract(3.81971863*a-.048*clock)-.5);
+    float outer=thread(d-1.,.008,px)+thread(d-.952,.001,px)*.53;
+    float teeth=thread(d-.899,.023,px)*thread(wheel-.16,.022,.038);
+    float inner=thread(d-.439,.003,px)+thread(d-.397,.002,px);
+    float spark=thread(length(vec2(d-.746,n*1.26))-.044,.004,px);
+    float timer=thread(d-max(t,.002),.008,px);
+    float ground=texture2D(field,p*1.4).r;
+    float base=.078+.13*t+.1*smoothstep(.61,.84,d);
+    float design=outer+teeth+.68*inner+.68*petals+spark+.18*thread(d-.972,.043,px);
+    return (base+.8*design)*(1.-smoothstep(.99,1.05,d))*(.39+ground)+timer*(.7+.3*t);
+  }
   void main(){
     vec2 p=uvType.xy;
     float a=shade.a;
     float d=length(p);
-    if (uvType.z>.5) {
+    float kind=uvType.z;
+    vec3 c=shade.rgb;
+    if (kind>.5) {
       float k=max(0.,1.-d);
-      if (uvType.z<1.5) a*=k*k*k;
-      else if (uvType.z<2.5) a*=k*k*exp(-84.*abs(p.x*p.y));
-      else if (uvType.z<3.5) a*=1.-smoothstep(.62,1.,d);
-      else a*=pow(1.-abs(p.y),2.);
+      if (kind<1.5) a*=k*k*k;
+      else if (kind<2.5) a*=k*k*exp(-84.*abs(p.x*p.y));
+      else if (kind<3.5) a*=1.-smoothstep(.62,1.,d);
+      else if (kind<4.5) a*=pow(max(0.,1.-abs(p.y)),2.);
+      else if (kind<5.5) {
+        // The foil is parameterized by distance from the hilt and the age
+        // of each endpoint, independent of the presentation frame rate.
+        vec2 s=vec2(p.x,p.y);
+        float n=texture2D(field,vec2(s.x*1.68,s.y*.73)).r;
+        float mist=texture2D(field,vec2(s.x*3.67,s.y*.38)).r;
+        float edge=smoothstep(.78,.99,s.x);
+        float cut=smoothstep(.96,1.,s.x);
+        float g=sin(186.*s.x+3.7*n+2.*s.y);
+        float silk=smoothstep(.29,.91,s.x)*(.05+.34*mist*mist+.091*g);
+        a*=max(0.,(silk+.29*edge+.79*cut)*s.y*s.y*(.43+n*1.51));
+        c=mix(c,vec3(1.,.91,.83),.59*cut);
+      } else if (kind<6.5) {
+        a*=rose(p,d,(kind-6.)*2.5);
+      } else if (kind<7.5) {
+        // Bent filaments moving along the crest of an expanding ground wave.
+        vec2 q=p*vec2(4.,.57)-vec2(clock*.09,clock*1.14);
+        float m=texture2D(field,q*.45).r;
+        float n=texture2D(field,q+vec2(1.6*m,-clock*.41)).r;
+        float h=1.-smoothstep(.16,.96,p.y+.32-m*.76);
+        float f=smoothstep(.19,.69,m*.45+n*.55);
+        a*=h*h*f*f*(.16+.96*(1.-p.y));
+        c=mix(c,vec3(1.,.79,.36),f*(1.-p.y)*.8);
+      } else {
+        vec2 q=vec2(p.x*1.34,p.y*.64-clock*1.13);
+        float n=texture2D(field,q*.83).r;
+        float ash=texture2D(field,q+vec2(n,-clock*.46)).r;
+        a*=k*smoothstep(.09,.68,n*ash*1.74);
+      }
     }
-    gl_FragColor=vec4(pow(shade.rgb,vec3(2.2))*1.5,a);
+    gl_FragColor=vec4(pow(c,vec3(2.2))*1.55,a);
   }
 `;
 
@@ -63,7 +121,8 @@ export class Radiance {
   private marks = new Float32BufferAttribute(new Float32Array(capacity * 12), 3);
   private shift = new Float32BufferAttribute(new Float32Array(capacity * 8), 2);
   private readonly mesh;
-  constructor(scene: Scene) {
+  private readonly clock = new Uniform(0);
+  constructor(scene: Scene, field: Texture) {
     this.geom.setAttribute("position", this.positions.setUsage(DynamicDrawUsage));
     this.geom.setAttribute("ink", this.colors.setUsage(DynamicDrawUsage));
     this.geom.setAttribute("stamp", this.marks.setUsage(DynamicDrawUsage));
@@ -73,6 +132,7 @@ export class Radiance {
     this.geom.setIndex(indices);
     const material = new ShaderMaterial({
       transparent: true,
+      uniforms: { field: new Uniform(field), clock: this.clock },
       depthWrite: false,
       blending: AdditiveBlending,
       side: DoubleSide,
@@ -88,7 +148,8 @@ export class Radiance {
   }
 
   private view = new Matrix4();
-  clear(cam: Camera) {
+  clear(cam: Camera, time: number) {
+    this.clock.value = time;
     this.vertices = 0;
     cam.updateMatrixWorld();
     this.view.copy(cam.matrixWorldInverse);
@@ -129,12 +190,40 @@ export class Radiance {
     this.glow(p.x, p.y, p.z, r * 1.3, c, a * 0.33);
     this.glow(p.x, p.y, p.z, r * 0.18, silverLight, a);
   }
-  quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, ink: number, alpha: number, outer = alpha) {
+  ribbon(
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    d: Vector3,
+    color: number,
+    old: number,
+    fresh: number,
+    alpha: number,
+  ) {
     if (this.vertices >= capacity * 4) return;
-    this.point(a.x, a.y, a.z, -1, -1, ink, alpha, 0);
-    this.point(b.x, b.y, b.z, 1, -1, ink, outer, 0);
-    this.point(c.x, c.y, c.z, 1, 1, ink, outer, 0);
-    this.point(d.x, d.y, d.z, -1, 1, ink, alpha, 0);
+    this.point(a.x, a.y, a.z, 0, old, color, alpha, 5);
+    this.point(b.x, b.y, b.z, 1, old, color, alpha, 5);
+    this.point(c.x, c.y, c.z, 1, fresh, color, alpha, 5);
+    this.point(d.x, d.y, d.z, 0, fresh, color, alpha, 5);
+  }
+  wave(x: number, z: number, r: number, t: number) {
+    let c = 1,
+      s = 0;
+    const segments = 112;
+    for (let j = 0; j < segments; j++) {
+      if (this.vertices >= capacity * 4) return;
+      const a = (tau * (j + 1)) / segments;
+      const u = Math.cos(a),
+        v = Math.sin(a);
+      const height = 78 + 14 * Math.sin(t * 9);
+      const inner = r - 27;
+      this.point(x + c * r, 1, z + s * r, (j / segments) * 7, 0, emberLight, 1.41, 7);
+      this.point(x + u * r, 1, z + v * r, ((j + 1) / segments) * 7, 0, emberLight, 1.41, 7);
+      this.point(x + u * inner, height, z + v * inner, ((j + 1) / segments) * 7, 1, emberLight, 1.41, 7);
+      this.point(x + c * inner, height, z + s * inner, (j / segments) * 7, 1, emberLight, 1.41, 7);
+      c = u;
+      s = v;
+    }
   }
   line(a: Vector3, b: Vector3, w: number, c: number, alpha: number, end = w, soft = false) {
     if (this.vertices >= capacity * 4) return;
@@ -186,16 +275,22 @@ export class Radiance {
     }
   }
   seal(x: number, z: number, r: number, p: number, c: number, t: number) {
-    this.ring(x, 1.8, z, r, 2, c, 0.92);
-    this.ring(x, 1.4, z, r * clamp(p), 3, c, 0.85);
-    this.ring(x, 1.3, z, r * 0.85, 1.4, c, 0.47);
-    this.ring(x, 1.2, z, r * 0.46, r * 0.91, c, 0.12 + 0.22 * p);
+    if (this.vertices >= capacity * 4) return;
+    const radius = r * 1.08;
+    const kind = 6 + clamp(p) * 0.4;
+    for (const [dx, dz] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ]) {
+      this.point(x + radius * dx, 1.77, z + radius * dz, 1.08 * dx, 1.08 * dz, c, 0.97, kind);
+    }
     for (let i = 0; i < 12; i++) {
-      const a = (i * tau) / 12 + t;
-      this.ring(x, 1.8, z, r * 0.9, r * 0.15, c, 0.81, a, 0.093, 2);
+      const a = (i * tau) / 12 - t * 0.04555;
       const xx = x + Math.cos(a) * r,
         zz = z + Math.sin(a) * r;
-      this.glow(xx, 3, zz, 14, c, 0.56, 22 * p);
+      this.glow(xx, 3, zz, 19, c, 0.61, 9 + 43 * p, 8);
     }
   }
   flush() {
