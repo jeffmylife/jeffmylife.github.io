@@ -11,6 +11,7 @@ const { outputFiles } = await build({
     resolveDir: fileURLToPath(new URL("../../src/experiences/vespers/", import.meta.url)),
     contents: `
       export * from "./bindings";
+      export { Resolution, FrameQueue } from "./display";
       export * from "./replays";
       export { DuelCamera } from "./camera";
       export { PerspectiveCamera, Vector3 } from "three";
@@ -22,6 +23,8 @@ const { outputFiles } = await build({
 });
 const {
   bind,
+  Resolution,
+  FrameQueue,
   Presentation,
   Key: K,
   Action,
@@ -201,6 +204,64 @@ test("guard cancels a windup and a buffered roll waits for contact", () => {
     tick();
     if (i % 6 === 0) check();
   }
+});
+
+test("adaptive rendering keeps the display size fixed and only recovers after stable delivery", () => {
+  const auto = new Resolution();
+  const size = auto.size(1512, 945, 2, false);
+  assert.deepEqual(size, { width: 1837, height: 1148, compact: false });
+  auto.sample(0.045);
+  for (let n = 1; n < 32; n++) auto.sample(1 / 60);
+  assert.equal(auto.scale, 1);
+  for (let n = 0; n < 20; n++) auto.sample(1 / 30);
+  assert.equal(auto.scale, 0.65);
+  assert.deepEqual(auto.size(1512, 945, 2, false), size);
+  for (let n = 0; n < 191; n++) auto.sample(1 / 60);
+  assert.equal(auto.scale, 0.65);
+  assert.ok(auto.sample(1 / 60));
+  assert.ok(auto.scale > 0.65 && auto.scale < 1);
+
+  const fast = new Resolution("performance"),
+    quality = new Resolution("quality");
+  assert.ok(fast.size(1512, 945, 2, false).width < size.width);
+  assert.ok(quality.size(1512, 945, 2, false).width > size.width);
+  assert.ok(auto.size(390, 844, 3, true).compact);
+  for (let n = 0; n < 90; n++) quality.sample(1 / 30);
+  assert.equal(quality.scale, 1);
+});
+
+test("a full GPU queue never waits on the CPU or holds the screen indefinitely", () => {
+  const marks = new Set();
+  let busy = true;
+  const queue = new FrameQueue({
+    SYNC_GPU_COMMANDS_COMPLETE: 1,
+    TIMEOUT_EXPIRED: 2,
+    fenceSync() {
+      const mark = {};
+      marks.add(mark);
+      return mark;
+    },
+    clientWaitSync(mark, flags, timeout) {
+      assert.ok(marks.has(mark));
+      assert.equal(flags, 0);
+      assert.equal(timeout, 0);
+      return busy ? 2 : 3;
+    },
+    deleteSync(mark) {
+      assert.ok(marks.delete(mark));
+    },
+  });
+  for (let n = 0; n < 3; n++) {
+    assert.ok(queue.ready(0.016));
+    queue.submitted();
+  }
+  assert.equal(queue.ready(0.016), false);
+  assert.ok(queue.ready(0.1));
+  queue.submitted();
+  busy = false;
+  assert.ok(queue.ready(0.016));
+  queue.clear();
+  assert.equal(marks.size, 0);
 });
 
 test("display interpolation never touches the collision rig or delays the action state", () => {

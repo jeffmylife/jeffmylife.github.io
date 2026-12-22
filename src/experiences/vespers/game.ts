@@ -3,6 +3,7 @@ import { Action, bind, Cue, Move, Presentation, type Frame, type World } from ".
 import { AudioScene } from "./audio";
 import { Input, type Device, type MenuCommand } from "./input";
 import { Arena, loadTextures } from "./scene";
+import { Resolution, type Graphics } from "./display";
 import { clamp } from "./forge";
 import { entranceTicks, Replay, warmupTicks } from "./replays";
 
@@ -191,14 +192,12 @@ export class Game {
   private raf = 0;
   private clock = 0;
   private debt = 0;
+  private deferred = 0;
   private intro = 0;
   private entered = false;
   private replay: Replay | null = null;
   private practice = false;
-  private scale = 1;
-  private smoothWindows = 0;
-  private slow = 0;
-  private samples = 0;
+  private resolution = new Resolution();
   private active = false;
   private mode: "title" | "paused" | "playing" | "over" = "title";
   private lost = false;
@@ -259,39 +258,26 @@ export class Game {
     }
     this.raf = requestAnimationFrame(this.frame);
   }
+  setGraphics(graphics: Graphics) {
+    if (graphics === this.resolution.mode) return;
+    this.resolution = new Resolution(graphics);
+    this.resize();
+  }
   private resize() {
     const w = this.root.clientWidth,
       h = this.root.clientHeight;
     if (!w || !h || this.disposed) return;
     const mobile = this.input.device === "touch";
-    const ratio =
-      Math.min(window.devicePixelRatio || 1, 1.65, Math.sqrt((mobile ? 1150000 : 2110000) / (w * h))) *
-      this.scale;
-    this.arena.resize(Math.round(w * ratio), Math.round(h * ratio), this.scale < 0.83 || mobile);
+    const { width, height, compact } = this.resolution.size(w, h, window.devicePixelRatio, mobile);
+    this.arena.resize(width, height, compact);
+    this.arena.resolution(this.resolution.scale);
     if (this.mode === "paused" || this.mode === "over") this.draw(0);
-  }
-  private quality(dt: number) {
-    if (dt > 0.12 || dt <= 0) return;
-    this.slow += dt > 0.024 ? 1 : 0;
-    if (++this.samples < 32 && this.slow < 9) return;
-    const before = this.scale;
-    // Shed excess pixels during the entrance. Recover detail only after
-    // several uninterrupted windows to avoid reallocating on every strike.
-    this.smoothWindows = this.slow < 2 ? this.smoothWindows + 1 : 0;
-    if (this.slow > 5) this.scale = Math.max(0.56, this.scale - (this.slow > 8 ? 0.14 : 0.08));
-    else if (this.smoothWindows >= 11 && this.scale < 1) {
-      this.scale = Math.min(1, this.scale + 0.05);
-      this.smoothWindows = 0;
-    }
-    if (before !== this.scale) this.resize();
-    this.samples = this.slow = 0;
   }
   private frame = (now: number) => {
     if (this.disposed || this.lost) return;
     this.input.pollPad();
     if (this.active) {
       const elapsed = this.clock === 0 ? step : (now - this.clock) / 1000;
-      this.quality(elapsed);
       const dt = clamp(elapsed, 0, 0.1);
       this.clock = now;
       this.debt += dt;
@@ -302,7 +288,14 @@ export class Game {
       }
       const s = this.world.frame;
       this.audio.frame(s);
-      this.draw(dt);
+      this.deferred += dt;
+      // Simulation and audio keep advancing while the GPU catches up.
+      if (this.arena.frames.ready(this.deferred)) {
+        if (this.resolution.sample(this.deferred)) this.arena.resolution(this.resolution.scale);
+        this.draw(Math.min(0.1, this.deferred));
+        this.arena.frames.submitted();
+        this.deferred = 0;
+      }
       if (s.result && s.ended > 1.52) {
         this.stop();
         this.mode = "over";
@@ -371,9 +364,10 @@ export class Game {
   }
   private stop() {
     this.active = false;
+    this.arena.frames.clear();
     this.input.clear();
     this.audio.set(false);
-    this.clock = this.debt = 0;
+    this.clock = this.debt = this.deferred = 0;
   }
   start(mage: boolean, watch = false) {
     this.input.clear();
@@ -393,7 +387,7 @@ export class Game {
     this.root.dataset.entrance = String(this.intro > 0);
     this.mode = "playing";
     this.active = true;
-    this.clock = this.debt = 0;
+    this.clock = this.debt = this.deferred = 0;
     this.draw(0);
     this.arena.renderer.domElement.focus({ preventScroll: true });
   }
@@ -444,6 +438,8 @@ export async function openGame(root: HTMLElement, events: Events, signal: AbortS
   const canvas = root.querySelector("canvas")!;
   const arena = new Arena(canvas, art);
   try {
+    await arena.prepare();
+    signal.throwIfAborted();
     return new Game(root, world, arena, events);
   } catch (error) {
     arena.dispose();

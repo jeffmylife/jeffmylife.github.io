@@ -214,21 +214,12 @@ function rim() {
   ] as const) {
     a.ring([0, 0, 0], r, h, ink, [Math.PI / 2, 0, 0], 160);
   }
-  const random = randomSequence(543);
-  for (let i = 0; i < 322; i++) {
-    const t = (i * tau) / 322,
-      r = 963 + random() * 100;
-    const h = random() ** 4 * 28 + 1.5;
-    a.block(
-      [Math.sin(t) * r, 0, Math.cos(t) * r],
-      [9 + random() * 21, h, 9 + random() * 53],
-      random() < 0.5 ? stone : basalt,
-      [random() * 0.5, t, random() * 0.46],
-    );
-    if (i % 2 === 0)
-      a.block([Math.sin(t) * 957, 0.72, Math.cos(t) * 957], [2, 1.2, i % 8 === 0 ? 28 : 12], lip, [0, t, 0]);
-    if (i % 23 === 0)
-      a.block([Math.sin(t) * 1019, 0.58, Math.cos(t) * 1019], [104, 46, 72], stone, [0, t, 0.032]);
+  // Minute marks and sunbursts of a weathered brass dial.
+  for (let i = 0; i < 192; i++) {
+    const t = (i * tau) / 192;
+    const reach = i % 16 === 0 ? 44 : i % 4 === 0 ? 21 : 9;
+    const r = 944 + reach / 2;
+    a.block([Math.sin(t) * r, 0.36, Math.cos(t) * r], [i % 4 ? 1.4 : 2.8, 1.2, reach], bronze, [0, t, 0]);
   }
   return a;
 }
@@ -293,6 +284,7 @@ type Assets = Awaited<ReturnType<typeof loadTextures>>;
 // triangle projects onto its most nearly parallel masonry plane.
 function dressed(builder: Forge, surface: MeshStandardMaterial, scale = 1 / 280) {
   const g = builder.geometry().toNonIndexed();
+  g.computeVertexNormals();
   const p = g.attributes.position;
   const uv = new Float32Array(p.count * 2);
   const a = new Vector3(),
@@ -322,6 +314,7 @@ function dressed(builder: Forge, surface: MeshStandardMaterial, scale = 1 / 280)
 function detritus() {
   const a = new Forge();
   const random = randomSequence(18012);
+  const fracture = randomSequence(358);
   for (let i = 0; i < 760; i++) {
     const t = random() * tau;
     const edge = Math.pow(random(), 0.36);
@@ -329,11 +322,14 @@ function detritus() {
     const pile = 1 + Math.sin(t * 13) + Math.cos(t * 18);
     const size = (0.55 + random() ** 3 * 4.9) * (r > 855 ? 2.6 : 0.74);
     if (pile < -0.21 || (r < 760 && random() > 0.35)) continue;
-    a.block([Math.sin(t) * r, 0, Math.cos(t) * r], [1.5 * size, size, size * 1.84], basalt, [
-      random() * 0.8,
-      t + random() * 3.4,
-      random() * 2.4,
-    ]);
+    const at: P = [Math.sin(t) * r, 0, Math.cos(t) * r];
+    if (size > 3.5) a.rubble(at, [size * 1.52, size, size * 1.89], t + random() * 3.4, basalt, fracture);
+    else
+      a.block(at, [size * 1.5, size, size * 1.84], basalt, [
+        random() * 0.8,
+        t + random() * 3.4,
+        random() * 2.4,
+      ]);
   }
   return a;
 }
@@ -341,6 +337,14 @@ function detritus() {
 function remnants() {
   const a = new Forge(),
     random = randomSequence(7737);
+  const fracture = randomSequence(543);
+  for (let i = 0; i < 96; i++) {
+    if (i % 8 === 3 || fracture() < 0.17) continue;
+    const t = (i * tau) / 96;
+    const r = 1008 + fracture() * 9;
+    const height = 5 + 13 * fracture() ** 3;
+    a.rubble([Math.sin(t) * r, -1, Math.cos(t) * r], [62, height, 34 + fracture() * 9], t, wet, fracture);
+  }
   // Broken levels of an ambulatory, with entire bays open to the drop.
   for (let i = 0; i < 80; i++) {
     const t = (i * tau) / 80,
@@ -349,11 +353,13 @@ function remnants() {
     for (let j = 0; j < h; j += 19) {
       const shift = t + random() * 0.014;
       const radius = 1048 + random() * 11;
-      a.block([Math.sin(shift) * radius, j, Math.cos(shift) * radius], [81, 21, 48], wet, [
-        random() * 0.12,
+      a.rubble(
+        [Math.sin(shift) * radius, j * 0.82, Math.cos(shift) * radius],
+        [82, 21, 48],
         shift,
-        random() * 0.14,
-      ]);
+        wet,
+        fracture,
+      );
     }
   }
   return a;
@@ -382,7 +388,15 @@ export class Cathedral {
     });
     // Micro-detail and distant stone are below a pixel in the rough
     // reflection. Layer 1 is visible only to the main camera.
-    for (const near of [rim().mesh(mat, false), dressed(detritus(), surface), dressed(remnants(), surface)]) {
+    const curb = surface.clone();
+    curb.color.setHex(0x595f68);
+    curb.roughness = 0.52;
+    curb.metalness = 0.17;
+    for (const near of [
+      rim().mesh(mat, false),
+      dressed(detritus(), curb, 1 / 170),
+      dressed(remnants(), curb, 1 / 210),
+    ]) {
       near.layers.set(1);
       scene.add(near);
     }

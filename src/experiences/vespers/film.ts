@@ -33,6 +33,7 @@ const sampleShader = `
   uniform sampler2D field;
   uniform vec2 stepSize;
   uniform bool scatter;
+  uniform vec2 area;
   uniform sampler2D depthMap;
   uniform vec2 clips;
   void main() {
@@ -44,11 +45,12 @@ const sampleShader = `
       light+=texture2D(field,vUv+stepSize*3.2308)*.0705;
       light+=texture2D(field,vUv-stepSize*3.2308)*.0705;
     } else {
-      vec2 o=stepSize*.5;
-      vec3 col=.25*(texture2D(field,vUv+o).rgb+texture2D(field,vUv-o).rgb+
-        texture2D(field,vUv+o*vec2(1.,-1.)).rgb+texture2D(field,vUv-o*vec2(1.,-1.)).rgb);
+      vec2 o=stepSize*.5*area;
+      vec2 uv=clamp(vUv*area,stepSize,area-stepSize);
+      vec3 col=.25*(texture2D(field,uv+o).rgb+texture2D(field,uv-o).rgb+
+        texture2D(field,uv+o*vec2(1.,-1.)).rgb+texture2D(field,uv-o*vec2(1.,-1.)).rgb);
       float y=dot(col,vec3(.2126,.7152,.0722));
-      float z=texture2D(depthMap,vUv).r;
+      float z=texture2D(depthMap,uv).r;
       float farMask=smoothstep(clips.y-.0007,clips.y,z);
       float knee=smoothstep(.28,1.12,y);
       light=vec4(min(col,vec3(6.))*knee,farMask*smoothstep(.089,.98,y));
@@ -93,6 +95,7 @@ const printShader = `
   uniform sampler2D depthMap;
   uniform vec2 clips;
   uniform mat4 reprojection;
+  uniform vec2 area;
   uniform float shutter;
   uniform float grit;
   uniform float flare;
@@ -110,6 +113,13 @@ const printShader = `
     vec3 ne=texture2D(field,uv+offset*vec2(1.,-1.)).rgb;
     vec3 sw=texture2D(field,uv+offset*vec2(-1.,1.)).rgb;
     vec3 se=texture2D(field,uv+offset).rgb;
+    if(area.x < .80) {
+      // Upsampling already softens the image. Recover a little local
+      // contrast on nearby armour while retaining the soft horizon.
+      vec3 delta=center-.25*(nw+ne+sw+se);
+      vec3 limit=center*.28+.01;
+      return center+clamp(delta,-limit,limit)*(.13-.49*background);
+    }
     vec4 y=vec4(dot(nw,luma),dot(ne,luma),dot(sw,luma),dot(se,luma));
     vec4 e=y/(y+vec4(.21));
     vec2 tangent=vec2((e.x+e.y)-(e.z+e.w),(e.y+e.w)-(e.x+e.z));
@@ -121,12 +131,14 @@ const printShader = `
     if(shutter>.0&&background>.04){
       // Reproject only distant surfaces during an orbit. No prior colour
       // buffer is blended, so neither moving weapon can leave a ghost.
-      vec4 prev=reprojection*vec4(uv*2.-1.,depth*2.-1.,1.);
-      vec2 v=(prev.xy/max(.1,prev.w)*.5+.5-uv)*shutter;
+      vec4 prev=reprojection*vec4(vUv*2.-1.,depth*2.-1.,1.);
+      vec2 v=(prev.xy/max(.1,prev.w)*.5+.5-vUv)*shutter*area;
       float len=length(v);
       float motion=background*smoothstep(.00056,.0046,len);
       v*=min(1.,.010/max(.0001,len));
       if(motion>.03){
+        vec2 bound=max(vec2(0.),min(uv,area-uv)-pixel)*2.;
+        v=clamp(v,-bound,bound);
         vec3 blur=texture2D(field,uv-v*.45).rgb+texture2D(field,uv+v*.45).rgb;
         blur+=texture2D(field,uv-v*.1667).rgb+texture2D(field,uv+v*.1667).rgb;
         center=mix(center,blur*.25,.72*motion);
@@ -137,9 +149,11 @@ const printShader = `
   void main() {
     vec2 p=vUv*2.-1.;
     float side=dot(p,p);
-    float z=texture2D(depthMap,vUv).r;
+    vec2 gutter=1.8/vec2(textureSize(field,0));
+    vec2 uv=clamp(vUv*area,gutter,area-gutter);
+    float z=texture2D(depthMap,uv).r;
     float background=smoothstep(clips.x,clips.y,z);
-    vec3 c=edgeFilter(vUv,z,background);
+    vec3 c=edgeFilter(uv,z,background);
     vec3 b=texture2D(bloom,vUv).rgb;
     vec4 air=texture2D(veil,vUv);
     float light=dot(c,vec3(.2126,.7152,.0722));
@@ -177,6 +191,7 @@ export class Film {
   private readonly transform = new Matrix4();
   private readonly direction = new Vector4();
   private readonly clips = new Uniform(new Vector2());
+  private readonly area = new Uniform(new Vector2(1, 1));
   private initialized = false;
   private readonly filter;
   private readonly print;
@@ -195,6 +210,7 @@ export class Film {
         scatter: new Uniform(false),
         depthMap: new Uniform(this.main.depthTexture),
         clips: this.clips,
+        area: this.area,
       },
       vertexShader,
       fragmentShader: sampleShader,
@@ -221,6 +237,7 @@ export class Film {
         veil: new Uniform(this.veil.texture),
         depthMap: new Uniform(this.main.depthTexture),
         clips: this.clips,
+        area: this.area,
         reprojection: new Uniform(this.transform),
         shutter: new Uniform(0),
         grit: new Uniform(0),
@@ -237,12 +254,35 @@ export class Film {
     this.screen.frustumCulled = false;
     this.scene.add(this.screen);
   }
+  async prepare(scene: Scene, camera: PerspectiveCamera) {
+    // Compile for the actual HDR target, including materials on the far
+    // side of the arena that are outside the opening camera's frustum.
+    this.renderer.setRenderTarget(this.main);
+    try {
+      await this.renderer.compileAsync(scene, camera);
+      // The first draw also resolves attributes and uploads textures.
+      // The target stays at its initial 2 x 2 size until the game opens.
+      this.renderer.render(scene, camera);
+    } finally {
+      this.renderer.setRenderTarget(null);
+    }
+  }
   resize(w: number, h: number) {
     this.main.setSize(w, h);
     this.low.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     this.blur.setSize(this.low.width, this.low.height);
     this.veil.setSize(Math.ceil(w / 8), Math.ceil(h / 8));
     this.initialized = false;
+  }
+  // The expensive scene pass writes a subregion of a persistent HDR
+  // target. Its depth and colour are sampled together. Bloom and tone
+  // mapping then cover the full display without reallocating GPU storage.
+  resolution(scale: number) {
+    const { width, height, viewport } = this.main;
+    const w = Math.max(1, Math.round(width * scale)),
+      h = Math.max(1, Math.round(height * scale));
+    viewport.set(0, 0, w, h);
+    this.area.value.set(w / width, h / height);
   }
   draw(scene: Scene, camera: PerspectiveCamera, s: Frame, flash: number, dt: number) {
     const r = this.renderer;

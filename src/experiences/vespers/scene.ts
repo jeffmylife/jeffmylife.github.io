@@ -18,8 +18,10 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
+import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import { Action, Spell, type World } from "./bindings";
 import { DuelCamera } from "./camera";
+import { FrameQueue } from "./display";
 import { Figure } from "./figure";
 import { loadFigures, scenePoint } from "./rig";
 import { clamp } from "./forge";
@@ -45,6 +47,7 @@ export async function loadTextures() {
     loader.loadAsync("/vespers/brocade.webp"),
     loader.loadAsync("/vespers/rose.webp"),
     loader.loadAsync("/vespers/rime.webp"),
+    MeshoptSimplifier.ready,
   ]);
   north.colorSpace = south.colorSpace = stone.colorSpace = SRGBColorSpace;
   stone.anisotropy = 8;
@@ -70,6 +73,9 @@ export class Arena {
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(56, 16 / 9, 3, 18000);
   readonly renderer;
+  readonly frames;
+  private compactShadows = false;
+  private economical = false;
   readonly boss;
   private knight;
   private mage;
@@ -100,6 +106,7 @@ export class Arena {
       throw new Error(
         "WebGL 2 is unavailable. Enable hardware acceleration or open the game in another browser.",
       );
+    this.frames = new FrameQueue(context);
     const renderer = (this.renderer = new WebGLRenderer({
       canvas,
       context,
@@ -110,6 +117,7 @@ export class Arena {
     renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = PCFShadowMap;
 
     const scene = this.scene,
@@ -120,7 +128,7 @@ export class Arena {
     this.rim.position.set(-1140, 553, 520);
     sun.position.set(645, 919, -1440);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1536, 1536);
+    sun.shadow.mapSize.set(1280, 1280);
     Object.assign(sun.shadow.camera, {
       left: -1150,
       right: 1150,
@@ -158,18 +166,28 @@ export class Arena {
     this.film = new Film(renderer);
     this.fogBank = new Mist(scene, field);
     scene.add(this.boss.root, this.knight.root, this.mage.root);
+    for (const figure of [this.boss, this.knight, this.mage]) this.terrace.reflect(figure.root);
   }
 
+  prepare() {
+    // Warm the side behind the player as well. The reverse view includes
+    // the stained glass first seen when dodging Ilyr's charge.
+    this.camera.position.set(0, 200, -600);
+    this.camera.lookAt(0, 200, 0);
+    return this.film.prepare(this.scene, this.camera);
+  }
   reset() {
     this.terrace.reset();
     this.rain.reset();
     this.framing.reset();
   }
   resize(width: number, height: number, cheap = false) {
-    this.renderer.setSize(width, height, false);
+    const canvas = this.renderer.domElement;
+    if (canvas.width !== width || canvas.height !== height) this.renderer.setSize(width, height, false);
+    this.economical = cheap;
     this.film.resize(width, height);
     this.terrace.resize(width, height, cheap);
-    const shadowSize = cheap ? 768 : 1536;
+    const shadowSize = cheap ? 768 : 1280;
     if (this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
       this.sun.shadow.map?.dispose();
@@ -177,6 +195,11 @@ export class Arena {
     }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+  }
+  resolution(scale: number) {
+    this.film.resolution(scale);
+    this.terrace.resolution(scale);
+    this.compactShadows = this.economical || scale < 0.8;
   }
   render(w: World, dt: number, touch = false, intro = 0, steady = false) {
     this.elapsed += dt;
@@ -220,10 +243,15 @@ export class Arena {
     this.cathedral.update(this.camera, t, w);
     this.fx.draw(w, this.camera, this.boss, this.cathedral.fires, dt);
     this.fogBank.update(t, sky);
+    // Draw one shadow map. Under load the puddle pass supplies its
+    // lighter silhouettes. The player's camera always gets the full mesh.
+    this.renderer.shadowMap.needsUpdate = this.compactShadows;
     this.terrace.draw(this.renderer, this.scene, this.camera, w, t, dt, lightning);
+    this.renderer.shadowMap.needsUpdate = !this.compactShadows;
     this.film.draw(this.scene, this.camera, s, steady ? 0 : this.fx.flash, steady ? 0 : dt);
   }
   dispose() {
+    this.frames.clear();
     const used = new Set<Texture>(this.textures);
     this.scene.traverse((node) => {
       if (!(node instanceof Mesh)) return;

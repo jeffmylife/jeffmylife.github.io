@@ -175,6 +175,37 @@ export class Forge {
   block(center: P, size: P, paint: Pigment, rotation?: P) {
     return this.add(new BoxGeometry(), paint, center, size, rotation);
   }
+  // Clipped corners and sloping fractures on the upper edge of a stone.
+  // Build the exposed faces only. These pieces are set into the ground.
+  rubble(center: P, size: P, yaw: number, paint: Pigment, random: () => number) {
+    const start = this.xyz.length / 3;
+    const [x, y, z] = center;
+    const [w, h, d] = size;
+    const sin = Math.sin(yaw),
+      cos = Math.cos(yaw);
+    for (let j = 0; j < 8; j++) {
+      const a = ((j + 0.5) * Math.PI) / 4;
+      const u = Math.sin(a),
+        v = Math.cos(a);
+      const px = (Math.abs(u) > 0.6 ? Math.sign(u) : u * (0.57 + 1.66 * random())) * w * 0.5;
+      const pz = (Math.abs(v) > 0.6 ? Math.sign(v) : v * (0.57 + 1.66 * random())) * d * 0.5;
+      const dx = px * cos + pz * sin,
+        dz = pz * cos - px * sin;
+      const inset = 0.71 + random() * 0.26;
+      this.point(x + dx, y - h * 0.57, z + dz, paint);
+      this.point(x + dx, y + h * (0.08 + 0.31 * random()), z + dz, paint);
+      this.point(x + dx * inset, y + h * (0.46 + 0.14 * random()), z + dz * inset, paint);
+    }
+    const cap = start + 24;
+    this.point(x, y + h * 0.58, z, paint);
+    for (let j = 0; j < 8; j++) {
+      const a = start + j * 3,
+        b = start + ((j + 1) % 8) * 3;
+      for (let k = 0; k < 2; k++) this.faces.push(a + k, b + k, b + k + 1, a + k, b + k + 1, a + k + 1);
+      this.faces.push(cap, a + 2, b + 2);
+    }
+    return this;
+  }
   ring(center: P, r: number, thick: number, paint: Pigment, rotation?: P, n = 24) {
     return this.add(new TorusGeometry(r, thick, 5, n), paint, center, [1, 1, 1], rotation);
   }

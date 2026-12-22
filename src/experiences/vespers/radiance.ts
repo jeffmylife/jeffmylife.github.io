@@ -24,9 +24,11 @@ const vertexShader = `
   attribute vec2 shift;
   varying vec4 shade;
   varying vec3 uvType;
+  varying vec2 ground;
   void main(){
     shade=ink;
     uvType=stamp;
+    ground=position.xz;
     vec4 view=modelViewMatrix*vec4(position,1.);
     view.xy+=shift;
     gl_Position=projectionMatrix*view;
@@ -35,6 +37,7 @@ const vertexShader = `
 const fragmentShader = `
   varying vec4 shade;
   varying vec3 uvType;
+  varying vec2 ground;
   uniform sampler2D field;
   uniform float clock;
   float thread(float d,float width,float pixel) {
@@ -85,7 +88,7 @@ const fragmentShader = `
         a*=max(0.,(silk+.29*edge+.79*cut)*s.y*s.y*(.43+n*1.51));
         c=mix(c,vec3(1.,.91,.83),.59*cut);
       } else if (kind<6.5) {
-        a*=rose(p,d,(kind-6.)*2.5);
+        a*=rose(p,d,(kind-6.)*2.5)*(1.-smoothstep(1030.,1047.,length(ground)));
       } else if (kind<7.5) {
         // Bent filaments moving along the crest of an expanding ground wave.
         vec2 q=p*vec2(4.,.57)-vec2(clock*.09,clock*1.14);
@@ -95,11 +98,14 @@ const fragmentShader = `
         float f=smoothstep(.19,.69,m*.45+n*.55);
         a*=h*h*f*f*(.16+.96*(1.-p.y));
         c=mix(c,vec3(1.,.79,.36),f*(1.-p.y)*.8);
-      } else {
+      } else if (kind<8.5) {
         vec2 q=vec2(p.x*1.34,p.y*.64-clock*1.13);
         float n=texture2D(field,q*.83).r;
         float ash=texture2D(field,q+vec2(n,-clock*.46)).r;
         a*=k*smoothstep(.09,.68,n*ash*1.74);
+      } else {
+        float rough=texture2D(field,ground*.0057).r;
+        a*=k*k*(.31+1.21*rough)*(1.-smoothstep(986.,1048.,length(ground)));
       }
     }
     gl_FragColor=vec4(pow(c,vec3(2.2))*1.55,a);
@@ -184,6 +190,15 @@ export class Radiance {
     this.point(x, y, z, 1, -1, c, a, kind, r, -h);
     this.point(x, y, z, 1, 1, c, a, kind, r, h);
     this.point(x, y, z, -1, 1, c, a, kind, -r, h);
+  }
+  // Reflected spell light lies on the paving. A screen-facing flare
+  // at foot height would be sliced in half at grazing angles.
+  spill(x: number, z: number, r: number, c: number, a: number) {
+    if (a <= 0.001 || this.vertices >= capacity * 4) return;
+    this.point(x - r, 0.85, z - r, -1, -1, c, a, 9);
+    this.point(x + r, 0.85, z - r, 1, -1, c, a, 9);
+    this.point(x + r, 0.85, z + r, 1, 1, c, a, 9);
+    this.point(x - r, 0.85, z + r, -1, 1, c, a, 9);
   }
   star(p: Vector3, r: number, c: number, a: number) {
     this.glow(p.x, p.y, p.z, r * 1.28, c, a, r * 0.8, 2);

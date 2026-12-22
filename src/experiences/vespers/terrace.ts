@@ -1,5 +1,8 @@
 import {
+  BufferAttribute,
+  BufferGeometry,
   CircleGeometry,
+  type Group,
   DataTexture,
   HalfFloatType,
   LinearFilter,
@@ -13,6 +16,7 @@ import {
   Uniform,
   UniformsLib,
   UniformsUtils,
+  Vector2,
   Vector3,
   Vector4,
   WebGLRenderTarget,
@@ -20,6 +24,7 @@ import {
   type Texture,
   type WebGLRenderer,
 } from "three";
+import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import { Cue, type Body, type Point, type World } from "./bindings";
 import { clamp, randomSequence } from "./forge";
 
@@ -97,6 +102,7 @@ const fragmentShader = /* glsl */ `
   varying vec2 stoneUv;
   varying vec3 world;
   uniform sampler2D mirrorMap;
+  uniform vec2 area;
   uniform sampler2D stone;
   uniform sampler2D detail;
   uniform sampler2D puddles;
@@ -171,8 +177,8 @@ const fragmentShader = /* glsl */ `
     float grazing=1.-max(0.,dot(N,V));
     float fresnel=.105+.89*grazing*grazing*grazing*grazing;
     vec2 dev=n*vec2(.143,.202)+wind*vec2(.006,.009);
-    mirrorUV=clamp(mirrorUV+dev,.003,.997);
-    vec2 blur=vec2(.00072,.012)*(1.-wet*.78);
+    mirrorUV=clamp(mirrorUV+dev,vec2(.004,.017),vec2(.996,.983))*area;
+    vec2 blur=vec2(.00072,.012)*(1.-wet*.78)*area;
     vec3 reflected=texture2D(mirrorMap,mirrorUV).rgb*.5;
     reflected+=.25*(texture2D(mirrorMap,mirrorUV+blur).rgb+texture2D(mirrorMap,mirrorUV-blur).rgb);
     col+=reflected*(.13+wet*.87)*fresnel*(.84+.21*shadow);
@@ -200,7 +206,9 @@ const plane = new Plane(),
 export class Terrace {
   readonly floor;
   private readonly lens = new PerspectiveCamera();
+  private readonly reflections: { mesh: Mesh; full: BufferGeometry; mirror: BufferGeometry }[] = [];
   private readonly reflected = new Uniform(new Matrix4());
+  private readonly area = new Uniform(new Vector2(1, 1));
   private readonly contacts = Array.from({ length: 6 }, () => new Vector4());
   private readonly rings = Array.from({ length: 8 }, () => new Vector4(0, 0, 2, 0));
   private readonly image;
@@ -222,6 +230,7 @@ export class Terrace {
           ...UniformsUtils.clone(UniformsLib.lights),
           mirrorMatrix: this.reflected,
           mirrorMap: new Uniform(this.image.texture),
+          area: this.area,
           stone: new Uniform(stone),
           detail: new Uniform(detail),
           puddles: new Uniform(field),
@@ -241,9 +250,48 @@ export class Terrace {
     this.floor.receiveShadow = true;
     scene.add(this.floor);
   }
+  // Puddles only resolve a few dozen pixels per actor. Build a second
+  // index buffer for those silhouettes at load time. Reuse the original
+  // vertices, UVs and joint weights so the two poses stay in lockstep.
+  reflect(root: Group) {
+    root.traverse((mesh) => {
+      if (!(mesh instanceof Mesh) || !mesh.layers.test(this.lens.layers)) return;
+      const full: BufferGeometry = mesh.geometry;
+      const index = full.index;
+      if (!index || index.count < 4500) return;
+      const p = full.getAttribute("position");
+      const xyz = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        xyz[i * 3] = p.getX(i);
+        xyz[i * 3 + 1] = p.getY(i);
+        xyz[i * 3 + 2] = p.getZ(i);
+      }
+      const triangles = Math.ceil((index.count / 3) * 0.18);
+      const [reduced] = MeshoptSimplifier.simplify(
+        new Uint32Array(index.array),
+        xyz,
+        3,
+        3 * triangles,
+        0.009,
+        ["Permissive", "Prune"],
+      );
+      if (!reduced.length || reduced.length >= index.count) return;
+      const mirror = new BufferGeometry();
+      for (const [name, attribute] of Object.entries(full.attributes)) mirror.setAttribute(name, attribute);
+      mirror.setIndex(new BufferAttribute(p.count <= 65535 ? new Uint16Array(reduced) : reduced, 1));
+      this.reflections.push({ mesh, full, mirror });
+    });
+  }
   resize(width: number, height: number, cheap: boolean) {
     const scale = Math.min(cheap ? 0.29 : 0.44, (cheap ? 352 : 664) / Math.max(width, height));
     this.image.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+  }
+  resolution(scale: number) {
+    const { width, height, viewport } = this.image;
+    const w = Math.max(1, Math.round(width * scale)),
+      h = Math.max(1, Math.round(height * scale));
+    viewport.set(0, 0, w, h);
+    this.area.value.set(w / width, h / height);
   }
   reset() {
     for (const ring of this.rings) ring.z = 2;
@@ -322,16 +370,19 @@ export class Terrace {
     e[10] = clip.z + 1;
     e[14] = clip.w;
     mirror.projectionMatrixInverse.copy(projection).invert();
-    // Shadow maps are reused. Only the reflection pass omits the paving.
-    const update = renderer.shadowMap.autoUpdate;
-    renderer.shadowMap.autoUpdate = false;
+    // Only the reflection pass omits the paving.
     this.floor.visible = false;
-    renderer.setRenderTarget(this.image);
-    renderer.render(scene, mirror);
-    this.floor.visible = true;
-    renderer.shadowMap.autoUpdate = update;
+    for (const part of this.reflections) part.mesh.geometry = part.mirror;
+    try {
+      renderer.setRenderTarget(this.image);
+      renderer.render(scene, mirror);
+    } finally {
+      for (const part of this.reflections) part.mesh.geometry = part.full;
+      this.floor.visible = true;
+    }
   }
   dispose() {
+    for (const part of this.reflections) part.mirror.dispose();
     this.image.dispose();
   }
 }

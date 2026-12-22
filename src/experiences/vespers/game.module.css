@@ -434,6 +434,35 @@
   gap: 1rem;
   margin-top: 1.6cqh;
 }
+.graphics {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin-top: clamp(26px, 5.3cqh, 58px);
+  border-block: 1px solid var(--ash-fine);
+  padding-block: 3px;
+}
+.graphics > span {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  font: 600 0.63rem/1.1 var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: var(--accent);
+}
+.game .graphics button {
+  min-height: 36px;
+  font: 500 0.82rem/1.2 var(--font-sans);
+  padding: 0 clamp(11px, 2cqw, 24px);
+  color: var(--muted);
+}
+.game .graphics button:is(:hover, [aria-pressed="true"]) {
+  color: var(--accent-soft);
+}
+.game .graphics button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 -1px var(--accent);
+}
 .game .close {
   position: absolute;
   top: 0;

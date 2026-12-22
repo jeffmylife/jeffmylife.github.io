@@ -7,6 +7,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { bindings, Glyph, Hud, Ornament } from "./Hud";
 import type { Device, MenuCommand } from "./input";
 import type { Game, Outcome } from "./game";
+import type { Graphics } from "./display";
 import css from "./game.module.css";
 
 type Screen = "title" | "playing" | "paused" | "over" | "failed";
@@ -89,6 +90,7 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
   const [error, setError] = useState("");
   const [device, setDevice] = useState<Device>("keys");
   const [muted, setMuted] = useState(false);
+  const [graphics, setGraphics] = useState<Graphics>("auto");
   const [attempt, setAttempt] = useState(0);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [full, setFull] = useState(false);
@@ -120,6 +122,13 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
       localStorage.setItem("vespers.quiet", muted ? "no" : "yes");
     } catch {}
     setMuted(!muted);
+  }
+  function renderMode(mode: Graphics) {
+    game.current?.setGraphics(mode);
+    setGraphics(mode);
+    try {
+      localStorage.setItem("vespers.graphics", mode);
+    } catch {}
   }
   function expand() {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -236,9 +245,14 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
         }
         game.current = battle;
         let quiet = false;
+        let mode: Graphics = "auto";
         try {
           quiet = localStorage.getItem("vespers.quiet") === "yes";
+          const saved = localStorage.getItem("vespers.graphics");
+          if (saved === "quality" || saved === "performance") mode = saved;
         } catch {}
+        battle.setGraphics(mode);
+        setGraphics(mode);
         battle.mute(quiet);
         setMuted(quiet);
         setExpandable(!!document.fullscreenEnabled && !!root.requestFullscreen);
@@ -409,6 +423,16 @@ export default function AshenVespers({ fullViewport = false }: { fullViewport?: 
                 Change path
               </Button>
             </div>
+            {screen === "paused" && (
+              <div className={css.graphics} role="group" aria-label="Graphics">
+                <span>Graphics</span>
+                {(["performance", "auto", "quality"] as const).map((mode) => (
+                  <Button key={mode} aria-pressed={graphics === mode} onClick={() => renderMode(mode)}>
+                    {mode === "performance" ? "Performance" : mode === "quality" ? "Quality" : "Auto"}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

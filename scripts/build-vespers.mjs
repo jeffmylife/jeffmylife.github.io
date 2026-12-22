@@ -73,6 +73,7 @@ const result = await build({
 const output = (ext) => result.outputFiles.find((file) => file.path.endsWith(ext)).text;
 const credits = ["react", "react-dom", "three", "lucide-react", "@base-ui/react"]
   .map((name) => name + "\n" + read("node_modules/" + name + "/LICENSE"))
+  .concat("meshoptimizer\n" + read("node_modules/meshoptimizer/LICENSE.md"))
   .join("\n");
 const tokens = read("src/app/globals.css").match(/\[data-ashen\]\s*\{[^}]+\}/)?.[0];
 if (!tokens) throw Error("Could not find game palette");

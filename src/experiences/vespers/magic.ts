@@ -203,7 +203,7 @@ function projectiles(g: Radiance, w: World) {
       }
       if (k === Spell.reflected) g.star(center, 101, brassLight, 1.12);
       else if (ice) g.star(center, 71, coldLight, 0.68);
-      g.glow(x, 3, z, 132, color, 0.56, 32);
+      g.spill(x, z, 96 + y * 0.32, color, 0.64 * clamp(1 - y / 370));
     }
   }
 }
@@ -326,7 +326,8 @@ export class Magic {
       else if (kind === Cue.slam || kind === Cue.spear) {
         const r = kind === Cue.spear ? 65 : 111 * fx.amount;
         g.ring(p.x, 3, p.z, r * (0.9 + 0.7 * k), 6 * a + 1, bloodLight, a);
-        g.glow(p.x, 21, p.z, r * 2.1, emberLight, a, 151);
+        g.spill(p.x, p.z, r * 1.9, emberLight, 0.86 * a);
+        g.glow(p.x, 41, p.z, r * 1.6, emberLight, 0.55 * a, 89);
         for (let j = 0; j < 16; j++) {
           const u = j * 5.1;
           here.set(p.x, 3, p.z);
@@ -586,7 +587,7 @@ export class Magic {
       g.glow(x, y + 20, z, 181 * dim, emberLight, 0.57 * f, 188 * dim);
       g.glow(x, y + 27 * dim, z, 64 * dim, brassLight, 0.82 * f, 94 * dim);
       g.glow(x, y + 61 * dim, z, 56 * dim, emberLight, 1.61 * f, 94 * dim, 8);
-      g.glow(x, 4, z, 178, emberLight, 0.42 * f, 44);
+      g.spill(x, z, 164, emberLight, 0.42 * f);
       for (let j = 0; j < 23; j++) {
         const u = (motes[j * 7 + 2] + t * (0.9 + motes[j * 7]) + 0.73 * i) % 1;
         const xx = x + 28 * (motes[j * 7 + 3] - 0.5) + 16 * u * u + Math.sin(i + j + u * 6) * 6;

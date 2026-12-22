@@ -10,7 +10,7 @@ import {
   Vector3,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { MeshoptDecoder } from "meshoptimizer/decoder";
 import type { Body, Point } from "./bindings";
 import type { Role } from "./armour";
 import { clamp } from "./forge";
