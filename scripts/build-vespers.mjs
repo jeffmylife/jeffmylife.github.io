@@ -91,7 +91,8 @@ const html = `<!doctype html>
 <script>${output(".js").replace(/<\/script/gi, "<\\/script")}</script>
 <!-- ${credits.replaceAll("--", "- -")} -->
 </body></html>`;
-mkdirSync(join(root, "out"), { recursive: true });
-const file = resolve(root, "out/ashen-vespers.html");
+const directory = process.argv.includes("--public") ? "public" : "out";
+mkdirSync(join(root, directory), { recursive: true });
+const file = resolve(root, directory, "ashen-vespers.html");
 writeFileSync(file, html);
 console.log(file, "(" + (Buffer.byteLength(html) / 1048576).toFixed(2) + " MiB)");

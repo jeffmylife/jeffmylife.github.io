@@ -378,7 +378,9 @@ pub const Player = struct {
         const gap = p.pos.sub(w.boss.pos).flat();
         if (gap.length() < 112 and p.action != .roll and w.boss.pos.y > -62 and !w.boss.passing()) {
             const away = if (gap.length() < 0.1) p.face.mul(-1) else gap.unit();
-            p.pos = w.boss.pos.add(away.mul(112)).at(p.pos.y).inside(m.radius);
+            // Ease out of a crossing roll/charge instead of jumping the entire
+            // overlap in one tick. Ordinary walking still stops at contact.
+            p.pos = p.pos.add(away.mul(@min(112 - gap.length(), 9))).inside(m.radius);
         }
         p.pose(w);
         p.collision(w);

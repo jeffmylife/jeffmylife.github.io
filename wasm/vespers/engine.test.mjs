@@ -24,6 +24,14 @@ function fight(magic = false, seed = 1123) {
   function tick(mask = 0, x = 0, y = 0) {
     wasm.tick(mask, x, y);
     wasm.snapshot();
+    // A one-frame snap at the end of a parried sweep used to fling the
+    // bells past the camera. Check every tick, including hitstop and falls.
+    const b = world.bells;
+    for (let i = 0; i < b.length; i += 3) {
+      if (i % 39 === 0) continue;
+      const link = Math.hypot(b[i] - b[i - 3], b[i + 1] - b[i - 2], b[i + 2] - b[i - 1]);
+      assert.ok(link <= 6 + 2.1 * Math.floor(i / 39) + 0.001, "stretched bell link");
+    }
     const count = wasm.consume();
     assert.ok(count * 5 <= events.length);
     for (let n = 0; n < count; n++) cues.push(events[n * 5]);
@@ -42,6 +50,21 @@ function fight(magic = false, seed = 1123) {
     for (const value of [s.hp, s.mana, s.stamina]) assert.ok(value >= 0 && value <= 100);
     assert.ok(s.bossHP >= 0 && s.bossHP <= s.maxHP);
     assert.ok(Math.hypot(s.x, s.z) <= 938.001);
+    for (const [cloth, length] of [
+      [world.cloak, 115],
+      [world.mantle, 335],
+    ]) {
+      const row = 17 * 3;
+      for (let i = row; i < cloth.length; i += 3) {
+        const j = i - row;
+        const warp = Math.hypot(
+          cloth[i] - cloth[j],
+          cloth[i + 1] - cloth[j + 1],
+          cloth[i + 2] - cloth[j + 2],
+        );
+        assert.ok(warp <= (1.056 * length) / 12, "overstretched cloak");
+      }
+    }
   }
   return { world, s, wasm, tick, advance, check, cues };
 }
@@ -102,7 +125,7 @@ test("the same charge can be parried, blocked, evaded, or healed afterward", () 
     const { advance, tick, s, cues } = fight();
     advance(245);
     assert.equal(s.move, Move.procession);
-    while (s.elapsed < s.wind - 0.04) tick(defense === "block" ? K.special : 0);
+    for (let i = 0; i < 120 && s.elapsed < s.wind - 0.04; i++) tick(defense === "block" ? K.special : 0);
     advance(23, defense === "none" ? 0 : defense === "dodge" ? K.dash : K.special);
     if (defense === "none") {
       assert.equal(s.hp, 69);
@@ -128,6 +151,17 @@ test("the same charge can be parried, blocked, evaded, or healed afterward", () 
       assert.ok(cues.includes(Cue.perfect));
     }
   }
+});
+
+test("the charge stops where it is parried and recoils without finishing its travel", () => {
+  const { s, advance, tick } = fight();
+  advance(293);
+  for (let i = 0; i < 15 && !s.deflects; i++) tick(K.special);
+  assert.equal(s.deflects, 1);
+  const z = s.bz;
+  advance(18);
+  assert.ok(s.bz < z && s.bz > z - 20);
+  assert.ok(s.hp === 100 && s.counter > 0);
 });
 
 test("frost lance chills on contact, storm consumes the chill for a shatter", () => {
@@ -159,6 +193,7 @@ for (const [path, recording] of [
     for (let i = 0; i < recording.ticks; i++) {
       held = inputs.get(i) ?? held;
       tick(held);
+      assert.ok(s.speed < 2300, "unexpected discontinuity in boss movement");
       if (i % 120 === 0) check();
     }
     assert.equal(s.result, 1);

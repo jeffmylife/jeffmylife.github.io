@@ -4,6 +4,15 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   typedRoutes: true,
+  headers: () => [
+    {
+      source: "/ashen-vespers.html",
+      headers: [
+        { key: "Content-Disposition", value: 'attachment; filename="ashen-vespers.html"' },
+        { key: "X-Robots-Tag", value: "noindex" },
+      ],
+    },
+  ],
   images: {
     unoptimized: true,
   },

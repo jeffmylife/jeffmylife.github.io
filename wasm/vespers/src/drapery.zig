@@ -75,6 +75,19 @@ pub const Mantle = struct {
                 }
             }
         }
+        // A bias or collision correction can stretch a previously solved
+        // warp spring. Finish from the fixed collar outward, limiting tensile
+        // strain and removing the correction from the Verlet velocity.
+        for (cols..Count) |i| {
+            const a = self.pos[i - cols];
+            const p = self.pos[i];
+            const delta = p.sub(a);
+            const limit = height * 1.055;
+            if (delta.dot(delta) > limit * limit) {
+                self.pos[i] = a.add(delta.limited(limit));
+                self.last[i] = self.last[i].add(self.pos[i].sub(p));
+            }
+        }
     }
 };
 
@@ -85,6 +98,10 @@ pub const Chain = struct {
     ready: bool = false,
 
     pub fn step(self: *Chain, anchor: Vec, spacing: f32, time: f32, kick: Vec, face: Vec) void {
+        // A blow can move a shoulder several links in a tick. Transport the
+        // excess anchor displacement without injecting it as free momentum.
+        const travel = if (self.ready) anchor.sub(self.pos[0]) else Vec{};
+        const carry = travel.sub(travel.limited(spacing));
         self.pos[0] = anchor;
         for (1..links) |i| {
             if (!self.ready) {
@@ -92,9 +109,9 @@ pub const Chain = struct {
                 self.last[i] = self.pos[i];
             }
             const p = self.pos[i];
-            const vel = p.sub(self.last[i]).mul(0.989);
-            self.last[i] = p;
-            self.pos[i] = p.add(vel).add(m.v(@sin(time * 3.6) * 0.017, 0.112, 0.005)).add(kick);
+            const vel = p.sub(self.last[i]).mul(0.989).limited(spacing * 1.65);
+            self.last[i] = p.add(carry);
+            self.pos[i] = self.last[i].add(vel).add(m.v(@sin(time * 3.6) * 0.017, 0.112, 0.005)).add(kick);
         }
         self.ready = true;
         for (0..7) |_| {
@@ -105,6 +122,14 @@ pub const Chain = struct {
                 if (dz < -4) p.* = p.add(face.mul(-4 - dz));
                 p.y = @min(p.y, -12);
             }
+        }
+        // Links can swivel or fold, but the solver must never create slack by
+        // stretching the metal. Project in order so later corrections cannot
+        // lengthen any of the links closer to the shoulder.
+        for (1..links) |i| {
+            const prev = self.pos[i - 1];
+            const offset = self.pos[i].sub(prev);
+            self.pos[i] = prev.add(offset.limited(spacing));
         }
     }
 };

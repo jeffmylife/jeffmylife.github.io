@@ -1,6 +1,6 @@
 # Ashen Vespers
 
-[Play on the web](https://jeffreylemoine.com/play/vespers) or open the standalone HTML in a WebGL 2 browser. The fight takes place on a circular terrace. Movement is relative to Ilyr, and the camera stays locked on him. The opening camera move is skippable and the duel clock waits for it.
+[Play on the web](https://jeffreylemoine.com/play/vespers) or [download the standalone HTML](https://jeffreylemoine.com/ashen-vespers.html) and open it in a WebGL 2 browser. The fight takes place on a circular terrace. Movement is relative to Ilyr, and the camera stays locked on him. The opening camera move is skippable and the duel clock waits for it.
 
 ## Controls
 
@@ -32,7 +32,7 @@ pnpm check
 pnpm vespers:standalone
 ```
 
-The last command writes `out/ashen-vespers.html`. It embeds the same game, Wasm module, meshes and textures, uses local system fonts, and omits the Lab navigation link. The file works offline from disk. Keep this generated copy out of Git.
+The last command writes `out/ashen-vespers.html`. It embeds the same game, Wasm module, meshes and textures, uses local system fonts, and omits the Lab navigation link. The file works offline from disk. Production builds also generate a downloadable copy under `public`. Both generated files are ignored by Git.
 
 The tests load the shipped binary and the same memory bindings as the browser. Two recorded input streams in `replays.mjs` complete the encounter without changing game state. Each replay begins with the short 24-tick cloth warmup used for retries. When tuning timings, check both paths again before refreshing those recordings.
 

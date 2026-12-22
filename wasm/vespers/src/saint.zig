@@ -53,6 +53,8 @@ pub const Saint = struct {
     active: bool = false,
     release: bool = false,
     landed: bool = false,
+    deflected_at: f32 = -1,
+    previous_pose: rig.Skeleton = .{},
     fall: f32 = 0,
     feet: rig.Feet = .{},
     body: rig.Skeleton = .{},
@@ -91,6 +93,8 @@ pub const Saint = struct {
         b.release = false;
         b.contacted = false;
         b.landed = false;
+        b.deflected_at = -1;
+        if (next == .stagger or next == .ascend) b.previous_pose = b.body;
         b.active = false;
         b.vel = .{};
         b.target = w.player.pos.flat();
@@ -190,7 +194,12 @@ pub const Saint = struct {
             if (b.action != .stagger) {
                 b.active = false;
                 b.landed = true;
-                b.clock = timing(b.action).wind + timing(b.action).strike;
+                // A parry stops the step at contact. Retain the fraction of the
+                // arc actually reached when entering the recovery window.
+                const stroke = timing(b.action);
+                b.deflected_at = m.sat((b.clock - stroke.wind) / stroke.strike);
+                b.clock = stroke.wind + stroke.strike;
+                b.vel = .{};
                 b.impulse = b.face.mul(-215);
             }
         }
@@ -264,7 +273,7 @@ pub const Saint = struct {
                     b.target = b.pos.add(b.face.mul(m.clamp(delta.dot(b.face) + step, 72, limit))).inside(m.radius - 33);
                 }
             }
-            if (a >= 0 and a <= t.strike + 0.025) {
+            if (a >= 0 and a <= t.strike + 0.025 and b.deflected_at < 0) {
                 switch (move) {
                     .vault => {
                         b.pos = b.origin.lerp(b.target, m.ease(u));
@@ -306,7 +315,10 @@ pub const Saint = struct {
         const f = b.face;
         const t = timing(b.action);
         const wind = m.ease(b.clock / @max(dt, t.wind));
-        const u = m.sat((b.clock - t.wind) / @max(dt, t.strike));
+        const u = if (b.deflected_at >= 0)
+            m.sat(b.deflected_at - 0.215 * m.ease((b.clock - t.wind - t.strike) / 0.19))
+        else
+            m.sat((b.clock - t.wind) / @max(dt, t.strike));
         const rest = m.ease(((b.clock - t.wind - t.strike) / @max(dt, t.recover) - 0.27) / 0.73);
         const hold = wind * (1 - rest);
         const breath = @sin(b.time * 2.2);
@@ -404,10 +416,23 @@ pub const Saint = struct {
         s.neck = s.hip.local(f, 0, -@cos(lean) * (107 + 3.5 * breath), @sin(lean) * 107);
         s.head = s.neck.local(f, 0, -31 + lean * 9, 21 + lean * 23);
         s.nod = 0.05 * breath + gaze + lean * 0.24 - b.recoil * 0.19;
-        s.legs(&b.feet, b.pos, b.vel, true, b.fall);
-        const grip = s.neck.local(f, x, y, z);
+        var grip = s.neck.local(f, x, y, z);
         const dir = f.yaw(yaw);
         s.edge = m.axis(pitch + m.pi * 0.5, dir).mul(@cos(bank)).add(dir.right().mul(@sin(bank)));
-        s.arms(grip.at(@min(-42, grip.y)), m.axis(pitch, dir), 274, 32, true);
+        var shaft = m.axis(pitch, dir);
+        if ((b.action == .stagger or b.action == .ascend) and b.clock < 0.18) {
+            const t0 = m.ease(b.clock / 0.18);
+            const old = &b.previous_pose;
+            s.hip = old.hip.lerp(s.hip, t0);
+            s.neck = old.neck.lerp(s.neck, t0);
+            s.head = old.head.lerp(s.head, t0);
+            s.nod = m.mix(old.nod, s.nod, t0);
+            s.chest = old.chest.lerp(s.chest, t0).unit();
+            grip = old.grip.lerp(grip, t0);
+            shaft = old.tip.sub(old.grip).unit().lerp(shaft, t0).unit();
+            s.edge = old.edge.lerp(s.edge, t0).unit();
+        }
+        s.legs(&b.feet, b.pos, b.vel, true, b.fall);
+        s.arms(grip.at(@min(-42, grip.y)), shaft, 274, 32, true);
     }
 };
