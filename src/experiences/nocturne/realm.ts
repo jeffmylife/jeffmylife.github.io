@@ -30,7 +30,8 @@ import { gardens } from "./gardens";
 import { relics } from "./relics";
 import { flight } from "./flight";
 import { weather } from "./weather";
-import { heavens } from "./surfaces";
+import { heavens } from "./sky";
+import { Clouds } from "./clouds";
 import { causeway } from "./causeway";
 import { cathedral } from "./choir";
 import { Lens } from "./lens";
@@ -43,6 +44,7 @@ export class Realm {
   readonly field;
   readonly workshop;
   readonly lighting;
+  readonly clouds;
   readonly detail;
   readonly lens;
   cheap = false;
@@ -80,7 +82,8 @@ export class Realm {
     scene.environment = this.probe;
     scene.environmentIntensity = 0.76;
     const light = (this.lighting = new Lighting(art, type));
-    heavens(scene, art, light);
+    this.clouds = new Clouds(renderer, light, type);
+    heavens(scene, this.clouds, light);
     this.camera.layers.enable(1);
     const sun = new DirectionalLight(0xe0eaff, 3.85),
       rim = new DirectionalLight(0xffb27a, 1.82);
@@ -118,6 +121,7 @@ export class Realm {
   resize(width: number, height: number, aspect = width / height) {
     this.renderer.setSize(width, height, false);
     this.lens.resize(width, height);
+    this.clouds.resize(width, height, this.cheap);
     this.camera.aspect = aspect;
     this.camera.fov = aspect < 1 ? 71 : aspect < 1.42 ? 63 : 57;
     this.camera.updateProjectionMatrix();
@@ -164,6 +168,7 @@ export class Realm {
     boss.root.visible = visible;
     for (const step of w.updates) step(t);
     for (const r of w.ranges) r.mesh.visible = (x - r.x) ** 2 + (z - r.z) ** 2 < r.max * r.max;
+    this.clouds.draw(renderer, camera);
     if (mirror) {
       this.detail.reflect(x, z, this.cheap);
       renderer.setRenderTarget(lighting.reflections);
@@ -189,6 +194,7 @@ export class Realm {
       if (node instanceof InstancedMesh) node.dispose();
     });
     used.forEach((t) => t.dispose());
+    this.clouds.dispose();
     this.lens.dispose();
     this.lighting.dispose();
     this.renderer.dispose();

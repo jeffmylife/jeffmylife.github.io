@@ -1,7 +1,10 @@
+import { cloudLight } from "./clouds";
+
 // Integrate in world space against the same moon shadow and light maps
 // used for the stone. Only a small texture is marched. Geometry depth
 // terminates each ray, so pillars can cut through the moving haze.
 export const scattering = /*glsl*/ `
+  ${cloudLight}
   varying vec2 st;
   uniform sampler2D depth,noise,shadowDepth,irradiance;
   uniform mat4 inverseClip, cameraWorld, sunProjection;
@@ -28,7 +31,7 @@ export const scattering = /*glsl*/ `
       float d=(float(j)+dither)*stepSize;
       vec3 p=origin+ray*d;
       vec3 shadow=(sunProjection*vec4(p,1.)).xyz*.5+.5;
-      float sunlit=step(shadow.z-.0001,textureLod(shadowDepth,shadow.xy,0.).r);
+      float sunlit=step(shadow.z-.0001,textureLod(shadowDepth,shadow.xy,0.).r)*(.41+1.91*cloudsAbove(p));
       vec2 uv=p.xz*.041+vec2(p.y*.008-.012*hour,.016*p.y+.0031*hour);
       float cloud=textureLod(noise,uv,.75).r;
       float wisps=textureLod(noise,uv*2.72+vec2(-.003*hour,.038*p.y),1.).r;

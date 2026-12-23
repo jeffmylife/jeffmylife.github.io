@@ -134,8 +134,16 @@ export class Game {
       h = this.canvas.clientHeight;
     if (!w || !h || this.dead) return;
     const small = matchMedia("(pointer: coarse)").matches;
+    // Keep headroom for the outdoor volume and the reflected view on
+    // Retina displays. High detail still takes the full pixel budget.
     const budget =
-      this.quality === "smooth" ? 920000 : this.quality === "detail" ? 2860000 : small ? 873000 : 1560000;
+      this.quality === "smooth"
+        ? 920_000
+        : this.quality === "detail"
+          ? 2_860_000
+          : small
+            ? 873_000
+            : 1_380_000;
     const density = Math.min(window.devicePixelRatio || 1, Math.sqrt(budget / (w * h)), 1.8) * this.scale;
     this.realm.cheap = this.quality === "smooth" || this.scale < 0.87 || small;
     this.realm.resize(Math.max(1, Math.round(w * density)), Math.max(1, Math.round(h * density)), w / h);

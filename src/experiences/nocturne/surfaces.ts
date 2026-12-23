@@ -1,15 +1,6 @@
-import {
-  BackSide,
-  DoubleSide,
-  Mesh,
-  ShaderMaterial,
-  SphereGeometry,
-  Uniform,
-  type Scene,
-  type Texture,
-} from "three";
-import type { Art } from "./art";
-import { mirrorLayer, type Lighting } from "./lighting";
+import { DoubleSide, ShaderMaterial, Uniform, type Texture } from "three";
+import { cloudLight } from "./clouds";
+import type { Lighting } from "./lighting";
 
 // Linear-light colours stay in the HDR target until the final lens pass.
 export const air = /*glsl*/ `
@@ -66,6 +57,7 @@ const masonryVertex = /*glsl*/ `
 
 const masonryFragment = /*glsl*/ `
   ${air}
+  ${cloudLight}
   varying vec3 p,n,albedo,metal;
   varying vec2 paper;
   uniform sampler2D brick, paving, relief, stone, shadowDepth, irradiance, reflection;
@@ -170,7 +162,7 @@ const masonryFragment = /*glsl*/ `
                p.z<-31.?3.2:p.x<-19.?-.96:p.x>18.?1.6:0.;
     float up=p.y-height;
     float ao=mix(baked.a,1.,smoothstep(.12,2.3,up));
-    float visibleSun=shade(p,N);
+    float visibleSun=shade(p,N)*(.48+1.47*cloudsAbove(p));
     float facing=clamp(dot(N,V),0.,1.);
     vec3 H=normalize(sun+V);
     float fresnel=pow(1.-facing,3.);
@@ -299,79 +291,4 @@ export function painting(
       }
     `,
   });
-}
-
-export function heavens(scene: Scene, art: Art, lighting: Lighting) {
-  const sky = new Mesh(
-    new SphereGeometry(1, 42, 22),
-    new ShaderMaterial({
-      side: BackSide,
-      depthWrite: false,
-      uniforms: { ...lighting.uniforms, north: new Uniform(art.north), south: new Uniform(art.south) },
-      vertexShader: /*glsl*/ `
-      varying vec3 ray;
-      void main(){
-        ray=position;
-        vec4 v=projectionMatrix*vec4(mat3(viewMatrix)*ray,1.);
-        gl_Position=v.xyww;
-      }
-    `,
-      fragmentShader: /*glsl*/ `
-      ${air}
-      varying vec3 ray;
-      uniform sampler2D north,south;
-      float stars(vec3 dir,float density){
-        vec3 p=dir*density, cell=floor(p);
-        float k=fract(dot(fract(cell*vec3(.31219,.72833,.31947)),vec3(132.39,83.21,48.31)));
-        vec3 center=.5+.37*sin(vec3(23.,52.,188.)*k);
-        vec3 s=fract(p)-center;
-        return (1.-smoothstep(.0,.015,dot(s,s)))*step(.72,k)*k;
-      }
-      void main(){
-        vec3 dir=normalize(ray);
-        float a=atan(dir.x,-dir.z)+.134;
-        a-=6.2831853*floor((a+3.14159265)*.159154943);
-        float b=a-sign(a)*3.14159265;
-        float h=asin(clamp(dir.y,-1.,1.));
-        vec2 uv=vec2(.5+.294*a,.352+h*.924);
-        vec2 back=vec2(.5+.294*b,.46+h*.91);
-        vec3 c=mix(texture2D(north,uv).rgb,texture2D(south,back).rgb,smoothstep(1.46,1.66,abs(a)));
-        float l=y709(c);
-        c=mix(c,vec3(l),.33)*vec3(.51,.644,.882);
-        float burn=mood.y;
-        c=mix(c,vec3(1.45,.226,.103)*l+vec3(1.5,.71,.19)*l*l,burn*.94);
-        c+=c*l*.51;
-        c*=1.-smoothstep(.44,.69,h);
-        c+=vec3(.002,.005,.012);
-        c=mix(c,skyColor()*.79,1.-smoothstep(-.16,.026,h));
-
-        // The suspended solar disc can be sighted from every exposed span.
-        vec3 axis=normalize(vec3(.464,.371,-1.));
-        float gap=length(dir-axis);
-        if(gap<.62){
-          float angle=atan(dir.y-axis.y,dir.x-axis.x);
-          float r=.081, d=gap-r;
-          float flare=sin(angle*13.+hour*.25)*cos(angle*24.-hour*.38);
-          vec3 hot=mix(vec3(1.13,.776,.482),vec3(1.47,.262,.075),burn);
-          c+=hot*(.52*exp(-max(d,0.)*(16.+3.*flare))+.064*exp(-max(d,0.)*5.));
-          c=mix(vec3(.002,.004,.008)+.033*c,c,smoothstep(-.00075,.00075,d));
-          c+=hot*(.79+.28*flare)*(1.36*exp(-abs(d)*315.)+4.8*exp(-abs(d)*920.));
-          c+=hot*pow(max(0.,cos(angle+2.15)),51.)*exp(-abs(d)*114.)*4.26;
-        }
-        float openSky=smoothstep(.22,.68,h)*smoothstep(.09,.34,gap);
-        vec2 vault=dir.xz/max(.1,dir.y+.07);
-        vec4 cloud=texture2D(noise,vault*.12+vec2(hour*.0013,0.));
-        float veil=.5+.5*sin(10.*dir.y+5.*cloud.r+hour*.086+dir.z);
-        vec3 curtain=mix(vec3(.016,.092,.131),vec3(.074,.255,.229),cloud.r)*pow(veil,3.);
-        c+=openSky*(curtain*(.115+1.23*mood.x)+silver*.025*cloud.r);
-        c+=vec3(.76,.91,1.)*openSky*(stars(dir,66.)+.42*stars(dir,104.));
-        gl_FragColor=vec4(c,1.);
-      }
-    `,
-    }),
-  );
-  sky.frustumCulled = false;
-  sky.layers.enable(mirrorLayer);
-  sky.renderOrder = 5;
-  scene.add(sky);
 }

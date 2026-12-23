@@ -13,43 +13,25 @@ export async function loadArt() {
     texture.anisotropy = repeat ? 4 : 2;
     return texture;
   }
-  const [
-    north,
-    south,
-    stone,
-    masonry,
-    relief,
-    brocade,
-    choir,
-    rose,
-    flagstones,
-    frieze,
-    lancet,
-    canticle,
-    orrery,
-    models,
-  ] = await Promise.all([
-    load("vespers/north"),
-    load("vespers/south"),
-    load("vespers/stone"),
-    load("vespers/masonry", true),
-    load("vespers/relief", true, true),
-    load("vespers/brocade"),
-    load("vespers/choir"),
-    load("vespers/rose"),
-    load("nocturne/flagstones", true),
-    load("nocturne/frieze"),
-    load("nocturne/lancet"),
-    load("nocturne/canticle"),
-    load("nocturne/orrery"),
-    loadFigures(true),
-    MeshoptSimplifier.ready,
-  ]);
+  const [stone, masonry, relief, brocade, choir, rose, flagstones, frieze, lancet, canticle, orrery, models] =
+    await Promise.all([
+      load("vespers/stone"),
+      load("vespers/masonry", true),
+      load("vespers/relief", true, true),
+      load("vespers/brocade"),
+      load("vespers/choir"),
+      load("vespers/rose"),
+      load("nocturne/flagstones", true),
+      load("nocturne/frieze"),
+      load("nocturne/lancet"),
+      load("nocturne/canticle"),
+      load("nocturne/orrery"),
+      loadFigures(true),
+      MeshoptSimplifier.ready,
+    ]);
   const noise = turbulence(),
     grain = weathering();
   return {
-    north,
-    south,
     stone,
     masonry,
     relief,

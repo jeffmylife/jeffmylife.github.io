@@ -1,7 +1,7 @@
 import { Mesh, MeshStandardMaterial, ShaderMaterial, Uniform, Vector3 } from "three";
 import { Forge, randomSequence, tau, type P } from "../vespers/forge";
 import { Workshop, pi, pitch, rock, slate, trim, sides, place } from "./workshop";
-import { air } from "./surfaces";
+import { cityHaze, skyline } from "./city";
 
 // Beyond the paths, parallax passes from the near broken aqueducts to
 // the ruined city, then to the much more distant skyline in the storm.
@@ -22,21 +22,29 @@ function city(w: Workshop) {
           varying vec2 tex;
           void main(){
             vec4 q=modelMatrix*vec4(position,1.);
-            p=q.xyz; n=normalize(mat3(modelMatrix)*normal);
+            p=q.xyz;
+            mat3 m=mat3(modelMatrix);
+            n=normalize(m*(normal/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
             tex=(mapping*vec3(uv,1.)).xy;
             gl_Position=projectionMatrix*viewMatrix*q;
           }
         `,
         fragmentShader: /*glsl*/ `
-          ${air}
+          ${cityHaze}
           varying vec3 p,n;
-          uniform sampler2D wall;
+          uniform sampler2D wall,brick,relief;
           varying vec2 tex;
           void main(){
             vec3 block=texture2D(wall,tex).rgb;
-            float l=max(0.,dot(n,sun));
-            vec3 albedo=vec3(.006,.009,.019)+block*silver*(.064+.27*l);
-            gl_FragColor=vec4(haze(albedo,p),1.);
+            vec3 normal=normalize(n);
+            vec2 uv=vec2(abs(normal.x)>abs(normal.z)?p.z:p.x,p.y)*.18;
+            float masonry=y709(texture2D(brick,uv).rgb);
+            vec2 bump=texture2D(relief,uv).rg-.5;
+            float l=max(0.,dot(normalize(normal+.91*vec3(bump,masonry)),sun));
+            float lit=cloudsAbove(p);
+            vec3 tint=mix(silver,vec3(1.,.45,.24),mood.y);
+            vec3 albedo=vec3(.002,.004,.008)+block*tint*(.038+(.073+.227*lit)*l)*(.27+4.31*masonry);
+            gl_FragColor=vec4(throughMist(albedo,p,lit),1.);
           }
         `,
       });
@@ -157,6 +165,7 @@ function fetters(w: Workshop) {
 }
 
 export function horizon(w: Workshop) {
+  skyline(w);
   city(w);
   viaducts(w);
   fetters(w);

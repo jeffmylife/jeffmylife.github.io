@@ -12,7 +12,10 @@ const title = nocturne ? "Nocturne · Ashen Vespers" : "Ashen Vespers";
 const outputName = nocturne ? "nocturne.html" : "ashen-vespers.html";
 const assets = readdirSync(join(root, "public/vespers"))
   .filter((name) => /\.(glb|webp)$/.test(name) && name !== "vespers.webp")
-  .filter((name) => !nocturne || !["evoker.glb", "pilgrim.glb", "rime.webp"].includes(name))
+  .filter(
+    (name) =>
+      !nocturne || !["evoker.glb", "pilgrim.glb", "rime.webp", "north.webp", "south.webp"].includes(name),
+  )
   .map((name) => "/vespers/" + name);
 if (nocturne) {
   const pictures = readdirSync(join(root, "public/nocturne"), { recursive: true });

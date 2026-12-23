@@ -4,7 +4,9 @@
 
 The eight places share one 3D scene. The title, free walk, guided walk and offline edition all use that scene. The [place menu thumbnails](../../public/nocturne/places) and [link preview](../../public/nocturne/cover.webp) are captures from the renderer.
 
-Ilyr, the sword, the two architectural scans, the brocade, the rose, the halo, the court paving and the storm come from [Ashen Vespers](../vespers/ART.md). That document lists the base mesh licenses, image sources, adaptations and generation prompts.
+Ilyr, the sword, the two architectural scans, the brocade, the rose, the halo and the court paving come from [Ashen Vespers](../vespers/ART.md). That document lists the base mesh licenses, image sources, adaptations and generation prompts.
+
+The [sky](../../src/experiences/nocturne/sky.ts) is procedural. The eclipse and stars provide fixed points of reference for the [clouds](../../src/experiences/nocturne/clouds.ts), the windblown lower layer and the aurora above the orchard. The [distant city](../../src/experiences/nocturne/city.ts) is generated as rings of spires, buttresses and arcades at different distances. Nocturne and its offline download no longer load the storm panoramas from the duel.
 
 The new bridges, catkins, candle banks, piers, robed figures, poppies, votive blades, hanging chains, ribs, masonry and window surrounds are assembled in [the scene builders](../../src/experiences/nocturne). The music and environmental sound are [synthesized in the browser](../../src/experiences/nocturne/sound.ts).
 
