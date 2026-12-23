@@ -3,25 +3,21 @@ import { bell } from "./places";
 import { climate, smooth } from "./lighting";
 import type { Walk } from "./walk";
 
-// A small chamber score. All voices share a stereo stone-room impulse,
-// but the rain, footsteps and resonating bell also have a dry path.
+// A small chamber score. The music, steps and bell share a stone-room
+// impulse. Weather comes and goes between phrases, leaving room for quiet.
 class Chamber {
   private readonly out;
   private readonly wet;
   private readonly room;
-  private readonly air;
-  private readonly wind;
-  private readonly ash;
   private readonly organ;
   private readonly choir;
   private readonly bass;
-  private readonly pond;
   private readonly random = randomSequence(101904);
-  private readonly noise;
+  private readonly impacts;
   private nextPhrase = 0;
   private nextBell = 0;
   private nextThunder = 10;
-  private nextDrop = 0;
+  private nextDrop = 2.7;
   private nextStep = 0;
   private phrase = 0;
   private nearby = false;
@@ -42,11 +38,18 @@ class Chamber {
     this.out = gain(0);
     this.out.connect(limiter);
     const impulse = c.createBuffer(2, Math.floor(c.sampleRate * 3.82), c.sampleRate);
-    this.noise = c.createBuffer(2, Math.floor(c.sampleRate * 3.79), c.sampleRate);
+    // Only footsteps and distant thunder use this buffer, always as short
+    // one-shots. Roll off the treble before shaping each individual impact.
+    this.impacts = c.createBuffer(2, Math.floor(c.sampleRate * 3.79), c.sampleRate);
+    const smoothing = 1 - Math.exp((-2 * Math.PI * 1600) / c.sampleRate);
     for (let k = 0; k < 2; k++) {
       const samples = impulse.getChannelData(k),
-        noise = this.noise.getChannelData(k);
-      for (let i = 0; i < noise.length; i++) noise[i] = this.random() * 2 - 1;
+        impact = this.impacts.getChannelData(k);
+      let low = 0;
+      for (let i = 0; i < impact.length; i++) {
+        low += smoothing * (this.random() * 2 - 1 - low);
+        impact[i] = low;
+      }
       for (let i = 580; i < samples.length; i++) {
         const fade = 1 - i / samples.length;
         samples[i] = (this.random() * 2 - 1) * fade * fade * fade;
@@ -57,24 +60,9 @@ class Chamber {
     this.wet = gain(0.66);
     this.room.connect(this.wet).connect(this.out);
 
-    const loop = (mode: BiquadFilterType, hz: number, q: number) => {
-      const voice = c.createBufferSource(),
-        tone = c.createBiquadFilter(),
-        g = gain(0);
-      tone.type = mode;
-      tone.frequency.value = hz;
-      tone.Q.value = q;
-      voice.buffer = this.noise;
-      voice.loop = true;
-      voice.connect(tone).connect(g).connect(this.out);
-      voice.start(c.currentTime, this.random() * 2.4);
-      return g.gain;
-    };
-    this.air = loop("highpass", 3100, 0.42);
-    this.wind = loop("lowpass", 437, -1);
-    this.ash = loop("bandpass", 1520, 0.37);
-    this.pond = loop("bandpass", 694, 0.91);
-    const pad = (notes: number[], level: number) => {
+    // The upper harmonics carry the chord on small speakers.
+    const pipes = c.createPeriodicWave(new Float32Array(6), [0, 1, 0.27, 0.16, 0.06, 0.035]);
+    const pad = (notes: number[], level: number, wave?: PeriodicWave) => {
       const g = gain(level);
       g.connect(this.room);
       g.connect(this.out);
@@ -85,6 +73,7 @@ class Chamber {
           vibrato = gain(0.14 + 0.094 * j);
         lfo.frequency.value = 0.066 + 0.017 * j;
         lfo.connect(vibrato).connect(osc.frequency);
+        if (wave) osc.setPeriodicWave(wave);
         osc.frequency.value = f;
         osc.connect(mix).connect(g);
         osc.start();
@@ -92,13 +81,14 @@ class Chamber {
       }
       return g.gain;
     };
-    this.organ = pad([73.416, 110, 146.83, 220, 293.66], 0.52);
-    this.bass = pad([48.999, 73.416, 98.07, 147.3], 0);
+    this.organ = pad([73.416, 110, 146.83, 220, 293.66], 0.52, pipes);
+    this.bass = pad([48.999, 73.416, 98.07, 147.3], 0, pipes);
     this.choir = pad([146.83, 220, 293.42, 294.18, 349.228, 440.8, 587.2], 0);
   }
 
   enable(on: boolean) {
-    this.out.gain.setTargetAtTime(on ? 0.76 : 0, this.c.currentTime, on ? 0.56 : 0.055);
+    // Fade below -100 dB before the context suspends, even mid-bell.
+    this.out.gain.setTargetAtTime(on ? 0.76 : 0, this.c.currentTime, on ? 0.56 : 0.03);
   }
   private note(
     hz: number,
@@ -111,8 +101,8 @@ class Chamber {
   ) {
     const c = this.c,
       osc = c.createOscillator(),
-      start = c.currentTime + delay;
-    osc.frequency.value = hz;
+      start = c.currentTime + 0.012 + delay;
+    osc.frequency.setValueAtTime(hz, start);
     if (drift) osc.frequency.linearRampToValueAtTime(hz + drift, start + duration);
     const gain = c.createGain(),
       panner = c.createStereoPanner();
@@ -120,9 +110,11 @@ class Chamber {
     osc.connect(gain).connect(panner);
     panner.connect(this.out);
     panner.connect(this.room);
+    gain.gain.value = 0;
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(strength, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.000013, start + duration);
+    gain.gain.linearRampToValueAtTime(0, start + duration + 0.01);
     osc.start(start);
     osc.stop(start + duration + 0.01);
   }
@@ -151,14 +143,18 @@ class Chamber {
       src = c.createBufferSource(),
       tone = c.createBiquadFilter(),
       vol = c.createGain();
-    src.buffer = this.noise;
+    src.buffer = this.impacts;
     tone.type = "lowpass";
     tone.frequency.value = hz;
     tone.Q.value = q;
-    const t = c.currentTime;
+    const t = c.currentTime + 0.012;
+    // The source and its envelope can round to adjacent samples. Start
+    // silent so the first sample never escapes at the default gain of 1.
+    vol.gain.value = 0;
     vol.gain.setValueAtTime(0, t);
     vol.gain.linearRampToValueAtTime(volume, t + sec * 0.088);
     vol.gain.exponentialRampToValueAtTime(0.0001, t + sec);
+    vol.gain.linearRampToValueAtTime(0, t + sec + 0.03);
     src.connect(tone).connect(vol);
     vol.connect(this.out);
     vol.connect(this.room);
@@ -173,23 +169,20 @@ class Chamber {
       t = c.currentTime;
     const dist = Math.hypot(bell.x - x, bell.z - z);
     const follow = (gain: AudioParam, value: number) => gain.setTargetAtTime(value, t, 0.62);
-    follow(this.wind, (0.329 + 0.089 * Math.sin(t * 0.287)) * (1 - 0.81 * church));
-    follow(this.air, 0.022 * (1 - 0.97 * church) * (1 - 0.74 * heat));
-    follow(this.ash, 0.076 * heat);
-    follow(this.pond, 0.119 * grove);
-    follow(this.organ, 0.68 + 0.19 * church + 0.14 * Math.sin(0.22 * t));
-    follow(this.bass, 0.11 + 0.86 * heat + 0.49 * choir);
-    follow(this.choir, 0.04 + 0.236 * grove + 0.61 * church + 0.33 * choir);
+    follow(this.organ, 0.55 + 0.16 * church + 0.14 * Math.sin(0.22 * t));
+    follow(this.bass, 0.09 + 0.72 * heat + 0.38 * choir);
+    follow(this.choir, 0.09 + 0.21 * grove + 0.5 * church + 0.29 * choir);
     follow(this.wet.gain, 0.59 + 0.34 * church);
 
     if (t >= this.nextPhrase) {
       const tune = [2, 1.7818, 1.4983, 1.3348, 1.4983, 2.3784, 2, 1.12246];
       const f = 146.83 * tune[this.phrase++ % tune.length];
-      const amp = 0.024 + 0.022 * grove + 0.029 * church;
+      const amp = 0.048 + 0.014 * grove + 0.026 * church;
       const pan = 0.4 * Math.sin(t * 0.232);
-      this.note(f, 15.8, amp, pan, 0.03, 3.59, -0.34);
-      this.note(f + 0.52, 14.4, amp * 0.73, -pan, 0.25, 3.88, -0.31);
-      this.note(f * 2.004, 10.6, amp * 0.26, pan, 0.08, 2.97, -0.14);
+      this.note(f, 15.8, amp, pan, 0.03, 2.78, -0.34);
+      this.note(f + 0.52, 14.4, amp * 0.72, -pan, 0.25, 3.28, -0.31);
+      this.note(f * 2.004, 9.6, amp * 0.36, pan, 0.08, 1.87, -0.14);
+      this.note(f * 3.001, 5.8, amp * 0.18, -pan, 0.13, 0.21, -0.23);
       this.nextPhrase = t + 5.59;
     }
     if (dist > 11.4) this.nearby = false;
@@ -203,15 +196,15 @@ class Chamber {
       this.rustle(92, 3.3, 0.62 * (1 - 0.72 * church), 4);
       this.nextThunder = t + 19 + 19 * this.random();
     }
-    if (t >= this.nextDrop && grove > 0.39) {
+    if (t >= this.nextDrop && church < 0.5 && heat < 0.5) {
       const f = [587.33, 733.38, 880, 1174.66][Math.floor(this.random() * 4)];
-      this.note(f, 3.58, 0.019 * grove, this.random() * 1.6 - 0.8, 0.08, 0.014);
-      this.nextDrop = t + 1.34 + this.random() * 2.97;
+      this.note(f, 1.45 + 2.13 * grove, 0.008 + 0.011 * grove, this.random() * 1.6 - 0.8, 0.08, 0.023);
+      this.nextDrop = t + 1.34 + 2.8 * (1 - grove) + this.random() * 2.97;
     }
     if (walk.distance >= this.nextStep && walk.speed > 0.64) {
       this.nextStep = walk.distance + 1.22 + Math.min(0.61, walk.speed * 0.074);
       this.rustle(149 + 67 * this.random(), 0.214, 0.289, 1);
-      this.rustle(1002 + grove * 2300, 0.23, 0.039 + grove * 0.033, -2);
+      this.rustle(790 + grove * 540, 0.18, 0.029 + grove * 0.015, -3);
     }
   }
 }
