@@ -1,0 +1,37 @@
+# Nocturne
+
+[Open the walk](https://jeffreylemoine.com/play/nocturne) or [download a single offline file](https://jeffreylemoine.com/nocturne.html). The [original duel](https://jeffreylemoine.com/play/vespers) stays at its own address.
+
+The scene uses WebGL 2, WebAssembly and Web Audio. Choose **Explore** for first-person movement or **Guided walk** for a continuous walk of about three and a half minutes. You can take over anywhere. The last view stays open for free exploration.
+
+| Action | Control |
+| --- | --- |
+| Walk | Click the ground, press WASD or use the up and down arrows |
+| Look | Drag, scroll with two fingers or turn with the left and right arrows |
+| Tilt with the keyboard | Q and E |
+| Walk faster | Hold Shift |
+| Start or stop the guide | Space |
+| Pause, visit a place or change graphics and light | Escape or Places |
+| Mute or unmute | M |
+| Fullscreen, if supported | F |
+
+On touch screens, tap the ground, drag on the lower left to walk or drag elsewhere to look. Sound starts with a gesture. The browser can suspend it when the page is hidden.
+
+## Local builds
+
+Run these commands from the repository root. The site build and the standalone build use the checked-in Wasm binary. Rebuild it after editing the Zig sources.
+
+| Command | Result |
+| --- | --- |
+| `pnpm wasm:nocturne` | Compile [main.zig](main.zig) with Zig 0.15.2 into [the walk module](../../public/wasm/nocturne.wasm) |
+| `pnpm test:wasm` | Check the walk, the other Wasm engines and the shared saint rig |
+| `pnpm nocturne:standalone` | Create `out/nocturne.html` with the same scene, textures, meshes, controls and audio embedded |
+| `pnpm check` | Validate content, types and lint, build the two HTML downloads and prerender the site |
+
+## How the walk fits together
+
+- [Places](../../src/experiences/nocturne/places.ts) is the common layout for the structures and the Wasm collision field. A bridge has level landings and a slope. The visible risers sit on the same grade.
+- [Walking](../../src/experiences/nocturne/walk.ts) uses the same field for direct controls, joining a route and walking to a picked destination. Path searches run only on demand. [The guide](../../src/experiences/nocturne/guide.ts) samples an authored camera path. The tests sample every segment at 120 Hz.
+- [The renderer](../../src/experiences/nocturne/realm.ts) shares Ilyr’s rig, feather hinges and drapery with Ashen Vespers. The walk advances the quiet pose through `vigil`. It never ticks the battle.
+- [Lighting](../../src/experiences/nocturne/lighting.ts) bakes moon shadows and local light sources at startup. The renderer updates a smaller reflection image for nearby structures and emissive objects, then integrates the mist against scene depth.
+- See [the art notes](ART.md) for the assets, credits and texture prompts.

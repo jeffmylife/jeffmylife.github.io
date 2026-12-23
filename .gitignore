@@ -17,6 +17,7 @@
 /.next/
 /out/
 /public/ashen-vespers.html
+/public/nocturne.html
 
 # production
 /build

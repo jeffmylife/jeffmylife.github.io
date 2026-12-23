@@ -6,10 +6,21 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(join(root, path), "utf8");
+const nocturne = process.argv.includes("--nocturne");
+const experience = nocturne ? "nocturne" : "vespers";
+const title = nocturne ? "Nocturne · Ashen Vespers" : "Ashen Vespers";
+const outputName = nocturne ? "nocturne.html" : "ashen-vespers.html";
 const assets = readdirSync(join(root, "public/vespers"))
   .filter((name) => /\.(glb|webp)$/.test(name) && name !== "vespers.webp")
+  .filter((name) => !nocturne || !["evoker.glb", "pilgrim.glb", "rime.webp"].includes(name))
   .map((name) => "/vespers/" + name);
-assets.push("/wasm/vespers.wasm");
+if (nocturne) {
+  const pictures = readdirSync(join(root, "public/nocturne"), { recursive: true });
+  for (const name of pictures) {
+    if (name.endsWith(".webp") && name !== "cover.webp") assets.push("/nocturne/" + name);
+  }
+}
+assets.push("/wasm/" + experience + ".wasm");
 const mime = { ".glb": "model/gltf-binary", ".webp": "image/webp", ".wasm": "application/wasm" };
 const files = Object.fromEntries(
   assets.map((url) => [
@@ -24,7 +35,7 @@ const result = await build({
     contents: `
       import {createRoot} from "react-dom/client";
       import {DefaultLoadingManager} from "three";
-      import AshenVespers from "./src/experiences/vespers/Experience";
+      import Experience from "./src/experiences/${experience}/Experience";
       const files = JSON.parse(document.getElementById("assets").textContent);
       const urls = new Map();
       DefaultLoadingManager.setURLModifier(url=>{
@@ -40,7 +51,7 @@ const result = await build({
         return urls.get(url);
       });
       document.getElementById("assets").remove();
-      createRoot(document.getElementById("game")).render(<AshenVespers fullViewport/>);
+      createRoot(document.getElementById("game")).render(<Experience fullViewport/>);
     `,
     loader: "tsx",
     resolveDir: root,
@@ -79,7 +90,7 @@ const tokens = read("src/app/globals.css").match(/\[data-ashen\]\s*\{[^}]+\}/)?.
 if (!tokens) throw Error("Could not find game palette");
 const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Ashen Vespers</title>
+<title>${title}</title>
 <style>
   :root { --font-source-serif: Georgia; --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace }
   *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid }
@@ -94,6 +105,6 @@ const html = `<!doctype html>
 </body></html>`;
 const directory = process.argv.includes("--public") ? "public" : "out";
 mkdirSync(join(root, directory), { recursive: true });
-const file = resolve(root, directory, "ashen-vespers.html");
+const file = resolve(root, directory, outputName);
 writeFileSync(file, html);
 console.log(file, "(" + (Buffer.byteLength(html) / 1048576).toFixed(2) + " MiB)");

@@ -17,7 +17,7 @@ import { tau } from "./forge";
 // The panorama and the specular probe have different dynamic ranges. On
 // steel we need the sky to reflect like a luminous slit between black
 // masonry, including individual windows brighter than display white.
-function vaultedLight() {
+export function vaultedLight() {
   const w = 384,
     h = 192;
   const data = new Uint16Array(w * h * 4);

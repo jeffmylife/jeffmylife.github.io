@@ -8,7 +8,7 @@ import {
   Float32BufferAttribute,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
+  type Material,
   Quaternion,
   Shape,
   SphereGeometry,
@@ -245,7 +245,7 @@ export class Forge {
     geom.computeBoundingSphere();
     return geom;
   }
-  mesh(material: MeshStandardMaterial, shadow = true) {
+  mesh<T extends Material>(material: T, shadow = true) {
     const obj = new Mesh(this.geometry(), material);
     obj.castShadow = obj.receiveShadow = shadow;
     return obj;

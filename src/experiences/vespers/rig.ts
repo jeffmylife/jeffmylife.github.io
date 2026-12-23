@@ -15,11 +15,14 @@ import type { Body, Point } from "./bindings";
 import type { Role } from "./armour";
 import { clamp } from "./forge";
 
-export async function loadFigures() {
+export async function loadFigures(skipPlayers = false) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const [saint, knight, mage, mask, scythe, blade, cloister, minster] = await Promise.all(
     ["saint", "pilgrim", "evoker", "relic", "vesper", "burden", "cloister", "minster"].map(
-      async (name) => (await loader.loadAsync("/vespers/" + name + ".glb")).scene,
+      async (name) =>
+        skipPlayers && ["pilgrim", "evoker"].includes(name)
+          ? new Group()
+          : (await loader.loadAsync("/vespers/" + name + ".glb")).scene,
     ),
   );
   return { saint, knight, mage, mask, scythe, blade, cloister, minster };

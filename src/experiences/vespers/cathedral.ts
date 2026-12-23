@@ -23,7 +23,7 @@ const lip: Pigment = [0x79695a, 0.37, 0.76];
 
 const candle: Pigment = [0xff9c46, 0.26, 0.6, 5.8];
 
-function pillar() {
+export function pillar() {
   const a = new Forge();
   a.shell(
     [
@@ -99,7 +99,7 @@ function pillar() {
   return a;
 }
 
-function arcade(broken: boolean) {
+export function arcade(broken: boolean) {
   const a = new Forge();
   for (const sign of [-1, 1]) {
     const p = (t: number, inner: number, z: number): P => [
@@ -152,7 +152,7 @@ function arcade(broken: boolean) {
   return a;
 }
 
-function fireBowl() {
+export function fireBowl() {
   const a = new Forge();
   a.shell(
     [

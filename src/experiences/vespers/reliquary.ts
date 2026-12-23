@@ -4,7 +4,7 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
-  type MeshStandardMaterial,
+  type Material,
   type Texture,
 } from "three";
 import { Forge, black, bronze, gold, mail, steel, tau, randomSequence, type Pigment, type P } from "./forge";
@@ -16,7 +16,7 @@ const wax: Pigment = [0xceb38c, 0.08, 0.87, 0.11];
 const wick: Pigment = [0xffac4b, 0.07, 0.65, 7.7];
 
 // The rose and the lancets below it sit inside a load-bearing pointed bay.
-export function apse(glass: Texture, material: MeshStandardMaterial) {
+export function apse(glass: Texture, material: Material) {
   const group = new Group(),
     a = new Forge();
   const radial = (angle: number, r: number, z: number): P => [
@@ -211,7 +211,7 @@ function chain(a: Forge, entry: P, end: P, sag: number, count: number) {
   }
 }
 
-export function belfry(material: MeshStandardMaterial) {
+export function belfry(material: Material) {
   const support = new Forge();
   const weight = bourdon().mesh(material, false);
   chain(support, [0, 693, 0], [0, 467, 0], 0, 12);
@@ -239,7 +239,7 @@ export function belfry(material: MeshStandardMaterial) {
 
 // Consecrated swords and banks of votives. Each shrine is a single indexed
 // draw. Vary the lean, blade profile and ember height at the perimeter.
-export function offerings(material: MeshStandardMaterial, seed: number) {
+export function offerings(material: Material, seed: number) {
   const a = new Forge(),
     random = randomSequence(seed);
   const count = 3 + Math.floor(random() * 5);

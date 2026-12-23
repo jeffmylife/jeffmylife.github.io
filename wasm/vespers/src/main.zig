@@ -177,3 +177,26 @@ export fn entrance() void {
     world.boss.pose();
     world.fabric();
 }
+
+// A quiet counterpart to entrance() for the walking experience. This is
+// internal to Zig so the duel's public Wasm API and simulation stay unchanged.
+pub fn vigil(blaze: f32, gaze: f32) void {
+    const b = &world.boss;
+    world.time += m.dt;
+    b.time += m.dt;
+    const open = m.clamp(blaze, 0, 1);
+    b.blaze = open;
+    const turn = m.clamp(gaze, -0.62, 0.62);
+    const forward = m.v(0, 0, 1);
+    b.face = b.face.lerp(forward.yaw(turn * 0.58), 0.016).unit();
+    b.pose();
+    // Rest the weapon across the body. Lift the mask as the choir rises.
+    const s = &b.body;
+    const pitch = 0.693 - open * 0.263 + 0.033 * @sin(b.time * 1.83);
+    const dir = b.face.yaw(1.31);
+    s.nod += 0.38 - 0.16 * open;
+    s.face = b.face.yaw(turn * 0.49);
+    s.edge = m.axis(pitch + m.pi * 0.5, dir);
+    s.arms(s.neck.local(b.face, 8, 72 + 4 * @sin(b.time * 2), 61), m.axis(pitch, dir), 274, 32, true);
+    world.fabric();
+}

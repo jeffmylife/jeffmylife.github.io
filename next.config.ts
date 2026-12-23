@@ -6,6 +6,13 @@ const nextConfig: NextConfig = {
   typedRoutes: true,
   headers: () => [
     {
+      source: "/nocturne.html",
+      headers: [
+        { key: "Content-Disposition", value: 'attachment; filename="nocturne.html"' },
+        { key: "X-Robots-Tag", value: "noindex" },
+      ],
+    },
+    {
       source: "/ashen-vespers.html",
       headers: [
         { key: "Content-Disposition", value: 'attachment; filename="ashen-vespers.html"' },
