@@ -10,7 +10,7 @@ The new bridges, catkins, candle banks, piers, robed figures, poppies, votive bl
 
 ## New materials
 
-The built-in image generation tool made these four texture maps. The source images were encoded as WebP. These are the generation prompts.
+The built-in image generation tool made these five texture maps. The source images were encoded as WebP. These are the generation prompts.
 
 ### [flagstones](../../public/nocturne/flagstones.webp)
 

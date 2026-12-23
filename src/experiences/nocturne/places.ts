@@ -136,7 +136,9 @@ export function buildField(field: Walkfield) {
   field.strip(0, -26.45, 0, -1, 34.78, 10.12, choir, choir, 0);
   // Painted wall, sanctuary dais and the broken gate at the southern end.
   for (const [x, z, r] of pedestals) field.block(x, z, r);
-  for (let x = -7; x <= 7; x++) field.block(chapel.x + x, chapel.z - 6.55, 1.14);
+  // Fill the space behind the painting up to the end of its island.
+  // Otherwise the route grid can find a disconnected sliver of floor there.
+  for (let x = -7; x <= 7; x++) field.block(chapel.x + x, chapel.z - 7.62, 2.18);
   for (let x = -4; x <= 4; x++) field.block(x, 52, 1.2);
   // The high altar rises in two shallow tiers behind the saint.
   for (let x = -5; x <= 5; x++) field.block(x, -57.26, 2.18);

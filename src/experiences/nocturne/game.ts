@@ -264,8 +264,8 @@ export class Game {
     this.markerAt = -8;
     if (on) this.walk.guide();
     else this.walk.stop();
-    this.guide = on;
-    this.eventsOut.guide(on, false);
+    this.guide = this.walk.guided;
+    this.eventsOut.guide(this.guide, false);
     this.canvas.focus({ preventScroll: true });
   }
   pause() {

@@ -43,6 +43,7 @@ test("all place views are clear and correctly named", () => {
   assert.ok(f.clearance(70, 10) < 0);
   assert.ok(f.clearance(-35, -11) < 0);
   assert.ok(f.clearance(0, -58.5) < 0);
+  assert.ok(f.clearance(-36.1, -47.82) < 0, "behind the painted wall");
 });
 
 test("the camera follows landings, including both ends of sloped bridges", () => {
@@ -90,15 +91,32 @@ test("a clicked destination is reachable for every ordered pair of places", () =
       view: [x, z],
     } of places) {
       walk.place(i);
-      assert.ok(walk.destination([x, z]));
+      assert.deepEqual(walk.destination([x, z]), [x, z]);
       for (let step = 0; step < 3600; step++) {
         walk.advance(step % 3 ? 0.028 : 0.041, rest);
         assert.ok(f.clearance(...walk.view) >= 0);
-        if (Math.hypot(walk.view[0] - x, walk.view[1] - z) < 0.48) break;
+        if (Math.hypot(walk.view[0] - x, walk.view[1] - z) < 0.08) break;
       }
-      assert.ok(Math.hypot(walk.view[0] - x, walk.view[1] - z) < 0.48, places[i].name + " to " + name);
+      assert.ok(Math.hypot(walk.view[0] - x, walk.view[1] - z) < 0.08, places[i].name + " to " + name);
     }
   assert.equal(walk.destination([70, 0]), null);
+});
+
+test("a detour from a parapet joins the guide without snapping to a grid cell", () => {
+  const { walk, f } = setup();
+  for (const side of [-1, 1]) {
+    walk.place(0);
+    for (let i = 0; i < 164; i++) walk.advance(1 / 60, { ...rest, strafe: side, forward: 1 });
+    assert.ok(f.clearance(...walk.view) < 0.01);
+    walk.guide();
+    for (let i = 0; i < 720; i++) {
+      const [x, z] = walk.view;
+      walk.advance(1 / 60, rest);
+      assert.ok(walk.guided);
+      assert.ok(Math.hypot(walk.view[0] - x, walk.view[1] - z) < 0.045);
+    }
+    assert.ok(walk.view[1] < 22, "continues down the causeway");
+  }
 });
 
 test("the guide can join from each stop and hands back a stationary view", () => {

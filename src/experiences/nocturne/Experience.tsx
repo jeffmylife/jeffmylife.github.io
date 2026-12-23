@@ -141,6 +141,7 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
   });
   const soundKey = useEffectEvent(() => mute());
   const fullKey = useEffectEvent(() => fullscreen());
+  const syncMute = useEffectEvent((game: Game) => game.mute(muted));
 
   useEffect(() => {
     if (screen === "menu") resumeButton.current?.focus({ preventScroll: true });
@@ -190,9 +191,20 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
           return;
         }
         engine.current = walk;
+        syncMute(walk);
         setOffline(location.protocol === "file:");
         setExpandable(!!document.fullscreenEnabled && typeof host.current?.requestFullscreen === "function");
-        setThumbs(places.map((_, i) => walk.thumbnail(i)));
+        // Warm the menu only after the scene has its textures. Opening
+        // Places then needs no round trip, even on the first visit.
+        setThumbs(
+          places.map((_, i) => {
+            const image = new Image();
+            image.decoding = "async";
+            image.fetchPriority = "low";
+            image.src = walk.thumbnail(i);
+            return image.src;
+          }),
+        );
         setReady(true);
       })
       .catch(fail);
@@ -224,7 +236,7 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
         aria-label="3D walk. Click the path or use W A S D to move. Drag or scroll to look. Space toggles the guide. Escape opens the menu."
       />
       {screen === "title" && (
-        <div className={css.title}>
+        <div className={css.title} data-ready={ready}>
           <div className={css.wordmark}>
             <Eclipse />
             <p className={css.kicker}>Ashen Vespers</p>

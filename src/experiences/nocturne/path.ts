@@ -48,8 +48,9 @@ export class Routes {
   }
 
   find(from: Point, to: Point): Point[] {
-    if (this.field.clearance(...to) < -1.5) return [];
-    if (this.field.clearance(...to) > 0.12 && this.clear(from, to)) return [to];
+    const margin = this.field.clearance(...to);
+    if (margin < -1.5) return [];
+    if (margin > 0.12 && this.clear(from, to)) return [to];
     if (!this.grid) {
       this.grid = new Uint8Array(size);
       for (let i = 0; i < size; i++) this.grid[i] = Number(this.field.clearance(...point(i)) > 0.21);
@@ -75,6 +76,9 @@ export class Routes {
     }
     if (via[goal] < 0) return [];
     const raw: Point[] = [point(goal)];
+    // Preserve the exact destination after a detour. A rounded grid cell
+    // can miss the first step of the camera path by more than 30 cm.
+    if (margin > 0.12 && this.clear(raw[0], to)) raw.unshift(to);
     for (let at = goal; at !== source; at = via[at]) raw.push(point(via[at]));
     const result: Point[] = [];
     let start = from;

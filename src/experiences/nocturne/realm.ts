@@ -164,11 +164,12 @@ export class Realm {
     boss.root.visible = visible;
     for (const step of w.updates) step(t);
     for (const r of w.ranges) r.mesh.visible = (x - r.x) ** 2 + (z - r.z) ** 2 < r.max * r.max;
-    this.detail.update(x, z, this.cheap);
     if (mirror) {
+      this.detail.reflect(x, z, this.cheap);
       renderer.setRenderTarget(lighting.reflections);
       renderer.render(scene, lighting.mirror);
     }
+    this.detail.update(x, z, this.cheap);
     this.lens.draw(scene, camera, t, this.exposure, fade);
   }
 

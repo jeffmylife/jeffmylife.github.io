@@ -70,7 +70,7 @@ const masonryFragment = /*glsl*/ `
   varying vec2 paper;
   uniform sampler2D brick, paving, relief, stone, shadowDepth, irradiance, reflection;
   uniform mat4 sunProjection, toMirror;
-  uniform float waterLevel;
+  uniform float waterLevel, reflectionStrength;
   uniform vec3 waves[4];
 
   float shade(vec3 world,vec3 norm){
@@ -139,7 +139,7 @@ const masonryFragment = /*glsl*/ `
       vec2 mirror=q.xy/max(.01,q.w)*.5+.5;
       mirror+=bump*vec2(.21,.46);
       float visible=smoothstep(.0,.05,min(min(mirror.x,1.-mirror.x),min(mirror.y,1.-mirror.y)));
-      visible*=1.-smoothstep(.015,.185,abs(p.y-waterLevel));
+      visible*=reflectionStrength*(1.-smoothstep(.015,.185,abs(p.y-waterLevel)));
       vec3 image=texture2D(reflection,clamp(mirror,vec2(.002),vec2(.998))).rgb;
       spec+=image*(.037+.44*F+.29*water)*wet*visible;
       rough=.47-.26*wet;

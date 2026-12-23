@@ -147,6 +147,19 @@
   text-align: center;
   text-shadow: var(--ash-type);
 }
+.title::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to top, var(--ash-deep), var(--ash-scrim) 28%, transparent 67%),
+    var(--paper) url("/nocturne/cover.webp") center / cover no-repeat;
+  pointer-events: none;
+  transition: opacity 0.48s ease;
+}
+.title[data-ready="true"]::before {
+  opacity: 0;
+}
 .wordmark {
   position: absolute;
   bottom: clamp(66px, 11.3cqh, 133px);
@@ -222,9 +235,11 @@
 }
 .game .loading {
   font: italic 1.03rem var(--heading);
-  margin-top: clamp(22px, 4.2cqh, 48px);
+  display: grid;
+  place-items: center;
+  margin-top: clamp(19px, 3.32cqh, 48px);
   color: var(--accent);
-  min-height: 47px;
+  min-height: clamp(48px, 5.96cqh, 61px);
   animation: breathe 2s ease-in-out infinite alternate;
 }
 @keyframes breathe {
@@ -475,7 +490,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .game * {
+  .game *,
+  .title::before {
     transition: none;
   }
   .loading {

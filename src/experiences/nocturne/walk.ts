@@ -35,6 +35,7 @@ export class Walk {
   stop() {
     this.guided = this.finished = false;
     this.route = [];
+    this.timeout = 0;
     this.steering = this.h = this.v = 0;
     this.field.warp(this.view[0], this.view[1]);
   }
@@ -66,11 +67,15 @@ export class Walk {
     if (chosen > length - 10) chosen = length - 28;
     const [tx, tz, heading, pitch] = sample(chosen);
     this.time = chosen;
+    const gap = Math.hypot(tx - x, tz - z);
     this.aligned =
-      Math.hypot(tx - x, tz - z) < 0.03 &&
+      gap < 0.004 &&
       Math.abs(arc(heading - yaw)) < 0.01 &&
       Math.abs(pitch - this.view[3]) < 0.01;
-    if (Math.hypot(x - tx, z - tz) > 0.13) this.route = this.paths.find([x, z], [tx, tz]);
+    if (gap > 0.13) {
+      this.route = this.paths.find([x, z], [tx, tz]);
+      if (!this.route.length) return;
+    }
     this.guided = true;
   }
   destination(point: Point) {
@@ -78,7 +83,6 @@ export class Walk {
     if (path.length === 0) return null;
     this.stop();
     this.route = path;
-    this.timeout = 0;
     return path[path.length - 1];
   }
   private step(dt: number, input: Axes) {
@@ -131,7 +135,12 @@ export class Walk {
         tilt = v - angle;
       heading += delta * (1 - Math.exp(-dt * 2.54));
       angle += tilt * (1 - Math.exp(-dt * 2.54));
-      if (Math.abs(delta) + Math.abs(tilt) < 0.014) {
+      // Finish the approach as the camera turns. Only transfer to the
+      // spline once the remaining displacement is less than a step.
+      vx = (tx - x) * 6;
+      vz = (tz - z) * 6;
+      if (Math.hypot(tx - x, tz - z) < 0.004 && Math.abs(delta) + Math.abs(tilt) < 0.014) {
+        vx = vz = 0;
         this.field.warp(tx, tz);
         this.aligned = true;
       }

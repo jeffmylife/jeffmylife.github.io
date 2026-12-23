@@ -113,6 +113,7 @@ export class Lighting {
       reflection: new Uniform(this.reflections.texture),
       toMirror: new Uniform(new Matrix4()),
       waterLevel: new Uniform(0),
+      reflectionStrength: new Uniform(0),
     };
   }
   bake(renderer: WebGLRenderer, scene: Scene) {
@@ -161,13 +162,17 @@ export class Lighting {
     // the current landing. Stair treads fade to a rough wet response.
     const h = x < -18 && z > -26 ? orchard.h : x > 18 && z > -26 ? field.h : z < -19 ? bell.h : 0;
     u.waterLevel.value = h;
+    u.reflectionStrength.value = smooth(1 - Math.abs(h - floor) / 0.32);
+    // With the bottom of the frustum above the horizon the floor is
+    // entirely offscreen. This also accounts for the wider portrait lens.
+    if (!u.reflectionStrength.value || camera.rotation.x >= (camera.fov * Math.PI) / 360) return false;
     const mirror = this.mirror;
     mirror.projectionMatrix.copy(camera.projectionMatrix);
     mirror.position.set(x, 2 * h - y, z);
     mirror.rotation.set(-camera.rotation.x, camera.rotation.y, 0, "YXZ");
     mirror.updateMatrixWorld();
     u.toMirror.value.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
-    return Math.abs(h - floor) < 0.32 && camera.rotation.x < 0.68;
+    return true;
   }
   dispose() {
     this.shadow?.dispose();

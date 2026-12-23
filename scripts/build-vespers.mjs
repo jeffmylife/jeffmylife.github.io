@@ -74,7 +74,7 @@ const result = await build({
         b.onLoad({ filter: /.*/, namespace: "offline" }, () => ({
           contents: "export default function LabLink(){return null}",
         }));
-        b.onResolve({ filter: /^\/vespers\/vespers\.webp$/ }, (args) => ({
+        b.onResolve({ filter: /^\/(vespers\/vespers|nocturne\/cover)\.webp$/ }, (args) => ({
           path: join(root, "public", args.path),
         }));
       },

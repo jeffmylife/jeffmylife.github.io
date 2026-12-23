@@ -78,16 +78,27 @@ export class Detail {
       this.items.push({ mesh, high, low, bounds, reflect });
     });
   }
-  update(x: number, z: number, cheap: boolean) {
-    for (const { mesh, high, low, bounds, reflect } of this.items) {
+  // The wet stone samples a small, rippled image. The silhouette
+  // suffices even when the camera is right next to a carved column.
+  reflect(x: number, z: number, cheap: boolean) {
+    for (const { mesh, low, bounds, reflect } of this.items) {
+      if (!reflect) continue;
       const dx = x - bounds.center.x,
-        dz = z - bounds.center.z;
-      const near = Math.sqrt(dx * dx + dz * dz) - bounds.radius;
-      if (reflect) {
-        if (near < (cheap ? 14 : 24)) mesh.layers.enable(mirrorLayer);
-        else mesh.layers.disable(mirrorLayer);
-      }
-      mesh.geometry = near > (cheap ? 7.7 : 13.1) ? low : high;
+        dz = z - bounds.center.z,
+        limit = bounds.radius + (cheap ? 14 : 24);
+      if (dx * dx + dz * dz < limit * limit) {
+        mesh.layers.enable(mirrorLayer);
+        mesh.geometry = low;
+      } else mesh.layers.disable(mirrorLayer);
+    }
+  }
+  update(x: number, z: number, cheap: boolean) {
+    for (const { mesh, high, low, bounds } of this.items) {
+      if (low === high) continue;
+      const dx = x - bounds.center.x,
+        dz = z - bounds.center.z,
+        limit = bounds.radius + (cheap ? 7.7 : 13.1);
+      mesh.geometry = dx * dx + dz * dz > limit * limit ? low : high;
     }
   }
   dispose() {
