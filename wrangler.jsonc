@@ -8,5 +8,10 @@
     "directory": "./dist",
     "not_found_handling": "404-page"
   },
+  // These need the DNS records for both names to be proxied (orange cloud).
+  "routes": [
+    { "pattern": "jeffreylemoine.com/*", "zone_name": "jeffreylemoine.com" },
+    { "pattern": "www.jeffreylemoine.com/*", "zone_name": "jeffreylemoine.com" }
+  ],
   "workers_dev": true
 }
