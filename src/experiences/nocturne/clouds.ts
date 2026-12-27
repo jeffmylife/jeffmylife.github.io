@@ -146,10 +146,10 @@ const shape = /*glsl*/ `
     float pattern=.61*large.r+.39*large.g;
     float farSide=smoothstep(138.,420.,length(p.xz));
     vec3 ray=normalize(p-vec3(0.,0.,11.));
-    // A tear in the upper deck frames the black sun. Wind shears
+    // A tear in the upper deck frames the moon. Wind shears
     // wisps across the opening, below the faster, colder cloud tops.
     float gap=length((ray-axis)*vec3(1.04,.78,1.));
-    float cover=.469+.185*(1.-farSide)+.177*(1.-smoothstep(.026,.25,gap));
+    float cover=.469+.185*(1.-farSide)+.177*(1.-smoothstep(.075,.33,gap));
     // The western wind tears through the clouds over the orchard.
     cover+=.081*smoothstep(.13,.88,-ray.x)*smoothstep(.17,.42,ray.y);
     float depth=pattern-cover-.225*pow(abs(2.*h-1.),2.25);
@@ -332,6 +332,7 @@ export class Clouds {
     this.pair = [target(), target()];
     const weather = { hour: lighting.uniforms.hour, billows: new Uniform(volume.texture) };
     this.shadows = new WebGLRenderTarget(152, 152, { depthBuffer: false });
+    lighting.uniforms.billows.value = volume.texture;
     lighting.uniforms.wisps.value = this.wisps.texture;
     lighting.uniforms.skyShadow.value = this.shadows.texture;
     this.shade = new ShaderMaterial({ ...shader, fragmentShader: shadow, uniforms: weather });
@@ -363,10 +364,7 @@ export class Clouds {
         tile: new Uniform(new Vector2()),
       },
     });
-    this.uniforms = {
-      layer: new Uniform(this.field.texture),
-      viewSky: new Uniform(this.projection),
-    };
+    this.uniforms = { layer: new Uniform(this.field.texture), viewSky: new Uniform(this.projection) };
   }
 
   resize(w: number, h: number, cheap: boolean) {

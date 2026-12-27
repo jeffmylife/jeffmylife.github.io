@@ -5,10 +5,15 @@ import { tsImport } from "tsx/esm/api";
 
 const here = import.meta.url;
 const source = "../../src/experiences/";
-const { buildField, places, landmark, bridges, road } = await tsImport(source + "nocturne/places.ts", here);
+const { buildField, places, lights, greatLantern, landmark, bridges, road } = await tsImport(
+  source + "nocturne/places.ts",
+  here,
+);
 const { sample, length, stops } = await tsImport(source + "nocturne/guide.ts", here);
 const { Walk, arc } = await tsImport(source + "nocturne/walk.ts", here);
-const { bind } = await tsImport(source + "vespers/bindings.ts", here);
+const { Vigil } = await tsImport(source + "nocturne/vigil.ts", here);
+const { Wake } = await tsImport(source + "nocturne/wake.ts", here);
+const { Ascent, ascentLength } = await tsImport(source + "nocturne/ascent.ts", here);
 const code = new WebAssembly.Module(readFileSync(new URL("../../public/wasm/nocturne.wasm", here)));
 function setup() {
   const instance = new WebAssembly.Instance(code);
@@ -184,21 +189,83 @@ test("a long diagonal input slides along a parapet and cannot fall over the edge
   }
 });
 
-test("Ilyr breathes and spreads the train without entering combat", () => {
-  const { instance, f } = setup();
-  const world = bind(instance);
-  const { hp, bossHP } = world.frame;
-  const initial = world.mantle.slice();
-  for (let i = 0; i < 620; i++) f.vigil(Math.min(1, i / 300), 0.41 * Math.sin(i / 110));
-  world.wasm.snapshot();
-  assert.notDeepEqual(initial, world.mantle);
-  assert.equal(world.frame.hp, hp);
-  assert.equal(world.frame.bossHP, bossHP);
-  assert.equal(world.frame.blaze, 1);
-  assert.equal(world.frame.result, 0);
-  assert.equal(world.frame.move, 0);
-  assert.equal(world.frame.hits, 0);
-  assert.equal(world.wasm.consume(), 0);
-  for (const data of [world.saintPose, world.mantle, world.plumes, world.bells, world.vestments])
-    assert.ok(data.every(Number.isFinite));
+// The two uniform classes a vigil writes to, without a renderer.
+function vigil() {
+  const vector = () => ({ x: 0, z: 0, w: 0, set() {}, normalize() {} });
+  const uniforms = {
+    ring: { value: vector() },
+    sunrise: { value: { set: () => vector() } },
+    lit: { value: new Float32Array(lights.length) },
+    dawn: { value: 0 },
+    joy: { value: 0 },
+  };
+  return { uniforms, vigil: new Vigil({ uniforms }, new Wake()) };
+}
+
+test("the guide wakes every light and ends with the great lantern", () => {
+  const { vigil: v } = vigil();
+  const order = [];
+  for (let t = 0; t < length; t += 1 / 20) {
+    const [x, z] = sample(t);
+    const moment = v.visit(x, z);
+    if (moment) order.push(moment.light);
+    v.update(1 / 20);
+  }
+  assert.equal(new Set(order).size, lights.length, "woke " + order);
+  assert.equal(order.at(-1), greatLantern);
+  assert.ok(v.complete);
+});
+
+test("each light can be reached by following the guide star, in any order", () => {
+  for (let start = 0; start < places.length; start++) {
+    const { walk, f } = setup();
+    const { vigil: v, uniforms } = vigil();
+    walk.place(start);
+    for (let i = 0; i < 9 && !v.complete; i++) {
+      const goal = v.next(walk.view[0], walk.view[1]);
+      assert.ok(v.count === lights.length - 1 || goal !== greatLantern);
+      const { stand } = lights[goal];
+      assert.ok(f.clearance(...stand) > 0.25, "stand " + goal);
+      walk.destination(stand);
+      const before = v.count;
+      for (let j = 0; j < 3000 && v.count === before; j++) {
+        const [x, z] = walk.advance(1 / 30, rest);
+        v.visit(x, z);
+        v.update(1 / 30);
+        const ahead = walk.ahead(stand, 5.4);
+        if (j % 90 === 0) assert.ok(ahead.every(Number.isFinite) && f.clearance(...ahead) > -0.05);
+      }
+      assert.ok(v.count > before, "light " + goal + " from " + places[start].name);
+    }
+    assert.ok(v.complete);
+    v.morning(true);
+    v.update(0.1);
+    assert.equal(uniforms.dawn.value, 1);
+    v.reset();
+    v.update(0.1);
+    assert.equal(uniforms.dawn.value, 0);
+    assert.equal(v.count, 0);
+  }
+});
+
+test("the last flight is smooth and lands exactly where the walk resumes", () => {
+  const flight = new Ascent();
+  const whale = { position: { x: 0, y: 55, z: 0 }, heading: { x: 0, y: 0, z: 0 } };
+  let last,
+    angle = 0;
+  for (let t = 0; t < ascentLength + 0.1; t += 1 / 60) {
+    angle += 0.0009;
+    whale.position.x = Math.sin(angle) * 80;
+    whale.position.z = -28 - Math.cos(angle) * 80;
+    whale.heading.x = Math.cos(angle);
+    whale.heading.z = Math.sin(angle);
+    flight.update(1 / 60, whale);
+    const { position } = flight.pose;
+    if (last) assert.ok(position.distanceTo(last) < 1.4, "speed at " + t);
+    last = position.clone();
+    if (t < 30) assert.ok(position.y > 38);
+  }
+  const [x, z] = places[0].view;
+  assert.ok(Math.hypot(last.x - x, last.z - z) < 0.01);
+  assert.ok(Math.abs(last.y - 1.635) < 0.01);
 });

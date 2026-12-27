@@ -18,7 +18,7 @@ import {
   pi,
   place,
   show,
-  mourner,
+  heron,
 } from "./workshop";
 import { bell, chapel, field } from "./places";
 
@@ -85,8 +85,8 @@ function gallery(w: Workshop) {
     }
     w.span(x + i * 5.9, h, z, 7.1, 8.95, pi * 0.5, false, "cloister");
     w.span(x, h, z + i * 3.55, 11.8, 11.52, 0, i === 1, "cloister");
-    w.instance("mourner", mourner, [x + 7.29 * i, h, z - 1.72], 1.03, -i * 0.92, "cloister", true);
-    w.light(x + i * 6.55, h + 1.417, z - 1.21, 0.29);
+    w.instance("heron", heron, [x + 7.29 * i, h, z - 1.72], 1.12, -i * 0.92, "cloister", true);
+    w.light(x + i * 6.67, h + 2.46, z - 1.22, 0.3);
   }
   for (let i = 0; i < 8; i++) {
     const u = -4.58 + 1.31 * i;
@@ -182,65 +182,9 @@ function chime(w: Workshop) {
   w.lighting.map.light(x, z, 5.47, 0.72);
 }
 
-// A causeway covered with arms left point-first in the cinders. Each of
-// the three blades has its own tang, fuller, peened pommel and guard.
-const steel: Pigment = [0x9b9ea8, 0.74, 0.34];
-const bevel: Pigment = [0xece6d0, 0.85, 0.29];
-const leather: Pigment = [0x361a1a, 0.18, 0.78];
-
-function sword(style: number) {
-  const f = new Forge();
-  const blade = style === 1 ? 0.078 : style === 2 ? 0.046 : 0.061;
-  f.block([0, 0.47, 0], [blade * 1.7, 1.25, 0.034], steel);
-  f.block([0, 0.896, 0], [blade * 0.29, 0.45, 0.039], slate);
-  for (const s of sides) {
-    f.tube(
-      [
-        [0, 1.084, 0],
-        [0.154 * s, 1.087, 0],
-        [0.242 * s, 1.08 + (style - 1) * 0.083, 0],
-      ],
-      [0.041, 0.021, 0.033],
-      style === 1 ? trim : rock,
-      5,
-    );
-    f.tube(
-      [
-        [blade * s, -0.08, 0],
-        [blade * s, 1.073, 0],
-      ],
-      0.011,
-      bevel,
-      3,
-    );
-  }
-  f.tube(
-    [
-      [0, 1.08, 0],
-      [0, 1.14, 0],
-      [0, 1.43, 0],
-      [0, 1.455, 0],
-    ],
-    [0.049, 0.028, 0.024, 0.046],
-    leather,
-    5,
-  );
-  f.tube(
-    [
-      [0, 1.42, 0],
-      [0, 1.473, 0],
-      [0, 1.548, 0],
-    ],
-    [0.027, 0.056, 0.013],
-    style === 2 ? steel : trim,
-    6,
-  );
-  if (style === 0) f.ring([0, 1.09, 0.026], 0.066, 0.013, bronze, undefined, 9);
-  return f;
-}
-
-function swords(w: Workshop) {
-  const { x, z, h, r } = field,
+// One vast blade, left standing long enough for a meadow to grow around it.
+function blade(w: Workshop) {
+  const { x, z, h } = field,
     random = randomSequence(64509);
   const king = w.art.models.blade;
   finish(king, 0xd1c7b9, 0.75, 0.61);
@@ -253,7 +197,7 @@ function swords(w: Workshop) {
   king.position.set(x, h + 6.31, z + 0.97);
   w.scene.add(show(king, true, true));
   w.updates.push((t) => {
-    heat.value = 1.59 + 0.21 * Math.sin(t * 0.74);
+    heat.value = 0.5 + 0.12 * Math.sin(t * 0.74) + 2.6 * w.lighting.uniforms.lit.value[7];
   });
   const bed = new Forge();
   for (let i = 0; i < 46; i++) {
@@ -270,43 +214,6 @@ function swords(w: Workshop) {
   w.add(bed, x, h, z);
   w.lighting.map.contact(x, z, 3.2);
   w.lighting.map.light(x, z, 6.35, 3.36);
-  w.light(x - 0.68, h + 0.37, z, 0.81);
-  const models = [0, 1, 2].map((i) => sword(i).geometry());
-  // Leave the processional paths and the space around the great sword bare.
-  for (let i = 0; i < 560; i++) {
-    const a = tau * random(),
-      dist = r * Math.sqrt(random()),
-      u = dist * Math.cos(a),
-      v = dist * Math.sin(a);
-    if (
-      dist > 11.93 ||
-      dist < 1.93 ||
-      Math.abs(v + u * 0.31) < 1.68 ||
-      (v < 0 && Math.abs(u) < 1.82) ||
-      Math.abs(dist - 5.72) < 1.41
-    )
-      continue;
-    const style = i % 3,
-      s = 0.61 + random() * 0.62;
-    const batch = "sword" + style + "-" + Math.floor(random() * 4);
-    w.instance(
-      batch,
-      () => {
-        const swordGeometry = models[style].clone();
-        swordGeometry.rotateZ((random() - 0.5) * 0.77);
-        swordGeometry.rotateX((random() - 0.5) * 0.45);
-        return swordGeometry;
-      },
-      [x + u, h - 0.24 * random(), z + v],
-      s,
-      a + 2 * random(),
-      "field",
-      false,
-      31,
-    );
-    w.lighting.map.contact(x + u, z + v, 0.66, 0.84);
-  }
-  for (const g of models) g.dispose();
   for (const i of sides)
     for (const j of sides) {
       const u = x + 7.96 * i,
@@ -319,5 +226,5 @@ function swords(w: Workshop) {
 export function relics(w: Workshop) {
   gallery(w);
   chime(w);
-  swords(w);
+  blade(w);
 }

@@ -248,6 +248,8 @@
   }
 }
 .bottomLine {
+  max-width: 88%;
+  text-wrap: balance;
   position: absolute;
   bottom: max(env(safe-area-inset-bottom), 4.34cqh);
   color: var(--muted);
@@ -274,6 +276,67 @@
   letter-spacing: 0.116em;
   width: 94%;
   animation: arrive 4.4s both;
+}
+.arrival span,
+.arrival em {
+  display: block;
+}
+.arrival em {
+  font-size: 0.53em;
+  font-variant: normal;
+  letter-spacing: 0.035em;
+  color: var(--accent-soft);
+}
+.arrival em:first-child {
+  font-size: 0.68em;
+}
+.arrival span:not(:last-child) {
+  margin-bottom: 0.1em;
+}
+.arrival:empty::after {
+  content: none;
+}
+.lights {
+  position: absolute;
+  left: max(env(safe-area-inset-left), clamp(16px, 3.3cqw, 55px));
+  top: max(env(safe-area-inset-top), clamp(14px, 3.8cqh, 44px));
+  height: 41px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  pointer-events: none;
+}
+.lights i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+  opacity: 0.62;
+  transition:
+    background-color 1.2s,
+    box-shadow 1.2s,
+    opacity 1.2s;
+}
+.lights i:last-child {
+  width: 10px;
+  height: 10px;
+}
+.lights i[data-lit="true"] {
+  opacity: 1;
+  border-color: var(--accent-soft);
+  background: var(--accent-soft);
+  box-shadow: 0 0 11px 2px var(--accent);
+}
+.skip {
+  position: absolute;
+  bottom: max(env(safe-area-inset-bottom), 4%);
+  width: 100%;
+  text-align: center;
+  pointer-events: none;
+  color: var(--ink);
+  text-shadow: var(--ash-type);
+  font: italic clamp(0.86rem, 1.8cqh, 1.05rem)/1.4 var(--heading);
+  animation: arrive 6s 3s both;
 }
 .arrival::after {
   content: "";
@@ -425,6 +488,12 @@
   }
   .controls {
     gap: 0.51rem;
+  }
+  .lights {
+    margin-top: 48px;
+    left: 0;
+    width: 100%;
+    justify-content: center;
   }
   .controls .pause {
     padding: 0 0.7rem;

@@ -162,14 +162,16 @@ export function pavement(w: Workshop) {
   }
   for (const z of [16.26, 26.77, 37.36, 47.91]) {
     for (const r of [0.441, 0.491, 0.739]) detail.ring([0, -0.019, z], r, 0.013, trim, front, 32);
-    for (let i = 0; i < 16; i++) {
-      const t = (tau * i) / 16,
-        k = i % 4 ? 0.67 : 0.89;
-      detail.block(
-        [Math.sin(t) * k, -0.016, z + Math.cos(t) * k],
-        [0.034, 0.009, i % 4 ? 0.188 : 0.772],
-        brass,
-        [0, t, 0],
+    // Phases of the moon, set into the road from new to full.
+    for (let i = 0; i < 8; i++) {
+      const t = (tau * i) / 8;
+      detail.ring(
+        [Math.sin(t) * 0.615, -0.017, z + Math.cos(t) * 0.615],
+        0.075,
+        0.011,
+        i % 2 ? brass : gold,
+        front,
+        18,
       );
     }
   }
@@ -178,10 +180,11 @@ export function pavement(w: Workshop) {
     const a = (tau * i) / 24;
     const p = (u: number, s: number): P => [Math.sin(a + s) * u, choir + 0.009, -40 + Math.cos(a + s) * u];
     detail.tube(
-      [p(1.59, -0.105), p(i % 3 ? 2.58 : 3.209, 0), p(1.59, 0.105)],
-      0.023,
+      [p(1.59, -0.105), p(2.3, -0.1), p(2.86, 0), p(2.3, 0.1), p(1.59, 0.105)],
+      0.02,
       i % 3 ? brass : gold,
       4,
+      14,
     );
   }
   w.add(detail, 0, 0, 0, 0, false, false);

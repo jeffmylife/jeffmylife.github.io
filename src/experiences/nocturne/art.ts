@@ -1,6 +1,7 @@
 import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import { RepeatWrapping, SRGBColorSpace, TextureLoader } from "three";
-import { loadFigures } from "../vespers/rig";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { turbulence } from "../vespers/terrace";
 import { weathering } from "../vespers/materials";
 
@@ -13,39 +14,55 @@ export async function loadArt() {
     texture.anisotropy = repeat ? 4 : 2;
     return texture;
   }
-  const [stone, masonry, relief, brocade, choir, rose, flagstones, frieze, lancet, canticle, orrery, models] =
-    await Promise.all([
-      load("vespers/stone"),
-      load("vespers/masonry", true),
-      load("vespers/relief", true, true),
-      load("vespers/brocade"),
-      load("vespers/choir"),
-      load("vespers/rose"),
-      load("nocturne/flagstones", true),
-      load("nocturne/frieze"),
-      load("nocturne/lancet"),
-      load("nocturne/canticle"),
-      load("nocturne/orrery"),
-      loadFigures(true),
-      MeshoptSimplifier.ready,
-    ]);
-  const noise = turbulence(),
-    grain = weathering();
-  return {
-    stone,
+  const figures = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const model = async (name: string) => (await figures.loadAsync("/vespers/" + name + ".glb")).scene;
+  const [
     masonry,
     relief,
-    brocade,
-    choir,
-    rose,
     flagstones,
-    frieze,
+    inlay,
+    banner,
+    tides,
     lancet,
-    canticle,
-    orrery,
-    models,
-    noise,
-    grain,
+    mural,
+    rosenight,
+    rosedawn,
+    moon,
+    blade,
+    cloister,
+    minster,
+  ] = await Promise.all([
+    load("vespers/masonry", true),
+    load("vespers/relief", true, true),
+    load("nocturne/flagstones", true),
+    load("nocturne/inlay"),
+    load("nocturne/banner"),
+    load("nocturne/tides"),
+    load("nocturne/lancet"),
+    load("nocturne/mural"),
+    load("nocturne/rosenight"),
+    load("nocturne/rosedawn"),
+    load("nocturne/moon"),
+    model("burden"),
+    model("cloister"),
+    model("minster"),
+    MeshoptSimplifier.ready,
+  ]);
+  return {
+    masonry,
+    relief,
+    flagstones,
+    inlay,
+    banner,
+    tides,
+    lancet,
+    mural,
+    rosenight,
+    rosedawn,
+    moon,
+    models: { blade, cloister, minster },
+    noise: turbulence(),
+    grain: weathering(),
   };
 }
 export type Art = Awaited<ReturnType<typeof loadArt>>;

@@ -1,4 +1,5 @@
 import {
+  Data3DTexture,
   DataTexture,
   DepthTexture,
   LinearFilter,
@@ -11,13 +12,15 @@ import {
   Uniform,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   type Scene,
   type WebGLRenderer,
 } from "three";
 import { clamp } from "../vespers/forge";
 import type { Art } from "./art";
-import { bell, field, orchard } from "./places";
+import { bell, field, lights, orchard } from "./places";
+import type { Wake } from "./wake";
 
 export const shadowLayer = 3,
   mirrorLayer = 4;
@@ -95,7 +98,7 @@ export class Lighting {
   readonly uniforms;
   readonly reflections: WebGLRenderTarget;
   readonly mirror = new PerspectiveCamera();
-  constructor(art: Art, type: WebGLRenderTarget["texture"]["type"]) {
+  constructor(art: Art, type: WebGLRenderTarget["texture"]["type"], wake: Wake) {
     this.reflections = new WebGLRenderTarget(464, 290, { type });
     this.mirror.layers.set(mirrorLayer);
     this.uniforms = {
@@ -103,15 +106,24 @@ export class Lighting {
       hour: new Uniform(0),
       mood: new Uniform(new Vector3()),
       indoors: new Uniform(0),
+      // The state of the night. See Vigil.
+      dawn: new Uniform(0),
+      joy: new Uniform(0),
+      lit: new Uniform(new Float32Array(lights.length)),
+      ring: new Uniform(new Vector4()),
+      sunrise: new Uniform(new Vector3(0.24, -0.09, -1).normalize()),
+      trail: new Uniform(wake.texture),
+      lunar: new Uniform(art.moon),
       noise: new Uniform(art.noise),
       relief: new Uniform(art.relief),
       brick: new Uniform(art.masonry),
       paving: new Uniform(art.flagstones),
-      stone: new Uniform(art.stone),
+      stone: new Uniform(art.inlay),
       sunProjection: new Uniform(new Matrix4()),
       shadowDepth: new Uniform<DepthTexture | null>(null),
       irradiance: new Uniform<DataTexture | null>(null),
       reflection: new Uniform(this.reflections.texture),
+      billows: new Uniform<Data3DTexture | null>(null),
       wisps: new Uniform<WebGLRenderTarget["texture"] | null>(null),
       skyShadow: new Uniform<WebGLRenderTarget["texture"] | null>(null),
       shadowDrift: new Uniform(new Vector2()),
@@ -143,7 +155,7 @@ export class Lighting {
     depth.dispose();
     u.shadowDepth.value = depthTexture;
   }
-  update(time: number, camera: PerspectiveCamera, floor: number) {
+  update(time: number, camera: PerspectiveCamera, floor: number, aloft = 0) {
     const { x, y, z } = camera.position;
     const c = climate(x, z),
       u = this.uniforms;
@@ -160,13 +172,13 @@ export class Lighting {
       this.lastX = x;
       this.lastZ = z;
     }
-    u.mood.value.set(c.grove, c.heat, c.choir);
-    u.indoors.value = c.church;
+    u.mood.value.set(c.grove, c.heat, c.choir).multiplyScalar(1 - aloft);
+    u.indoors.value = c.church * (1 - aloft);
     // Reflect only the lighting, windows and principal silhouettes on
     // the current landing. Stair treads fade to a rough wet response.
     const h = x < -18 && z > -26 ? orchard.h : x > 18 && z > -26 ? field.h : z < -19 ? bell.h : 0;
     u.waterLevel.value = h;
-    u.reflectionStrength.value = smooth(1 - Math.abs(h - floor) / 0.32);
+    u.reflectionStrength.value = aloft ? 0 : smooth(1 - Math.abs(h - floor) / 0.32);
     // With the bottom of the frustum above the horizon the floor is
     // entirely offscreen. This also accounts for the wider portrait lens.
     if (!u.reflectionStrength.value || camera.rotation.x >= (camera.fov * Math.PI) / 360) return false;

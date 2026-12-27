@@ -10,7 +10,7 @@ import { randomSequence, tau, type P } from "../vespers/forge";
 import { air } from "./surfaces";
 import { sides, type Workshop } from "./workshop";
 
-// A distant flight of jackdaws circles the causeway. Shoulder and wrist
+// A flight of white swallows circles the causeway. Shoulder and wrist
 // rotations have separate phases, with long glides between downstrokes.
 export function flight(w: Workshop) {
   const body: number[] = [],
@@ -107,7 +107,7 @@ export function flight(w: Workshop) {
         vec3 sky=vec3(0.,1.,0.);
         vec3 start=vec3(a*radius,17.29+seed.y*6.54+1.6*sin(phi*2.+seed.z)+.43*sin(t*1.36+seed.w),10.7-b*.64*radius);
         vec3 p=start+mat3(cross(sky,course),sky,course)*pos*(.76+seed.y*.36);
-        color=haze(vec3(.003,.004,.008),p)*.56;
+        color=haze(mix(vec3(.3,.42,.6),vec3(1.5,1.02,.68),dawn)*(.5+.5*tip+.35*max(0.,sin(wing))),p);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }
     `,

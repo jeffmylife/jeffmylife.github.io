@@ -11,8 +11,7 @@ import {
   type Scene,
 } from "three";
 import { Forge, bronze, gold, fire, tau, randomSequence, type P, type Pigment } from "../vespers/forge";
-import { pillar, arcade, fireBowl } from "../vespers/cathedral";
-import { offerings } from "../vespers/reliquary";
+import { pillar, arcade } from "../vespers/cathedral";
 import { type Lighting, mirrorLayer, shadowLayer } from "./lighting";
 import { masonry, painting } from "./surfaces";
 import type { Art } from "./art";
@@ -77,7 +76,6 @@ export class Workshop {
   private readonly template = new Object3D();
   private readonly batches = new Map<string, Batch>();
   private readonly geometry = new Map<string, BufferGeometry>();
-  private readonly offerings: Mesh[];
   constructor(
     readonly scene: Scene,
     readonly art: Art,
@@ -85,13 +83,12 @@ export class Workshop {
   ) {
     this.floor = masonry(lighting, true);
     this.stone = masonry(lighting);
-    this.flag = painting(lighting, art.brocade, "cloth", 0.78);
+    this.flag = painting(lighting, art.banner, "cloth", 1.05);
     this.lancet = painting(lighting, art.lancet, "glass", 2.67);
-    this.orrery = painting(lighting, art.orrery, "glass", 2.62);
-    this.rose = painting(lighting, art.rose, "glass", 2.84);
-    this.fresco = painting(lighting, art.canticle, "paint", 1.2);
-    this.relief = painting(lighting, art.frieze, "relief", 1.2);
-    this.offerings = [190, 3392].map((seed) => offerings(this.stone, seed));
+    this.orrery = painting(lighting, art.rosenight, "glass", 2.62);
+    this.rose = painting(lighting, art.rosedawn, "glass", 1.9);
+    this.fresco = painting(lighting, art.mural, "paint", 1.2);
+    this.relief = painting(lighting, art.tides, "relief", 1.2);
   }
 
   keep(mesh: Object3D, x: number, z: number, max: number) {
@@ -205,27 +202,31 @@ export class Workshop {
     if (glow) this.lighting.map.light(x, z, 1.6 + scale * 4.8, Math.min(5, scale * 3.86));
   }
   bowl(x: number, y: number, z: number, scale = 1) {
-    const k = scale * 0.0106;
     this.instance(
       "bowl",
-      fireBowl,
+      lotus,
       [x, y, z],
-      k,
+      scale * 1.06,
       0,
       "b" + Math.round(x / 24) + "/" + Math.round(z / 24),
       true,
     );
-    this.light(x, y + 98 * k, z, scale * 0.98);
+    this.light(x, y + 1.04 * scale, z, scale * 0.98);
     this.lighting.map.contact(x, z, 0.82 * scale, 0.85);
   }
-  shrine(x: number, y: number, z: number, yaw: number, scale = 0.012) {
-    const item = place(this.offerings[Number(this.random() > 0.5)].clone(), x, y, z, yaw, [
+  shrine(x: number, y: number, z: number, yaw: number, scale = 1) {
+    const seed = this.random() > 0.5 ? 190 : 3392;
+    this.instance(
+      "gift" + seed,
+      () => gift(seed),
+      [x, y, z],
       scale,
-      scale,
-      scale,
-    ]);
-    this.scene.add(item);
-    this.keep(item, x, z, 29);
+      yaw,
+      "g" + Math.round(x / 24) + "/" + Math.round(z / 24),
+      false,
+      29,
+      false,
+    );
     this.lighting.map.contact(x, z, 1.47);
     this.light(x, y + 0.31, z, 0.36);
   }
@@ -254,114 +255,231 @@ export function groupOf(mesh: Mesh | Group, material: Material) {
   return group;
 }
 
-// A cloaked penitent kneels beside the walkway holding out an oil lamp.
-// The carved mask and the scalloped edge are separate from the deep hood.
-export function mourner() {
+// A stone heron keeps watch beside the walkway, a lit lantern in its bill.
+export function heron() {
   const f = new Forge();
   f.shell(
     [
-      [-0.6, 0.61, 0.66],
-      [0.04, 0.67, 0.73],
-      [0.21, 0.68, 0.68],
-      [0.28, 0.56, 0.59],
-      [1.08, 0.49, 0.47, -0.065],
-      [1.63, 0.49, 0.39, -0.125],
-      [1.93, 0.29, 0.31, -0.14],
-      [2.32, 0.226, 0.25, -0.13],
-      [2.46, 0.065, 0.07, -0.19],
+      [-0.6, 0.62, 0.66],
+      [0.04, 0.6, 0.64],
+      [0.13, 0.63, 0.67],
+      [0.24, 0.57, 0.6],
+      [0.3, 0.38, 0.42],
+      [0.42, 0.29, 0.33],
     ],
     rock,
     24,
-    12,
-    0.154,
   );
-  for (let j = 0; j < 14; j++) {
-    const a = (j * tau) / 14;
-    const x = Math.sin(a),
-      z = Math.cos(a);
+  f.band(0.19, 0.64, 0.68, 0.05, brass, 0, 0, 24);
+  // Reeds climb the plinth around the feet.
+  for (let i = 0; i < 9; i++) {
+    const a = (tau * i) / 9,
+      s = Math.sin(a),
+      c = Math.cos(a),
+      top = 0.62 + 0.34 * Math.abs(Math.sin(i * 2.3));
     f.tube(
       [
-        [x * 0.71, 0.18, z * 0.728],
-        [x * 0.51, 0.87, z * 0.52 - 0.055],
-        [x * 0.45, 1.61, z * 0.34 - 0.11],
-        [x * 0.21, 1.88, z * 0.22 - 0.09],
+        [s * 0.3, 0.32, c * 0.32],
+        [s * 0.33, top * 0.72, c * 0.35],
+        [s * 0.44, top, c * 0.46],
       ],
-      [0.118, 0.072, 0.047, 0.018],
-      j % 4 === 0 ? brass : pale,
-      6,
+      [0.026, 0.021, 0.004],
+      i % 3 ? pale : trim,
+      5,
+      7,
     );
   }
-  f.oval([0, 2.07, 0.015], [0.251, 0.34, 0.256], pitch, [0.44, 0, 0]);
-  f.oval([0, 1.998, 0.16], [0.18, 0.246, 0.154], pale, [0.39, 0, 0]);
-  f.oval([0, 2.209, 0.113], [0.25, 0.22, 0.243], slate, [0.52, 0, 0]);
+  for (const s of sides) {
+    f.tube(
+      [
+        [s * 0.075, 0.36, 0.05],
+        [s * 0.08, 0.82, 0.0],
+        [s * 0.085, 0.87, -0.015],
+        [s * 0.1, 1.32, 0.03],
+      ],
+      [0.026, 0.023, 0.034, 0.05],
+      pale,
+      8,
+      12,
+    );
+    // Long coverts lie over the back and end below the short tail.
+    for (let i = 0; i < 8; i++) {
+      const k = i / 7;
+      f.tube(
+        [
+          [s * (0.09 + 0.13 * k), 1.86 - 0.16 * k, 0.13 - 0.1 * k],
+          [s * (0.2 + 0.05 * k), 1.62 - 0.12 * k, -0.18],
+          [s * (0.13 + 0.05 * k), 1.36 - 0.07 * k, -0.5 - 0.07 * k],
+          [s * 0.05, 1.2 - 0.05 * k, -0.72 - 0.05 * k],
+        ],
+        [0.05, 0.07, 0.046, 0.008],
+        i % 3 === 1 ? pale : rock,
+        7,
+        12,
+        0.12,
+      );
+    }
+  }
+  f.oval([0, 1.58, -0.12], [0.235, 0.27, 0.43], pale, [-0.4, 0, 0], 20);
   f.tube(
     [
-      [0, 2.43, 0],
-      [0, 2.23, 0.322],
-      [0, 1.91, 0.362],
-      [0, 1.78, 0.31],
+      [0, 1.68, 0.12],
+      [0, 1.95, 0.34],
+      [0, 2.2, 0.28],
+      [0, 2.42, 0.12],
+      [0, 2.63, 0.13],
+      [0, 2.71, 0.24],
     ],
-    [0.034, 0.026, 0.017, 0],
+    [0.17, 0.115, 0.078, 0.066, 0.066, 0.072],
+    pale,
+    14,
+    30,
+  );
+  f.oval([0, 2.71, 0.28], [0.079, 0.08, 0.135], pale, [0.12, 0, 0], 14);
+  f.tube(
+    [
+      [0, 2.71, 0.38],
+      [0, 2.69, 0.56],
+      [0, 2.65, 0.83],
+    ],
+    [0.045, 0.027, 0.005],
     trim,
+    7,
+  );
+  for (const s of sides)
+    f.tube(
+      [
+        [s * 0.04, 2.77, 0.26],
+        [s * 0.055, 2.79, 0.08],
+        [s * 0.05, 2.69, -0.17],
+      ],
+      [0.018, 0.015, 0.002],
+      trim,
+      5,
+      9,
+    );
+  // Its lantern has a glazed drum and a small pointed roof.
+  f.tube(
+    [
+      [0, 2.67, 0.72],
+      [0, 2.45, 0.72],
+    ],
+    0.009,
+    brass,
     5,
   );
-  for (const s of sides) {
-    const brow: P[] = [
-      [0, 2.4, 0.072],
-      [s * 0.242, 2.23, 0.173],
-      [s * 0.311, 1.97, 0.08],
-      [s * 0.281, 1.73, 0.17],
-      [s * 0.11, 1.38, 0.422],
-    ];
-    f.tube(brow, [0.062, 0.072, 0.077, 0.084, 0.024], pale, 7, 11);
+  f.shell(
+    [
+      [2.46, 0.002, 0.002, 0.72],
+      [2.4, 0.075, 0.075, 0.72],
+      [2.34, 0.12, 0.12, 0.72],
+      [2.32, 0.1, 0.1, 0.72],
+    ],
+    brass,
+    12,
+  );
+  f.oval([0, 2.2, 0.72], [0.082, 0.115, 0.082], fire, undefined, 12);
+  f.band(2.08, 0.1, 0.1, 0.04, brass, 0.72, 0, 12);
+  for (let i = 0; i < 6; i++) {
+    const a = (tau * i) / 6;
     f.tube(
       [
-        [s * 0.39, 1.71, -0.04],
-        [s * 0.513, 1.34, 0.14],
-        [s * 0.406, 1.09, 0.248],
-        [s * 0.201, 1.17, 0.674],
+        [Math.sin(a) * 0.1, 2.09, 0.72 + Math.cos(a) * 0.1],
+        [Math.sin(a) * 0.1, 2.33, 0.72 + Math.cos(a) * 0.1],
       ],
-      [0.18, 0.172, 0.224, 0.163],
-      rock,
-      11,
-      9,
-      0.088,
-    );
-    f.tube(
-      [
-        [s * 0.45, 1.75, 0.087],
-        [s * 0.59, 1.33, 0.207],
-        [s * 0.408, 1.156, 0.45],
-        [s * 0.13, 1.25, 0.68],
-      ],
-      [0.06, 0.071, 0.042, 0.03],
-      pale,
-      6,
-      10,
-    );
-    f.oval([s * 0.13, 1.218, 0.79], [0.096, 0.082, 0.18], trim);
-    f.tube(
-      [
-        [s * 0.24, 1.75, 0.21],
-        [s * 0.155, 1.62, 0.37],
-        [0, 1.52, 0.456],
-      ],
-      0.022,
-      trim,
+      0.008,
+      brass,
       4,
     );
   }
+  return f;
+}
+
+// An open lotus of beaten bronze on a turned stone stem.
+export function lotus() {
+  const f = new Forge();
   f.shell(
     [
-      [1.195, 0.061, 0.061, 0.84],
-      [1.265, 0.23, 0.23, 0.84],
-      [1.36, 0.259, 0.259, 0.84],
-      [1.35, 0.012, 0.012, 0.84],
+      [-1.3, 0.48, 0.48],
+      [0.1, 0.48, 0.48],
+      [0.24, 0.35, 0.35],
+      [0.36, 0.21, 0.21],
+      [0.62, 0.17, 0.17],
+      [0.72, 0.25, 0.25],
+      [0.86, 0.38, 0.38],
+      [0.95, 0.42, 0.42],
+      [0.95, 0.36, 0.36],
+      [0.9, 0.001, 0.001],
     ],
-    brass,
-    14,
+    slate,
+    24,
   );
-  f.oval([0, 1.36, 0.84], [0.18, 0.032, 0.18], fire);
-  f.ring([0, 2.124, -0.189], 0.492, 0.028, trim, undefined, 36);
+  f.band(0.12, 0.485, 0.485, 0.07, rock, 0, 0, 24);
+  f.band(0.4, 0.2, 0.2, 0.05, brass, 0, 0, 24);
+  for (const [n, r, high, turn] of [
+    [10, 0.44, 1.06, 0],
+    [10, 0.37, 1.13, 0.5],
+  ])
+    for (let i = 0; i < n; i++) {
+      const a = (tau * (i + turn)) / n;
+      const p = (d: number, y: number): P => [Math.sin(a) * d, y, Math.cos(a) * d];
+      f.tube(
+        [p(r * 0.52, 0.74), p(r * 0.98, 0.86), p(r * 1.13, high - 0.07), p(r * 1.1, high)],
+        [0.05, 0.105, 0.086, 0.012],
+        turn ? brass : trim,
+        7,
+        9,
+      );
+    }
+  f.oval([0, 0.95, 0], [0.3, 0.05, 0.3], [0xff9c46, 0.26, 0.6, 5.8], undefined, 14);
+  return f;
+}
+
+// Votive candles and floating flowers left at the foot of a pillar.
+export function gift(seed: number) {
+  const f = new Forge(),
+    random = randomSequence(seed);
+  for (let i = 0; i < 30; i++) {
+    const x = (random() - 0.5) * 2,
+      z = (random() - 0.5) * 0.62,
+      h = 0.05 + random() ** 1.8 * 0.34,
+      r = 0.017 + random() * 0.026;
+    f.tube(
+      [
+        [x, 0, z],
+        [x, h, z],
+        [x, h + 0.004, z],
+      ],
+      [r * 1.2, r, 0.002],
+      [0xf5dcb4, 0.08, 0.8, 0.14],
+      7,
+    );
+    if (random() < 0.2) continue;
+    f.tube(
+      [
+        [x, h, z],
+        [x, h + 0.034, z],
+        [x + 0.01, h + 0.1, z],
+      ],
+      [0.006, 0.016, 0.001],
+      paleFire,
+      5,
+    );
+  }
+  for (let i = 0; i < 5; i++) {
+    const x = (random() - 0.5) * 1.9,
+      z = 0.2 + random() * 0.34;
+    for (let j = 0; j < 8; j++) {
+      const a = (tau * j) / 8;
+      f.oval(
+        [x + Math.sin(a) * 0.075, 0.045, z + Math.cos(a) * 0.075],
+        [0.026, 0.014, 0.062],
+        [0xf5ecff, 0.1, 0.6, 0.12],
+        [-0.5, a, 0],
+        6,
+      );
+    }
+    f.oval([x, 0.05, z], [0.026, 0.022, 0.026], gold, undefined, 6);
+  }
   return f;
 }

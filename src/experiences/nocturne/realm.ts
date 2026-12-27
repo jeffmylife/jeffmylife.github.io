@@ -1,28 +1,27 @@
 import {
   DirectionalLight,
   Fog,
-  Frustum,
-  Matrix4,
-  Sphere,
-  Vector3,
   HalfFloatType,
   HemisphereLight,
   InstancedMesh,
   Mesh,
   PerspectiveCamera,
-  PointLight,
   Scene,
-  SkinnedMesh,
   Texture,
   UnsignedByteType,
   WebGLRenderer,
 } from "three";
-import { bind } from "../vespers/bindings";
-import { Figure } from "../vespers/figure";
 import { vaultedLight } from "../vespers/tempest";
 import { type Art } from "./art";
-import { Detail, SaintDetail } from "./detail";
-import { Lighting, smooth } from "./lighting";
+import type { Pose } from "./ascent";
+import { Detail } from "./detail";
+import { flora, meadow } from "./flora";
+import { cloudSea } from "./sea";
+import { Lamps } from "./lamps";
+import { Lighting } from "./lighting";
+import { Vigil } from "./vigil";
+import { Wake } from "./wake";
+import { Whale } from "./whale";
 import { Workshop } from "./workshop";
 import { passages, pavement } from "./passage";
 import { horizon } from "./horizon";
@@ -35,7 +34,7 @@ import { Clouds } from "./clouds";
 import { causeway } from "./causeway";
 import { cathedral } from "./choir";
 import { Lens } from "./lens";
-import { buildField, choir, type Walkfield, type View } from "./places";
+import { buildField, type Walkfield, type View } from "./places";
 
 export class Realm {
   readonly renderer;
@@ -47,19 +46,14 @@ export class Realm {
   readonly clouds;
   readonly detail;
   readonly lens;
+  readonly wake = new Wake();
+  readonly vigil;
+  readonly whale;
+  readonly lamps;
+  readonly flowers;
   cheap = false;
-  private readonly world;
-  private readonly ilyr;
-  private readonly nearLight = new PointLight(0xff4818, 130, 18, 1.6);
-  private readonly sight = new Frustum();
-  private readonly clip = new Matrix4();
-  private readonly shrine = new Sphere(new Vector3(0, 8.4, -58.4), 8.22);
-  private readonly saintDetail;
-  private simulated = 0;
-  private gaze = 0;
-  private grace = 0.26;
   private readonly probe = vaultedLight();
-  exposure = 0.727;
+  exposure = 0.79;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -81,27 +75,15 @@ export class Realm {
     scene.fog = new Fog(0x403747, 14, 62);
     scene.environment = this.probe;
     scene.environmentIntensity = 0.76;
-    const light = (this.lighting = new Lighting(art, type));
+    const light = (this.lighting = new Lighting(art, type, this.wake));
     this.clouds = new Clouds(renderer, light, type);
     heavens(scene, this.clouds, light);
     this.camera.layers.enable(1);
     const sun = new DirectionalLight(0xe0eaff, 3.85),
-      rim = new DirectionalLight(0xffb27a, 1.82);
+      rim = new DirectionalLight(0xffc79a, 1.82);
     sun.position.set(5, 7, -8);
     rim.position.set(-7, 6, 4);
-    this.nearLight.position.set(-2, 5.5, -55);
-    scene.add(sun, rim, this.nearLight, new HemisphereLight(0xd6eaff, 0x785346, 0.47));
-    this.world = bind(wasm);
-    this.ilyr = new Figure("saint", art.grain, art.models, art.brocade, art.choir);
-    const scale = 0.0235;
-    this.ilyr.root.scale.setScalar(scale);
-    this.ilyr.root.position.set(0, choir + 0.81, -58.4 + 327 * scale);
-    scene.add(this.ilyr.root);
-    for (let i = 0; i < 55; i++) this.field.vigil(0.18, 0);
-    this.world.wasm.snapshot();
-    this.ilyr.update(this.world, 0);
-    this.saintDetail = new SaintDetail(this.ilyr.root);
-
+    scene.add(sun, rim, new HemisphereLight(0xd6eaff, 0x785346, 0.47));
     const w = (this.workshop = new Workshop(scene, art, light));
     causeway(w);
     cathedral(w);
@@ -112,7 +94,13 @@ export class Realm {
     pavement(w);
     weather(w);
     flight(w);
+    cloudSea(w);
+    meadow(w);
+    this.flowers = flora(w, this.field);
+    this.lamps = new Lamps(w);
     w.finish();
+    this.vigil = new Vigil(light, this.wake);
+    this.whale = new Whale(scene, light);
     this.lens = new Lens(renderer, type, light);
     light.bake(renderer, scene);
     this.detail = new Detail(scene);
@@ -131,57 +119,42 @@ export class Realm {
     await this.renderer.compileAsync(this.scene, this.camera);
   }
 
-  draw(view: View, t: number, dt: number, fade = 1) {
+  // Returns true when a woken star joins the whale.
+  draw(view: View, t: number, dt: number, fade = 1, pose?: Pose) {
     const [x, z, yaw, pitch] = view,
       h = this.field.height(x, z);
-    const { camera, renderer, workshop: w, scene, lighting } = this;
-    camera.position.set(x, h + 1.635, z);
-    camera.rotation.set(pitch, -yaw, 0, "YXZ");
-    camera.updateMatrixWorld();
-    const mirror = lighting.update(t, camera, h);
-    const distance = Math.hypot(x, z + 58.4);
-    this.sight.setFromProjectionMatrix(
-      this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-    );
-    const visible =
-      this.sight.intersectsSphere(this.shrine) &&
-      (Math.abs(x) < 12.12 || Math.abs(x) < 0.26 * (z + 58.4) || Math.abs(z + 40) < 5.16);
-    const boss = this.ilyr;
-    if (visible) {
-      const close = smooth((29 - distance) / 17);
-      this.grace +=
-        (0.16 + close * (0.79 + 0.04 * Math.sin(t * 0.68)) - this.grace) * (1 - Math.exp(-2.33 * dt));
-      this.gaze += (-Math.atan2(x, Math.max(2.7, z + 58.4)) * close - this.gaze) * (1 - Math.exp(-2.72 * dt));
-      this.simulated += Math.min(0.059, dt) * (distance > 37 ? 28 : 87);
-      if (this.simulated >= 1) {
-        while (this.simulated >= 1) {
-          this.field.vigil(this.grace, this.gaze);
-          this.simulated--;
-        }
-        this.world.wasm.snapshot();
-        boss.update(this.world, t * 0.66);
-      }
-      this.saintDetail.update(distance, this.cheap);
-      boss.root.position.y = choir + 0.96 + 0.165 * Math.sin(t * 1.32);
-      this.nearLight.intensity = 94 + 45 * this.grace + 11 * Math.sin(t * 3.09);
+    const { camera, renderer, workshop: w, scene, lighting, vigil, whale } = this;
+    vigil.update(dt);
+    whale.update(t, dt, 0.16 + 0.84 * vigil.joy, Number(!!pose));
+    const joined = this.lamps.update(dt, vigil, whale);
+    if (joined) whale.receive(t);
+    if (pose) {
+      camera.position.copy(pose.position);
+      camera.rotation.order = "YXZ";
+      camera.lookAt(pose.target);
+    } else {
+      camera.position.set(x, h + 1.635, z);
+      camera.rotation.set(pitch, -yaw, 0, "YXZ");
     }
-    boss.root.visible = visible;
+    camera.updateMatrixWorld();
+    const { x: cx, z: cz } = camera.position;
+    const mirror = lighting.update(t, camera, h, Number(!!pose));
     for (const step of w.updates) step(t);
-    for (const r of w.ranges) r.mesh.visible = (x - r.x) ** 2 + (z - r.z) ** 2 < r.max * r.max;
+    for (const r of w.ranges) r.mesh.visible = (cx - r.x) ** 2 + (cz - r.z) ** 2 < r.max * r.max;
     this.clouds.draw(renderer, camera);
     if (mirror) {
-      this.detail.reflect(x, z, this.cheap);
+      this.detail.reflect(cx, cz, this.cheap);
       renderer.setRenderTarget(lighting.reflections);
       renderer.render(scene, lighting.mirror);
     }
-    this.detail.update(x, z, this.cheap);
-    this.lens.draw(scene, camera, t, this.exposure, fade);
+    this.detail.update(cx, cz, this.cheap);
+    this.lens.draw(scene, camera, t, this.exposure * (1 - 0.13 * lighting.uniforms.dawn.value), fade);
+    return joined;
   }
 
   dispose() {
-    this.saintDetail.dispose();
     this.detail.dispose();
-    const used = new Set<Texture>([this.probe]);
+    const used = new Set<Texture>([this.probe, this.wake.texture]);
     for (const value of Object.values(this.art)) if (value instanceof Texture) used.add(value);
     this.scene.traverse((node) => {
       if (!(node instanceof Mesh)) return;
@@ -190,7 +163,6 @@ export class Realm {
         for (const value of Object.values(m)) if (value instanceof Texture) used.add(value);
         m.dispose();
       }
-      if (node instanceof SkinnedMesh) node.skeleton.dispose();
       if (node instanceof InstancedMesh) node.dispose();
     });
     used.forEach((t) => t.dispose());

@@ -2,6 +2,8 @@ import type { Axes, Walk } from "./walk";
 
 export interface Commands {
   playing(): boolean;
+  flying(): boolean;
+  land(): void;
   activity(): void;
   guide(): void;
   pause(): void;
@@ -45,6 +47,13 @@ export class Controls {
     window.addEventListener(
       "keydown",
       (e) => {
+        if (commands.flying() && active(e) && !e.repeat && !(e.target instanceof HTMLButtonElement)) {
+          if (e.code === "KeyM") commands.sound();
+          else if (e.code === "KeyF") commands.fullscreen();
+          else commands.land();
+          e.preventDefault();
+          return;
+        }
         if (!commands.playing() || !active(e)) return;
         if (!motion.includes(e.code) && !shortcut.includes(e.code)) return;
         if (e.target instanceof HTMLButtonElement && e.code === "Space") return;
@@ -79,6 +88,7 @@ export class Controls {
     canvas.addEventListener(
       "pointerdown",
       (e) => {
+        if (commands.flying()) commands.land();
         if (!commands.playing() || e.button !== 0) return;
         const x = e.clientX,
           y = e.clientY;

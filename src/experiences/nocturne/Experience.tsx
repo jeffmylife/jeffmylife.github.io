@@ -10,6 +10,7 @@ import {
   Minimize,
   Pause,
   Play,
+  RotateCcw,
   Volume2,
   VolumeX,
   X,
@@ -17,7 +18,7 @@ import {
 import Link from "next/link";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Game, Quality } from "./game";
-import { places } from "./places";
+import { greatLantern, lights, places } from "./places";
 import css from "./night.module.css";
 
 type Screen = "title" | "walk" | "menu" | "error";
@@ -28,20 +29,15 @@ const brightness = [
   { name: "Brighter", value: 1.56 },
 ];
 
-function Eclipse() {
+function Lantern() {
   return (
-    <svg className={css.crest} viewBox="0 0 180 50" fill="none" stroke="currentColor" aria-hidden="true">
-      <path d="M0 25H59M121 25H180M48 21l9 4-9 4m84-8-9 4 9 4M72 25h-9m54 0h-9M90 0v13m0 24v13" />
-      <circle cx="90" cy="25" r="14.5" />
-      <circle cx="90" cy="25" r="10.2" strokeWidth=".65" />
-      <path
-        d="M90 9l2.1 12.4L98 25l-5.9 3.6L90 41l-2.1-12.4L82 25l5.9-3.6Z"
-        fill="currentColor"
-        stroke="none"
-      />
-      {Array.from({ length: 16 }, (_, i) => (
-        <path key={i} transform={`rotate(${i * 22.5} 90 25)`} d={i % 2 ? "M90 6v2.5" : "M90 3.5v5"} />
-      ))}
+    <svg className={css.crest} viewBox="0 0 180 56" fill="none" stroke="currentColor" aria-hidden="true">
+      <path d="M8 30H60M120 30h52" strokeWidth=".8" />
+      <circle cx="66" cy="30" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="114" cy="30" r="1.7" fill="currentColor" stroke="none" />
+      <path d="M90 3v7m-7 0h14m-14 38h14m-7 0v6" />
+      <path d="M83 10C72 16 72 42 83 48M97 10c11 6 11 32 0 38M90 10v7m0 24v7" />
+      <path d="M90 20c5 6 6 9 6 12a6 6 0 0 1-12 0c0-3 1-6 6-12Z" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -57,7 +53,9 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
   const [attempt, setAttempt] = useState(0);
   const [guided, setGuided] = useState(false);
   const [place, setPlace] = useState(0);
-  const [caption, setCaption] = useState({ key: 0, value: "" });
+  const [caption, setCaption] = useState({ key: 0, value: "", line: "" });
+  const [woken, setWoken] = useState(0);
+  const [flying, setFlying] = useState(false);
   const [hint, setHint] = useState(false);
   const [awake, setAwake] = useState(true);
   const [muted, setMuted] = useState(false);
@@ -120,9 +118,25 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
     setLight(b);
     engine.current?.settings(q, brightness[b].value);
   }
-  function announce(value: string) {
-    setCaption((prev) => ({ key: prev.key + 1, value }));
+  function announce(value: string, line = "") {
+    setCaption((prev) => ({ key: prev.key + 1, value, line }));
   }
+  function restart() {
+    setWoken(0);
+    setScreen("walk");
+    engine.current?.restart();
+    activity(true);
+    flashHint();
+  }
+  const arrive = useEffectEvent((index: number) => {
+    setPlace(index);
+    const left = lights.length - 1 - woken;
+    const waiting = index === greatLantern && left > 0;
+    announce(
+      places[index].name,
+      waiting ? `It will wake after ${left === 1 ? "one more light" : `${left} more lights`}.` : "",
+    );
+  });
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (e.repeat || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || walking) return;
     if (!fullViewport && !host.current?.contains(document.activeElement)) return;
@@ -169,15 +183,20 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
             pause: () => setScreen("menu"),
             guide: (on, finished) => {
               setGuided(on);
-              if (finished) {
-                announce("The Hollow Saint");
-                activity(true);
-                flashHint();
-              }
+              if (finished) activity(true);
             },
-            location: (index) => {
-              setPlace(index);
-              announce(places[index].name);
+            location: (index) => arrive(index),
+            woke: (light, count) => {
+              setWoken(count);
+              announce("", lights[light].line);
+            },
+            flight: (on, landed) => {
+              setFlying(on);
+              if (landed) {
+                setPlace(0);
+                announce("Good morning", "The ruins are yours to wander.");
+                activity(true);
+              }
             },
             activity: () => activity(),
             sound: () => soundKey(),
@@ -227,7 +246,8 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
       data-full={fullViewport}
       data-mode={screen}
       data-awake={awake}
-      aria-label="Nocturne, an Ashen Vespers walk"
+      data-flying={flying}
+      aria-label="Nocturne, a walk from night into morning"
     >
       <canvas
         key={attempt}
@@ -238,12 +258,12 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
       {screen === "title" && (
         <div className={css.title} data-ready={ready}>
           <div className={css.wordmark}>
-            <Eclipse />
+            <Lantern />
             <p className={css.kicker}>Ashen Vespers</p>
             <h1>Nocturne</h1>
             {!ready ? (
               <p className={css.loading} role="status">
-                Opening the causeway…
+                Lighting the way…
               </p>
             ) : (
               <div className={css.start}>
@@ -259,25 +279,39 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
             )}
           </div>
           {ready && (
-            <p className={css.bottomLine}>
-              A walk through the ruins <span>·</span> No combat
-            </p>
+            <p className={css.bottomLine}>Eight lights are asleep in the ruins. Walk close to wake them.</p>
           )}
         </div>
       )}
       {walking && (
         <>
           <div className={css.arrival} key={caption.key} aria-live="polite">
-            <span>{caption.value}</span>
+            {caption.value && <span>{caption.value}</span>}
+            {caption.line && <em>{caption.line}</em>}
           </div>
-          {hint && (
+          {!flying && (
+            <div className={css.lights} role="img" aria-label={`${woken} of ${lights.length} lights awake`}>
+              {lights.map((_, i) => (
+                <i key={i} data-lit={i < woken} />
+              ))}
+            </div>
+          )}
+          {flying && (
+            <div className={css.skip}>
+              <span className={css.desktop}>Press any key to land</span>
+              <span className={css.touch}>Tap to land</span>
+            </div>
+          )}
+          {hint && !flying && (
             <div className={css.hint}>
               <span className={css.desktop}>
                 {guided
                   ? "Move or drag to take over · Space to stop"
-                  : "Click or use W A S D to walk · Drag or scroll to look · Esc for places"}
+                  : "Click or use W A S D to walk · Drag or scroll to look · Follow the small star"}
               </span>
-              <span className={css.touch}>{guided ? "Drag to take over" : "Tap to walk · Drag to look"}</span>
+              <span className={css.touch}>
+                {guided ? "Drag to take over" : "Tap to walk · Drag to look · Follow the star"}
+              </span>
             </div>
           )}
         </>
@@ -344,13 +378,19 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
                   </>
                 )}
               </Button>
+              {woken > 0 && (
+                <Button className={css.altButton} onClick={restart}>
+                  <RotateCcw size={15} />
+                  Begin again
+                </Button>
+              )}
             </div>
           </div>
         </div>
       )}
       {screen === "error" && (
         <div className={css.error} role="alert">
-          <Eclipse />
+          <Lantern />
           <h2>Nocturne</h2>
           <p>{error}</p>
           <Button
@@ -360,6 +400,8 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
               setReady(false);
               setScreen("title");
               setMuted(false);
+              setWoken(0);
+              setFlying(false);
               setLight(1);
               setQuality("auto");
             }}
@@ -387,7 +429,7 @@ export default function Nocturne({ fullViewport = false }: { fullViewport?: bool
               <Download />
             </a>
           )}
-          {walking && (
+          {walking && !flying && (
             <Button
               onClick={toggleGuide}
               aria-label={guided ? "Stop guided walk" : "Start guided walk"}

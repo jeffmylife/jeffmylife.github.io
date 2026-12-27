@@ -1,7 +1,9 @@
 import { Mesh, MeshStandardMaterial, ShaderMaterial, Uniform, Vector3 } from "three";
-import { Forge, randomSequence, tau, type P } from "../vespers/forge";
-import { Workshop, pi, pitch, rock, slate, trim, sides, place } from "./workshop";
+import { Forge, randomSequence, type P, type Pigment } from "../vespers/forge";
+import { Workshop, paleFire, pi, pitch, rock, slate, trim, sides, place } from "./workshop";
 import { cityHaze, skyline } from "./city";
+
+const paleRose: Pigment = [0xff9f86, 0.1, 0.5, 3.1];
 
 // Beyond the paths, parallax passes from the near broken aqueducts to
 // the ruined city, then to the much more distant skyline in the storm.
@@ -42,7 +44,7 @@ function city(w: Workshop) {
             vec2 bump=texture2D(relief,uv).rg-.5;
             float l=max(0.,dot(normalize(normal+.91*vec3(bump,masonry)),sun));
             float lit=cloudsAbove(p);
-            vec3 tint=mix(silver,vec3(1.,.45,.24),mood.y);
+            vec3 tint=mix(mix(silver,vec3(1.,.72,.58),mood.y),vec3(3.4,2.1,1.3),dawn);
             vec3 albedo=vec3(.002,.004,.008)+block*tint*(.038+(.073+.227*lit)*l)*(.27+4.31*masonry);
             gl_FragColor=vec4(throughMist(albedo,p,lit),1.);
           }
@@ -131,42 +133,45 @@ function viaducts(w: Workshop) {
   run(19, -73, 5.9, 0.21, 7, 10.38, 4);
 }
 
-function fetters(w: Workshop) {
-  const a = new Forge();
-  const chain = (start: P, end: P, slack: number, n: number) => {
-    const q = new Vector3(...start),
-      e = new Vector3(...end);
+// Cords of small paper lanterns, strung between the towers for a festival.
+function festoons(w: Workshop) {
+  const f = new Forge();
+  const string = (start: P, end: P, slack: number, n: number) => {
+    const a = new Vector3(...start),
+      b = new Vector3(...end);
     const point = (t: number): P => {
-      const at = q.clone().lerp(e, t);
-      return [at.x, at.y - 4 * t * (1 - t) * slack, at.z];
+      const p = a.clone().lerp(b, t);
+      return [p.x, p.y - 4 * t * (1 - t) * slack, p.z];
     };
-    const length = q.distanceTo(e),
-      size = length / n;
-    const angle = Math.atan2(e.z - q.z, e.x - q.x);
-    for (let i = 0; i < n; i++) {
-      const path: P[] = [];
-      for (let j = 0; j <= 10; j++) {
-        const f = (tau * j) / 10;
-        const [x, y, z] = point((i + 0.5 + 0.715 * Math.cos(f)) / n);
-        const r = 0.329 * size * Math.sin(f);
-        path.push(i % 2 ? [x, y + r, z] : [x - Math.sin(angle) * r, y, z + Math.cos(angle) * r]);
-      }
-      a.tube(path, 0.093 * size, i % 7 ? pitch : trim, 4);
+    f.tube(
+      Array.from({ length: 25 }, (_, i) => point(i / 24)),
+      0.014,
+      pitch,
+      4,
+    );
+    for (let i = 1; i < n; i++) {
+      const [x, y, z] = point(i / n);
+      const r = i % 3 ? 0.075 : 0.115;
+      f.oval([x, y - r * 1.5, z], [r, r * 1.22, r], i % 4 === 1 ? paleRose : paleFire, undefined, 9);
+      f.oval([x, y - r * 0.38, z], [r * 0.5, 0.02, r * 0.5], trim, undefined, 7);
     }
   };
   for (const s of sides) {
-    chain([s * 9.1, 19.3, -25.21], [s * 5.8, 8.6, -7.8], 6.7, 47);
-    chain([s * 11.63, 13.38, -24.11], [s * 36.4, -13, -43], 5.7, 54);
-    chain([s * 5.8, 8.22, 7.8], [s * 5.86, 4.15, 14.11], 3.12, 25);
-    chain([s * 5.89, 4.61, 30.96], [s * 5.93, 3.58, 47.47], 3.59, 38);
-    chain([s * 4.34, 10.4, 51], [s * 24.4, -9.3, 63.2], 7.82, 52);
+    string([s * 5.8, 8.6, -7.8], [s * 9.1, 14.3, -25.21], 3.4, 17);
+    string([s * 5.8, 8.22, 7.8], [s * 5.86, 6.4, 14.11], 1.4, 8);
+    for (const [a, b] of [
+      [14.2, 30.9],
+      [30.9, 47.6],
+    ])
+      string([s * 5.9, 6.7, a], [s * 5.9, 6.7, b], 2.5, 17);
   }
-  w.add(a, 0, 0, 0, 0, false, false);
+  for (const z of [14.2, 30.9]) string([-5.9, 7.1, z], [5.9, 7.1, z], 1.5, 13);
+  w.add(f, 0, 0, 0, 0, true, false);
 }
 
 export function horizon(w: Workshop) {
   skyline(w);
   city(w);
   viaducts(w);
-  fetters(w);
+  festoons(w);
 }

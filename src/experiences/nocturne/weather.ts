@@ -123,7 +123,7 @@ function rainfall(w: Workshop) {
     w.lighting.uniforms,
     /*glsl*/ `
     attribute vec4 seed;
-    uniform float hour, indoors;
+    uniform float hour, indoors, joy, dawn;
     uniform vec3 mood;
     uniform sampler2D irradiance;
     varying vec2 v;
@@ -141,7 +141,7 @@ function rainfall(w: Workshop) {
       float splash=smoothstep(-2.,.16,world.y);
       float lamp=texture2D(irradiance,(world.xz+vec2(64.,70.))/128.).r;
       float roof=smoothstep(24.,26.,-world.z)*(1.-smoothstep(10.,12.,abs(world.x)));
-      float visible=fade*splash*(1.-roof)*(1.-indoors*.96)*(1.-mood.y);
+      float visible=fade*splash*(1.-roof)*(1.-indoors*.96)*(1.-mood.y)*(1.-joy)*(1.-dawn)*.8;
       tint=(vec3(.053,.101,.158)+vec3(.4,.12,.024)*lamp)*(visible*seed.w);
       vec4 eye=viewMatrix*vec4(world+.026*v0*wind*position.y,1.);
       eye.x+=position.x*(.0052+.00072*radius);
@@ -208,8 +208,8 @@ function motes(w: Workshop) {
         radius*=1.67;
         u=.54;
       }else if(seed.w==2.){
-        c=vec3(4.58,.38,.044);
-        p.x+=3.24*u;
+        c=mix(vec3(3.6,2.3,.7),vec3(1.7,2.7,1.3),step(.7,seed.z));
+        p.x+=2.2*u;
       }else if(seed.w==3.){
         c=mix(vec3(1.44,1.93,3.24),vec3(3.32,1.35,.32),seed.z);
         pulse*=.65;

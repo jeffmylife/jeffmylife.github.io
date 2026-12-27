@@ -191,7 +191,7 @@ function side(w: Workshop, s: number) {
     if (!entrance) {
       w.panel(w.lancet, winX, floor + 5.724, z, 3.28, 8.901, facing, true);
       w.instance("lancet", windowFrame, [x - s * 0.612, floor, z], 1, facing, "side" + s, true);
-      w.shrine(s * 9.74, floor, z, facing, 0.011);
+      w.shrine(s * 9.74, floor, z, facing, 0.92);
       w.panel(w.relief, x + s * 0.4, floor + 3.37, z, 6.85, 2.27, -facing);
     } else {
       w.panel(w.lancet, winX, floor + 8.08, middle, 2.29, 6.28, facing, true);
@@ -254,7 +254,13 @@ function roseTracery(w: Workshop, y: number, z: number, r: number) {
   for (let i = 0; i < 36; i++) {
     const t = (tau * i) / 36;
     const point = (d: number): P => [Math.cos(t) * d, Math.sin(t) * d, 0];
-    a.tube([point(r + 0.15), point(r + 0.67), point(r + (i % 3 ? 1.04 : 1.69))], [0.043, 0.11, 0], pale, 5);
+    a.oval(
+      point(r + 0.98),
+      i % 3 ? [0.07, 0.07, 0.07] : [0.16, 0.16, 0.12],
+      i % 3 ? pale : trim,
+      undefined,
+      8,
+    );
   }
   w.add(a, 0, y, z);
   w.panel(z > -40 ? w.orrery : w.rose, 0, y, z - 0.031, r * 2, r * 2, 0, true);
@@ -328,7 +334,20 @@ function facade(w: Workshop) {
     [0.218, 0.052],
     trim,
   );
-  f.ring([0, 27.2, z], 1.53, 0.115, brass);
+  // A small whale turns with the wind at the top of the roof.
+  f.oval([0, 25.4, z], [0.42, 0.42, 0.42], brass);
+  f.oval([0.35, 28.2, z], [1.32, 0.5, 0.24], brass, [0, 0, 0.06]);
+  f.tube(
+    [
+      [-0.5, 28.2, z],
+      [-1.5, 28.3, z],
+      [-2.05, 28.95, z],
+    ],
+    [0.3, 0.13, 0.05],
+    brass,
+  );
+  f.oval([-2.2, 29.12, z], [0.5, 0.09, 0.16], brass, [0, 0, 0.5]);
+  f.oval([0.35, 27.75, z], [0.2, 0.5, 0.07], brass, [0, 0, 0.6]);
   w.add(f, 0, floor, 0, 0, true);
   roseTracery(w, floor + 15.58, z + 0.59, 3.45);
 }
@@ -353,7 +372,7 @@ export function cathedral(w: Workshop) {
       w.lighting.map.contact(s * 10.71, z, 4.32, 0.92);
     }
     for (let i = 0; i < 4; i++)
-      w.shrine(s * (1.29 + i * 1.14), floor + 0.18, -55.8 - i * 0.114, 0.07 * s, 0.0117);
+      w.shrine(s * (1.29 + i * 1.14), floor + 0.18, -55.8 - i * 0.114, 0.07 * s, 0.55);
   }
   for (let i = 1; i < pillars.length; i++) vault(w, pillars[i - 1], pillars[i]);
   w.add(mass, 0, floor, 0);

@@ -1,25 +1,42 @@
 import { clamp, randomSequence } from "../vespers/forge";
-import { bell } from "./places";
+import { bell, greatLantern } from "./places";
 import { climate, smooth } from "./lighting";
+import type { Vigil } from "./vigil";
 import type { Walk } from "./walk";
 
-// A small chamber score. The music, steps and bell share a stone-room
-// impulse. Weather comes and goes between phrases, leaving room for quiet.
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+const beat = 0.94;
+
+// Two bars to a chord. Low root, then the voices an open hand would reach.
+const chords = [
+  [38, 57, 62, 66, 69, 76],
+  [35, 57, 62, 66, 69, 73],
+  [43, 59, 62, 66, 71, 74],
+  [45, 57, 62, 64, 69, 76],
+  [42, 57, 61, 66, 69, 73],
+  [43, 59, 62, 67, 69, 74],
+  [40, 59, 62, 67, 71, 78],
+  [45, 57, 61, 64, 69, 76],
+];
+// One long melody. Each woken light lets a little more of it be heard.
+const theme = [
+  78, 0, 76, 74, 0, 69, 0, 0, 71, 0, 74, 78, 0, 76, 0, 0, 79, 0, 78, 74, 0, 71, 0, 0, 69, 0, 71, 76, 0, 74, 0,
+  0, 73, 0, 74, 78, 0, 81, 0, 0, 83, 0, 81, 78, 0, 74, 0, 0, 79, 0, 78, 76, 0, 71, 0, 0, 69, 0, 73, 76, 0, 74,
+  0, 0,
+];
+
+// A small score for piano, glass and voices. There are no noise loops.
+// Every sound is a short tone that begins and ends at silence.
 class Chamber {
   private readonly out;
   private readonly wet;
   private readonly room;
-  private readonly organ;
-  private readonly choir;
-  private readonly bass;
+  private readonly soft;
   private readonly random = randomSequence(101904);
-  private readonly impacts;
-  private nextPhrase = 0;
+  private next = 0;
+  private step = 0;
   private nextBell = 0;
-  private nextThunder = 10;
-  private nextDrop = 2.7;
   private nextStep = 0;
-  private phrase = 0;
   private nearby = false;
 
   constructor(private c: AudioContext) {
@@ -29,182 +46,220 @@ class Chamber {
       return g;
     };
     const limiter = c.createDynamicsCompressor();
-    limiter.threshold.value = -16;
-    limiter.knee.value = 13;
+    limiter.threshold.value = -15;
+    limiter.knee.value = 14;
     limiter.ratio.value = 3;
     limiter.attack.value = 0.009;
     limiter.release.value = 0.4;
     limiter.connect(c.destination);
     this.out = gain(0);
     this.out.connect(limiter);
-    const impulse = c.createBuffer(2, Math.floor(c.sampleRate * 3.82), c.sampleRate);
-    // Only footsteps and distant thunder use this buffer, always as short
-    // one-shots. Roll off the treble before shaping each individual impact.
-    this.impacts = c.createBuffer(2, Math.floor(c.sampleRate * 3.79), c.sampleRate);
-    const smoothing = 1 - Math.exp((-2 * Math.PI * 1600) / c.sampleRate);
+    // The tail darkens as it decays, like a stone room full of cloth.
+    const impulse = c.createBuffer(2, Math.floor(c.sampleRate * 4.6), c.sampleRate);
     for (let k = 0; k < 2; k++) {
-      const samples = impulse.getChannelData(k),
-        impact = this.impacts.getChannelData(k);
-      let low = 0;
-      for (let i = 0; i < impact.length; i++) {
-        low += smoothing * (this.random() * 2 - 1 - low);
-        impact[i] = low;
-      }
-      for (let i = 580; i < samples.length; i++) {
-        const fade = 1 - i / samples.length;
-        samples[i] = (this.random() * 2 - 1) * fade * fade * fade;
+      const samples = impulse.getChannelData(k);
+      let low = 0,
+        lower = 0;
+      for (let i = 500; i < samples.length; i++) {
+        const u = i / samples.length;
+        const cut = 1 - Math.exp((-2 * Math.PI * (3400 * (1 - u) ** 2 + 420)) / c.sampleRate);
+        low += cut * (this.random() * 2 - 1 - low);
+        lower += cut * (low - lower);
+        samples[i] = lower * (1 - u) ** 3 * Math.min(1, (i - 500) / 900);
       }
     }
     this.room = c.createConvolver();
     this.room.buffer = impulse;
-    this.wet = gain(0.66);
+    this.wet = gain(0.9);
     this.room.connect(this.wet).connect(this.out);
-
-    // The upper harmonics carry the chord on small speakers.
-    const pipes = c.createPeriodicWave(new Float32Array(6), [0, 1, 0.27, 0.16, 0.06, 0.035]);
-    const pad = (notes: number[], level: number, wave?: PeriodicWave) => {
-      const g = gain(level);
-      g.connect(this.room);
-      g.connect(this.out);
-      for (const [j, f] of notes.entries()) {
-        const osc = c.createOscillator(),
-          mix = gain(0.079 / (1 + 0.7 * j));
-        const lfo = c.createOscillator(),
-          vibrato = gain(0.14 + 0.094 * j);
-        lfo.frequency.value = 0.066 + 0.017 * j;
-        lfo.connect(vibrato).connect(osc.frequency);
-        if (wave) osc.setPeriodicWave(wave);
-        osc.frequency.value = f;
-        osc.connect(mix).connect(g);
-        osc.start();
-        lfo.start();
-      }
-      return g.gain;
-    };
-    this.organ = pad([73.416, 110, 146.83, 220, 293.66], 0.52, pipes);
-    this.bass = pad([48.999, 73.416, 98.07, 147.3], 0, pipes);
-    this.choir = pad([146.83, 220, 293.42, 294.18, 349.228, 440.8, 587.2], 0);
+    this.soft = c.createPeriodicWave(new Float32Array(5), [0, 1, 0.17, 0.05, 0.016]);
   }
 
   enable(on: boolean) {
-    // Fade below -100 dB before the context suspends, even mid-bell.
-    this.out.gain.setTargetAtTime(on ? 0.76 : 0, this.c.currentTime, on ? 0.56 : 0.03);
+    this.out.gain.setTargetAtTime(on ? 0.86 : 0, this.c.currentTime, on ? 0.56 : 0.03);
   }
-  private note(
-    hz: number,
+
+  private tone(
+    f: number,
+    at: number,
     duration: number,
-    strength: number,
-    pan: number,
-    delay: number,
-    attack: number,
-    drift = 0,
+    level: number,
+    { pan = 0, attack = 0.012, glide = 0, wave = false, send = 1 } = {},
   ) {
     const c = this.c,
       osc = c.createOscillator(),
-      start = c.currentTime + 0.012 + delay;
-    osc.frequency.setValueAtTime(hz, start);
-    if (drift) osc.frequency.linearRampToValueAtTime(hz + drift, start + duration);
-    const gain = c.createGain(),
-      panner = c.createStereoPanner();
-    panner.pan.value = clamp(pan, -1, 1);
-    osc.connect(gain).connect(panner);
-    panner.connect(this.out);
-    panner.connect(this.room);
-    gain.gain.value = 0;
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(strength, start + attack);
-    gain.gain.exponentialRampToValueAtTime(0.000013, start + duration);
-    gain.gain.linearRampToValueAtTime(0, start + duration + 0.01);
+      vol = c.createGain(),
+      side = c.createStereoPanner();
+    const start = Math.max(at, c.currentTime + 0.012);
+    if (wave) osc.setPeriodicWave(this.soft);
+    osc.frequency.setValueAtTime(f, start);
+    if (glide) osc.frequency.exponentialRampToValueAtTime(f * glide, start + duration * 0.8);
+    side.pan.value = clamp(pan, -1, 1);
+    vol.gain.value = 0;
+    vol.gain.setValueAtTime(0, start);
+    vol.gain.linearRampToValueAtTime(level, start + attack);
+    vol.gain.exponentialRampToValueAtTime(Math.max(0.00002, level * 0.0012), start + duration);
+    vol.gain.linearRampToValueAtTime(0, start + duration + 0.02);
+    osc.connect(vol).connect(side);
+    side.connect(this.out);
+    if (send) side.connect(this.room);
     osc.start(start);
-    osc.stop(start + duration + 0.01);
+    osc.stop(start + duration + 0.03);
+  }
+
+  // Felt on strings. High partials fade first and sit slightly sharp.
+  private piano(note: number, at: number, level: number, pan = 0) {
+    const f = hz(note),
+      long = clamp(5.6 - (note - 40) * 0.055, 1.9, 6);
+    for (const [n, power] of [
+      [1, 1],
+      [2.001, 0.36],
+      [3.004, 0.13],
+      [4.011, 0.05],
+      [6.03, 0.013],
+    ])
+      if (f * n < 5200)
+        this.tone(f * n, at, long / n ** 0.62, level * power, { pan, attack: 0.007 + 0.002 * n });
+  }
+  private glass(note: number, at: number, level: number, pan = 0) {
+    this.tone(hz(note), at, 3.2, level, { pan, attack: 0.02 });
+    this.tone(hz(note) * 2.756, at, 1.1, level * 0.13, { pan, attack: 0.008 });
+  }
+  // Three slightly different singers to a note, slow to enter.
+  private voices(note: number, at: number, duration: number, level: number, attack = 2.6) {
+    for (const [cents, pan] of [
+      [-5, -0.55],
+      [1, 0.1],
+      [6, 0.5],
+    ])
+      this.tone(hz(note + cents / 100), at, duration, level, { pan, attack, wave: true });
   }
 
   private strike(level: number, pan: number) {
-    const partials = [
-      [0.5, 0.87],
-      [1, 0.98],
-      [1.201, 0.54],
-      [1.506, 0.38],
-      [2.002, 0.35],
-      [2.697, 0.26],
-      [3.003, 0.19],
-      [4.071, 0.093],
-      [5.491, 0.052],
-    ];
-    for (const [ratio, power] of partials) {
-      const f = 146.83 * ratio;
-      this.note(f, 16 / (1 + 0.55 * ratio), 0.098 * power * level, pan, 0, 0.032);
-      this.note(f + 0.46, 13 / (1 + 0.73 * ratio), 0.051 * power * level, pan * 0.68, 0.041, 0.074);
+    for (const [ratio, power] of [
+      [0.5, 0.8],
+      [1, 1],
+      [1.26, 0.3],
+      [1.498, 0.36],
+      [2.002, 0.4],
+      [2.52, 0.12],
+      [3.003, 0.16],
+      [4.02, 0.06],
+    ]) {
+      const f = hz(50) * ratio;
+      this.tone(f, 0, 14 / (1 + 0.55 * ratio), 0.1 * power * level, { pan, attack: 0.02 });
+      this.tone(f + 0.4, 0, 11 / (1 + 0.7 * ratio), 0.05 * power * level, { pan: pan * 0.6, attack: 0.05 });
     }
   }
 
-  private rustle(hz: number, sec: number, volume: number, q: number) {
+  // A light wakes. The scale climbs with the star, over a chord that blooms.
+  wake(light: number, count: number) {
+    const t = this.c.currentTime + 0.03,
+      scale = [62, 66, 69, 74, 76, 78, 81, 86, 88, 90, 93];
+    const last = light === greatLantern;
+    this.piano(38, t, 0.12);
+    this.piano(50, t, 0.09);
+    for (const [i, n] of [50, 57, 62, 66, 69].entries())
+      this.voices(n, t + 0.08 * i, last ? 11 : 6.4, last ? 0.017 : 0.0105, 0.9);
+    const n = Math.min(scale.length, 5 + count);
+    for (let i = 0; i < n; i++) {
+      const at = t + 0.18 + i * 0.105 + i * i * 0.006;
+      this.piano(scale[i], at, 0.052 - 0.0025 * i, Math.sin(i * 1.4) * 0.5);
+      if (i > 2) this.glass(scale[i] + 12, at + 0.05, 0.012, -Math.sin(i * 1.4) * 0.6);
+    }
+    if (light === 6 || last) this.strike(0.85, 0.2);
+  }
+
+  // Long gliding calls, answered an octave lower.
+  whale(power = 1) {
+    const t = this.c.currentTime + 0.05;
+    for (const [at, f, glide, long, level] of [
+      [0, 174, 1.62, 3.6, 0.046],
+      [2.7, 292, 0.61, 4.2, 0.04],
+      [5.8, 131, 1.26, 5, 0.04],
+      [6.1, 262, 1.5, 3.4, 0.015],
+    ])
+      for (const [n, k] of [
+        [1, 1],
+        [2, 0.24],
+        [3, 0.07],
+      ])
+        this.tone(f * n, t + at, long, level * k * power, {
+          glide,
+          attack: long * 0.34,
+          pan: 0.35 - at * 0.09,
+        });
+  }
+
+  // Schedule half a second ahead so a busy frame never bends the tempo.
+  score(walk: Walk, vigil: Vigil, aloft: boolean) {
     const c = this.c,
-      src = c.createBufferSource(),
-      tone = c.createBiquadFilter(),
-      vol = c.createGain();
-    src.buffer = this.impacts;
-    tone.type = "lowpass";
-    tone.frequency.value = hz;
-    tone.Q.value = q;
-    const t = c.currentTime + 0.012;
-    // The source and its envelope can round to adjacent samples. Start
-    // silent so the first sample never escapes at the default gain of 1.
-    vol.gain.value = 0;
-    vol.gain.setValueAtTime(0, t);
-    vol.gain.linearRampToValueAtTime(volume, t + sec * 0.088);
-    vol.gain.exponentialRampToValueAtTime(0.0001, t + sec);
-    vol.gain.linearRampToValueAtTime(0, t + sec + 0.03);
-    src.connect(tone).connect(vol);
-    vol.connect(this.out);
-    vol.connect(this.room);
-    src.start(t, this.random() * 0.41);
-    src.stop(t + sec + 0.03);
-  }
-
-  mix(walk: Walk) {
+      now = c.currentTime;
     const [x, z, yaw] = walk.view;
-    const { church, grove, heat, choir } = climate(x, z),
-      c = this.c,
-      t = c.currentTime;
-    const dist = Math.hypot(bell.x - x, bell.z - z);
-    const follow = (gain: AudioParam, value: number) => gain.setTargetAtTime(value, t, 0.62);
-    follow(this.organ, 0.55 + 0.16 * church + 0.14 * Math.sin(0.22 * t));
-    follow(this.bass, 0.09 + 0.72 * heat + 0.38 * choir);
-    follow(this.choir, 0.09 + 0.21 * grove + 0.5 * church + 0.29 * choir);
-    follow(this.wet.gain, 0.59 + 0.34 * church);
+    const { church, grove } = climate(x, z);
+    const full = Math.max(vigil.dawn, vigil.count / 8);
+    this.wet.gain.setTargetAtTime(0.82 + 0.3 * church, now, 0.62);
+    if (this.next < now - 0.4) this.next = now + 0.15;
+    while (this.next < now + 0.5) {
+      const at = this.next,
+        i = this.step++;
+      const chord = chords[Math.floor(i / 8) % chords.length],
+        k = i % 8;
+      const human = () => at + this.random() * 0.022;
+      const strength = aloft ? 1 : 0.62 + 0.38 * full;
+      if (k === 0) {
+        this.piano(chord[0], human(), 0.076 * strength, -0.12);
+        const voices = aloft || vigil.dawn ? 5 : full > 0.35 || church > 0.4 ? 4 : 3;
+        for (let j = 1; j <= voices; j++)
+          this.voices(
+            chord[j],
+            at + j * 0.12,
+            beat * 9.6,
+            (0.0048 + 0.0042 * full + 0.002 * church) * (aloft ? 1.35 : 1),
+          );
+        this.tone(hz(chord[0]), at, beat * 9, 0.03 + 0.02 * full, { attack: 1.4, wave: true, send: 0 });
+      }
+      // The left hand rocks gently and becomes a full arpeggio later on.
+      if (k === 3 || k === 5 || (full > 0.3 && k % 2 === 1) || aloft) {
+        const n = chord[1 + ((k * 2 + Math.floor(i / 8)) % 5)];
+        this.piano(n, human(), (0.026 + 0.012 * this.random()) * strength, 0.25 * Math.sin(i));
+      }
+      if (aloft) this.piano(chord[1 + ((k * 3 + 2) % 5)] + 12, at + beat * 0.5, 0.017, -0.3 * Math.cos(i));
+      const bar = Math.floor(i / 8) % 8;
+      const note = theme[i % theme.length];
+      if (note && (aloft || bar % 2 === 0 || full > 0.45)) {
+        this.piano(note, human(), (aloft ? 0.068 : 0.046) * (0.85 + 0.15 * this.random()), 0.1);
+        if (aloft) {
+          this.voices(note, at, beat * 2.6, 0.012, 0.22);
+          this.piano(note + 12, at + 0.02, 0.014, 0.35);
+        }
+      }
+      if (this.random() < 0.1 + 0.34 * grove + 0.1 * full) {
+        const n = chord[2 + Math.floor(this.random() * 4)] + 24;
+        this.glass(n, at + this.random() * beat, 0.0075 + 0.005 * grove, this.random() * 1.6 - 0.8);
+      }
+      this.next += beat * (aloft ? 0.82 : 1);
+    }
+    if (aloft) return;
 
-    if (t >= this.nextPhrase) {
-      const tune = [2, 1.7818, 1.4983, 1.3348, 1.4983, 2.3784, 2, 1.12246];
-      const f = 146.83 * tune[this.phrase++ % tune.length];
-      const amp = 0.048 + 0.014 * grove + 0.026 * church;
-      const pan = 0.4 * Math.sin(t * 0.232);
-      this.note(f, 15.8, amp, pan, 0.03, 2.78, -0.34);
-      this.note(f + 0.52, 14.4, amp * 0.72, -pan, 0.25, 3.28, -0.31);
-      this.note(f * 2.004, 9.6, amp * 0.36, pan, 0.08, 1.87, -0.14);
-      this.note(f * 3.001, 5.8, amp * 0.18, -pan, 0.13, 0.21, -0.23);
-      this.nextPhrase = t + 5.59;
-    }
+    const dist = Math.hypot(bell.x - x, bell.z - z);
     if (dist > 11.4) this.nearby = false;
-    if (t >= this.nextBell || (!this.nearby && dist < 8.6)) {
+    if (vigil.awake[6] && (now >= this.nextBell || (!this.nearby && dist < 8.6))) {
+      if (this.nextBell) {
+        const pan = Math.cos(yaw) * (bell.x - x) + Math.sin(yaw) * (bell.z - z);
+        this.strike(0.1 + 0.45 * smooth((35 - dist) / 32), (pan / Math.max(dist, 4)) * 0.84);
+      }
       this.nearby = dist < 11.4;
-      const pan = Math.cos(yaw) * (bell.x - x) + Math.sin(yaw) * (bell.z - z);
-      this.strike(0.168 + 0.78 * smooth((35 - dist) / 32), (pan / Math.max(dist, 4)) * 0.84);
-      this.nextBell = t + 26;
-    }
-    if (t >= this.nextThunder) {
-      this.rustle(92, 3.3, 0.62 * (1 - 0.72 * church), 4);
-      this.nextThunder = t + 19 + 19 * this.random();
-    }
-    if (t >= this.nextDrop && church < 0.5 && heat < 0.5) {
-      const f = [587.33, 733.38, 880, 1174.66][Math.floor(this.random() * 4)];
-      this.note(f, 1.45 + 2.13 * grove, 0.008 + 0.011 * grove, this.random() * 1.6 - 0.8, 0.08, 0.023);
-      this.nextDrop = t + 1.34 + 2.8 * (1 - grove) + this.random() * 2.97;
+      this.nextBell = now + beat * 32;
     }
     if (walk.distance >= this.nextStep && walk.speed > 0.64) {
       this.nextStep = walk.distance + 1.22 + Math.min(0.61, walk.speed * 0.074);
-      this.rustle(149 + 67 * this.random(), 0.214, 0.289, 1);
-      this.rustle(790 + grove * 540, 0.18, 0.029 + grove * 0.015, -3);
+      // A soft heel, and now and then a flower answering it.
+      this.tone(92 + 16 * this.random(), 0, 0.15, 0.05, { attack: 0.012, glide: 0.6, send: 0 });
+      if (this.random() < 0.55) {
+        const chord = chords[Math.floor(Math.max(0, this.step - 1) / 8) % chords.length];
+        this.glass(chord[1 + Math.floor(this.random() * 5)] + 12, 0, 0.0095, this.random() - 0.5);
+      }
     }
   }
 }
@@ -235,10 +290,25 @@ export class Sound {
       // A browser can decline audio on a managed or silent device.
     }
   }
-  update(walk: Walk) {
-    if (this.enabled && this.c && this.c.currentTime >= this.next) {
+  private get live() {
+    return this.enabled && this.c?.state === "running" ? this.chamber : undefined;
+  }
+  wake(light: number, count: number) {
+    this.live?.wake(light, count);
+  }
+  whale() {
+    this.live?.whale();
+  }
+  morning() {
+    this.live?.whale(1.35);
+  }
+  reset() {
+    this.next = 0;
+  }
+  update(walk: Walk, vigil: Vigil, aloft: boolean) {
+    if (this.c && this.live && this.c.currentTime >= this.next) {
       this.next = this.c.currentTime + 0.053;
-      this.chamber?.mix(walk);
+      this.chamber?.score(walk, vigil, aloft);
     }
   }
   dispose() {

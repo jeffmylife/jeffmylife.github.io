@@ -4,15 +4,29 @@ export type Point = [x: number, z: number];
 export type View = [x: number, z: number, yaw: number, pitch: number];
 
 export const places = [
-  { name: "Pilgrim’s Causeway", view: [0.45, 38, -0.033, 0.122] },
-  { name: "The Silent Court", view: [0.2, 7.7, -0.01, 0.203] },
+  { name: "The Lantern Road", view: [0.45, 38, -0.033, 0.122] },
+  { name: "The Moonlit Court", view: [0.2, 7.7, -0.01, 0.203] },
   { name: "Orchard of Stars", view: [-25.8, -7, -1.11, 0.215] },
-  { name: "The Painted Cloister", view: [-34.6, -34.9, -0.03, 0.117] },
-  { name: "The Drowned Choir", view: [0.15, -26, -0.003, 0.216] },
-  { name: "The Hollow Saint", view: [-2.6, -46.5, 0.23, 0.35] },
-  { name: "The Last Bell", view: [27.6, -40.5, 1.52, 0.391] },
-  { name: "Field of Cinders", view: [25.2, -7.8, 1.32, 0.126] },
+  { name: "The Painted Wall", view: [-34.6, -34.9, -0.03, 0.117] },
+  { name: "The Quiet Nave", view: [0.15, -26, -0.003, 0.216] },
+  { name: "The Great Lantern", view: [-2.6, -46.5, 0.23, 0.35] },
+  { name: "The Quiet Bell", view: [27.6, -40.5, 1.52, 0.391] },
+  { name: "The Golden Meadow", view: [25.2, -7.8, 1.32, 0.126] },
 ] satisfies { name: string; view: View }[];
+
+// Eight lights sleep in the ruins. Coming within reach is enough to wake
+// one. The great lantern above the altar answers only after the others.
+export const lights = [
+  { x: 2.25, y: 2.36, z: 26.6, reach: 4.2, stand: [0.9, 27.8], line: "The road remembers the way." },
+  { x: 0, y: 1.62, z: 0, reach: 3.8, stand: [0, 1.7], line: "The court opens like a hand." },
+  { x: -35, y: 4.2, z: -11, reach: 8.4, stand: [-30.6, -9.6], line: "Every leaf was holding a star." },
+  { x: -35, y: 6.9, z: -45.6, reach: 8.9, stand: [-35, -40.2], line: "The painted sky begins to move." },
+  { x: 0, y: 4.82, z: -40, reach: 3.6, stand: [0, -38.2], line: "The windows breathe in." },
+  { x: 0, y: 11.4, z: -58.6, reach: 11, stand: [0, -51.2], line: "The last light. Now, the morning." },
+  { x: 35, y: 9.1, z: -40, reach: 5.4, stand: [31.4, -40], line: "One clear note, after all this time." },
+  { x: 35, y: 4.1, z: -11, reach: 7.2, stand: [31, -9.4], line: "The old war is a garden now." },
+] satisfies { x: number; y: number; z: number; reach: number; stand: Point; line: string }[];
+export const greatLantern = 5;
 
 export function landmark(x: number, z: number) {
   if (x < -20) return z < -27 ? 3 : 2;
@@ -83,6 +97,9 @@ export const pedestals: Array<[x: number, z: number, r: number]> = [
   [field.x, field.z, 1.6],
   [0, -58.5, 4.8],
   [0, 51.8, 0.99],
+  [2.25, 26.6, 0.52],
+  [0, 0, 0.74],
+  [0, -40, 0.74],
 ];
 for (const sign of [-1, 1]) {
   for (const z of pillars) pedestals.push([sign * colonnade, z, 1.1]);
@@ -124,7 +141,6 @@ export interface Walkfield {
   move(dx: number, dz: number, dt: number): void;
   location(): number;
   memory: WebAssembly.Memory;
-  vigil(blaze: number, gaze: number): void;
 }
 
 export function buildField(field: Walkfield) {
@@ -140,7 +156,7 @@ export function buildField(field: Walkfield) {
   // Otherwise the route grid can find a disconnected sliver of floor there.
   for (let x = -7; x <= 7; x++) field.block(chapel.x + x, chapel.z - 7.62, 2.18);
   for (let x = -4; x <= 4; x++) field.block(x, 52, 1.2);
-  // The high altar rises in two shallow tiers behind the saint.
+  // The high altar rises in two shallow tiers below the great lantern.
   for (let x = -5; x <= 5; x++) field.block(x, -57.26, 2.18);
   for (const x of [-4, 4]) field.block(x, -59, 2.86);
   field.warp(places[0].view[0], places[0].view[1]);

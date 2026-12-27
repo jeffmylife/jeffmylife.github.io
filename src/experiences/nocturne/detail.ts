@@ -1,14 +1,4 @@
-import {
-  BufferAttribute,
-  BufferGeometry,
-  DynamicDrawUsage,
-  InstancedMesh,
-  Mesh,
-  SkinnedMesh,
-  Sphere,
-  type Group,
-  type Scene,
-} from "three";
+import { BufferAttribute, BufferGeometry, InstancedMesh, Mesh, Sphere, type Scene } from "three";
 import { MeshoptSimplifier } from "meshoptimizer/simplifier";
 import { mirrorLayer } from "./lighting";
 
@@ -53,13 +43,7 @@ export class Detail {
   constructor(scene: Scene) {
     scene.updateMatrixWorld(true);
     scene.traverse((mesh) => {
-      if (
-        !(mesh instanceof Mesh) ||
-        !mesh.frustumCulled ||
-        mesh instanceof SkinnedMesh ||
-        mesh.material.isMeshStandardMaterial
-      )
-        return;
+      if (!(mesh instanceof Mesh) || !mesh.frustumCulled || mesh.material.isMeshStandardMaterial) return;
       const high: BufferGeometry = mesh.geometry;
       if (high.getAttribute("position").array instanceof Uint16Array) return;
       const reflect = mesh.layers.isEnabled(mirrorLayer);
@@ -104,33 +88,5 @@ export class Detail {
   dispose() {
     for (const { mesh, high } of this.items) mesh.geometry = high;
     for (const [high, low] of this.levels) if (low !== high) low.dispose();
-  }
-}
-
-// Keep the saint visible through the open doorway from across the court.
-// The same skin weights, cloth buffers and materials feed both levels.
-export class SaintDetail {
-  private pieces: { mesh: Mesh; low: BufferGeometry; high: BufferGeometry }[] = [];
-  constructor(root: Group) {
-    root.traverse((mesh) => {
-      if (!(mesh instanceof Mesh)) return;
-      const high: BufferGeometry = mesh.geometry;
-      if (
-        high.attributes.position instanceof BufferAttribute &&
-        high.attributes.position.usage === DynamicDrawUsage
-      )
-        return;
-      const low = reduce(high);
-      if (low !== high) this.pieces.push({ mesh, low, high });
-    });
-  }
-  update(distance: number, cheap: boolean) {
-    for (const { mesh, low, high } of this.pieces) mesh.geometry = distance > (cheap ? 13 : 24) ? low : high;
-  }
-  dispose() {
-    for (const { mesh, low, high } of this.pieces) {
-      mesh.geometry = high;
-      low.dispose();
-    }
   }
 }

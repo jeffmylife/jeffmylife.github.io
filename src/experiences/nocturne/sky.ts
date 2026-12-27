@@ -28,6 +28,9 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
         float t=shell(cameraPosition,ray,altitude);
         return cameraPosition.xz+ray.xz*t-wind*hour;
       }
+      uniform sampler2D lunar;
+      uniform vec3 sunrise;
+      const float radius_=.128;
       uniform mat3 viewSky;
       uniform mat4 projectionMatrix;
       float stars(vec3 dir,float density){
@@ -68,28 +71,40 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
         float h=max(0.,dir.y);
         float burn=mood.y;
         float rim=pow(1.-h,4.);
-        vec3 hazeTint=mix(skyColor()*2.15,vec3(.45,.089,.021),burn);
+        vec3 hazeTint=mix(skyColor()*2.15,vec3(.37,.22,.24),burn*(1.-dawn));
         vec3 c=vec3(.001,.004,.012)+hazeTint*rim*.61;
         float gap=length(dir-axis);
+        // Gold beside the sun, rose around the horizon, blue overhead.
+        float toward=max(0.,.5+.5*dot(dir,sunrise));
+        float glowing=pow(toward,5.);
+        vec3 morning=mix(vec3(.52,.27,.4),vec3(1.8,.76,.24),glowing);
+        morning=mix(morning,mix(vec3(.2,.26,.55),vec3(.98,.5,.42),glowing),smoothstep(.015,.2,h));
+        morning=mix(morning,vec3(.05,.17,.47),smoothstep(.12,.62,h));
+        c=mix(c,morning,dawn);
         if(gap<.96){
           vec3 east=normalize(cross(axis,vec3(0.,1.,0.)));
           vec3 north=cross(east,axis);
-          float angle=atan(dot(dir,north),dot(dir,east));
-          float r=.081, d=gap-r;
-          vec2 limb=vec2(cos(angle),sin(angle));
-          vec3 prominences=texture2D(wisps,limb*.46+hour*vec2(-.011,.002)).rgb;
-          float flare=dot(prominences,vec3(2.11,.34,.45))-1.35;
-          float corona=smoothstep(.018,.45,flare)*smoothstep(-.002,.008,d);
-          vec3 hot=mix(vec3(1.17,.726,.372),vec3(1.47,.262,.075),burn);
-          float fade=1.-smoothstep(.59,.96,gap);
-          c+=hot*fade*(.37*exp(-max(d,0.)*(26.+5.*flare))+.021*exp(-max(d,0.)*6.));
-          c+=fade*vec3(.22,.37,.59)*exp(-max(d,0.)*7.6);
-          c=mix(vec3(.002,.004,.008)+.033*c,c,smoothstep(-.00075,.00075,d));
-          c+=hot*max(.31,.71+.72*flare)*(1.42*exp(-abs(d)*325.)+4.8*exp(-abs(d)*920.));
-          c+=hot*corona*(.31+.31*prominences.g)*exp(-abs(d)*58.);
-          c+=hot*pow(max(0.,cos(angle+2.15+.29*sin(hour*.073))),51.)*exp(-abs(d)*114.)*4.26;
+          vec2 face=vec2(dot(dir,east),dot(dir,north))/radius_;
+          float d=gap-radius_;
+          float fade=1.-smoothstep(.5,.96,gap);
+          vec3 cool=mix(vec3(.62,.81,1.12),vec3(1.02,.84,.86),burn);
+          c+=cool*fade*(1.-dawn)*(.34*exp(-max(d,0.)*15.)+.12*exp(-max(d,0.)*4.2));
+          if(d<.004){
+            vec3 stone=texture2D(lunar,.5+.4965*face).rgb;
+            stone*=stone*1.15;
+            // A little relief from a light just outside the frame.
+            float limb=sqrt(max(0.,1.-dot(face,face)));
+            vec3 disc=stone*mix(vec3(1.32,1.42,1.62),vec3(1.7,1.42,1.28),burn)*(.62+.52*limb)+vec3(.012,.02,.04);
+            disc=mix(disc,c+stone*.16,dawn*.93);
+            c=mix(disc,c,smoothstep(-.0011,.0011,d));
+          }
         }
-        float openSky=smoothstep(.06,.49,h)*smoothstep(.09,.34,gap);
+        // The sun clears the rooftops slowly, already too bright to look at.
+        float s_=length(dir-sunrise);
+        float up_=smoothstep(.16,.75,dawn);
+        c+=dawn*vec3(1.7,.74,.25)*(.62*exp(-s_*5.4)+.5*exp(-s_*16.));
+        c+=up_*vec3(9.,5.6,2.7)*smoothstep(.046,.041,s_)+up_*vec3(3.4,1.7,.62)*exp(-max(0.,s_-.041)*42.);
+        float openSky=smoothstep(.06,.49,h)*smoothstep(.13,.4,gap)*(1.-dawn)*(.72+.85*joy);
         // A distant band of stars stays fixed as the vapour crosses it.
         vec3 ortho=normalize(vec3(.61,.181,-.784));
         vec2 chart=vec2(dot(dir,vec3(.784,0.,.61)),dir.y)+dir.x*vec2(.2,.39);
@@ -101,7 +116,7 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
         float west=smoothstep(.05,.68,-dir.x)*(1.-smoothstep(.78,.962,h));
         if(west>.001){
           vec3 bow=northLight(dir,0.)+.71*northLight(dir,3.941);
-          c+=bow*west*(.46+1.22*mood.x);
+          c+=bow*west*(.38+1.1*mood.x+.8*joy)*(1.-dawn);
         }
         c+=openSky*(silver*.018*dust.r+
           vec3(.24,.26,.43)*band*current*(.066+.15*dust.g));
@@ -120,8 +135,8 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
         float opacity=mix(field.a,smoothstep(-.03,.69,body),.83);
         float front=clamp(field.a*(1.-field.a)*4.,0.,1.);
         float crest=exp(-abs(body-.51)*18.)*front;
-        vec3 cold=mix(vec3(.29,.56,1.),vec3(1.61,.32,.116),burn);
-        vec3 white=mix(vec3(.61,.81,1.),vec3(1.96,.83,.33),burn);
+        vec3 cold=mix(mix(vec3(.29,.56,1.),vec3(.82,.5,.62),burn),vec3(.8,.42,.56),dawn);
+        vec3 white=mix(mix(vec3(.61,.81,1.),vec3(1.3,.93,.82),burn),vec3(2.1,1.22,.66),dawn);
         vec3 glow=vec3(.008,.016,.039)*(.49*field.a+.16*field.r);
         float scattering=clamp(.73-5.2*ridges,.11,2.)*smoothstep(-.29,.227,body);
         float fine=exp(-abs(body-.48)*4.)*front;
@@ -129,6 +144,10 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
             (.048+.74*exposure)*(.29+1.25*field.r);
         glow+=cold*(.079+.30*exposure)*field.r*scattering;
         glow+=white*(.28+.64*pow(phase,3.)+1.5*pow(phase,25.))*field.b*scattering;
+        // By morning the deck has broken up, lit gold from underneath.
+        vec3 billow_=mix(vec3(.27,.23,.42),vec3(1.9,.92,.56),clamp(.08+field.r*.95+crest*.8+pow(toward,9.)*.5,0.,1.));
+        glow=mix(glow,billow_*opacity*(.55+.6*pow(toward,4.))+glow*.5,dawn);
+        opacity*=1.-.46*dawn;
         float cloudFade=smoothstep(.0,.115,h);
         c=c*(1.-opacity*cloudFade)+glow*cloudFade;
 
@@ -141,9 +160,9 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
         float smoke=smoothstep(.45,.717,billow)*smoothstep(.05,.16,h)*(1.-smoothstep(.56,.87,h));
         float breaks=exp(-abs(billow-.568)*18.);
         float light=(.063+.31*exposure)*(1.-field.a*.68);
-        float cover=smoke*(.91-.05*exposure);
-        c=mix(c,cold*(.016+light*breaks*.69),cover);
-        c+=white*smoke*breaks*light*(.25+1.27*lace.b)*smoothstep(.055,.107,gap);
+        float cover=smoke*(.91-.05*exposure)*(1.-.8*dawn);
+        c=mix(c,cold*(.016+light*breaks*.69+.5*dawn),cover);
+        c+=white*smoke*breaks*light*(.25+1.27*lace.b)*smoothstep(.055,.107,gap)*(1.-.5*dawn);
         float oblique=max(0.,dot(dir,source));
         // The sun's rays through a thin lower shelf converge at the
         // source. Project that fan onto the moving layer in world space.
@@ -157,13 +176,15 @@ export function heavens(scene: Scene, clouds: Clouds, lighting: Lighting) {
         float streak=smoothstep(.40,.71,finger*.72+comb*.33);
         float rays=.21*pow(field.g,2.7)+(.026+.19*pow(field.g,2.1))*streak;
         rays*=1.-.55*field.a;
-        float dusk=smoothstep(.068,.188,radius)*smoothstep(.08,.162,gap);
-        c+=mix(vec3(.34,.61,1.),vec3(1.21,.33,.12),burn)*
+        float dusk=smoothstep(.068,.188,radius)*smoothstep(.13,.21,gap);
+        c+=mix(mix(vec3(.34,.61,1.),vec3(1.05,.76,.62),burn),vec3(1.6,.86,.4),dawn)*
            (rays*pow(oblique,6.)*dusk);
         // Light from the city catches on the underside of the lowest bank.
         float glowBand=exp2(-14.*abs(dir.y-.058));
         c+=hazeTint*(.26+1.39*lace.r)*glowBand;
-        c=mix(skyColor()*.68,c,smoothstep(-.24,.014,dir.y));
+        vec3 below=skyColor()*mix(.68,1.1,dawn);
+        below+=dawn*vec3(1.2,.55,.2)*pow(max(0.,dot(dir,normalize(vec3(sunrise.x,0.,sunrise.z)))),5.);
+        c=mix(below,c,smoothstep(-.24,.014,dir.y));
         gl_FragColor=vec4(c,1.);
       }
     `,

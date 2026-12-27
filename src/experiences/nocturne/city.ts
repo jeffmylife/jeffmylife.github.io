@@ -17,7 +17,7 @@ export const cityHaze = /*glsl*/ `
     float mu=max(0.,dot(dir,axis));
     float haze=smoothstep(18.,282.,dist);
     vec3 tone=skyColor();
-    vec3 lit=mix(tone,mix(vec3(.25,.38,.56),vec3(.68,.24,.11),mood.y),pow(mu,12.)*.77);
+    vec3 lit=mix(tone,mix(mix(vec3(.25,.38,.56),vec3(.58,.42,.42),mood.y),vec3(1.35,.74,.38),dawn),pow(mu,12.)*.77);
 
     vec2 wind=vec2(2.04,.78)*hour;
     vec2 at=p.xz-dir.xz*min(41.,dist*.17);
@@ -26,12 +26,15 @@ export const cityHaze = /*glsl*/ `
     float bank=vapor.r*.71+texture2D(wisps,eddy).r*.29;
     float sea=1.-smoothstep(-27.,7.,p.y-67.*(bank-.47));
     float belt=exp(-.073*abs(p.y-77.*(vapor.b-.48)+10.));
-    float veil=clamp(.068+.71*haze+.57*sea+.33*belt,0.,1.);
+    float veil=clamp(.068+mix(.71,.6,dawn)*haze+(.57*sea+.33*belt)*(1.-.75*dawn),0.,1.);
     float silvering=(.22+.91*haze+.29*belt+.47*sea)*(.57+.61*sunlight);
     vec3 mistColor=lit*silvering;
     vec3 c=mix(stone,mistColor,veil);
-    c+=lit*bank*(.05+.44*belt)*(.43+sunlight);
-    return mix(c,tone*.68,1.-smoothstep(-44.,-22.,p.y));
+    c+=lit*bank*(.05+.44*belt)*(.43+sunlight)*(1.-.8*dawn);
+    // Roofs dissolve softly into the ocean of cloud around their feet.
+    float shore=1.-smoothstep(-14.,mix(2.,11.,smoothstep(60.,230.,length(p.xz))),p.y+16.*(bank-.5));
+    vec3 foam=mix(vec3(.05,.078,.12),mix(vec3(.4,.33,.5),vec3(1.4,.8,.5),pow(mu,3.)),dawn);
+    return mix(c,foam,shore*.92);
   }
 `;
 
@@ -54,14 +57,14 @@ const district = /*glsl*/ `
     vec2 width=max(vec2(.025),fwidth(face));
     vec2 slit=vec2(.067,.284)-vec2(max(0.,u.y-.11)*.31,0.);
     vec2 aperture=1.-smoothstep(slit-width*.49,slit+width*.5,abs(u));
-    float windowLight=aperture.x*aperture.y*step(.914,cells)*step(.001,keep);
+    float windowLight=aperture.x*aperture.y*step(mix(.952,.69,joy),cells)*step(.001,keep);
     windowLight*=smoothstep(-16.,-4.,p.y)*(.84+.16*sin(2.2*hour+cells*145.));
     float variation=.16+4.6*y709(texture2D(brick,face*.45).rgb);
     float rib=smoothstep(.344,.469,abs(u.x));
-    vec3 colour=mix(silver,vec3(1.,.4,.19),mood.y);
-    vec3 stone=vec3(.0015,.0035,.006)+colour*max(0.,dot(n,source))*(.006+.013*sunlit);
+    vec3 colour=mix(mix(silver,vec3(1.,.7,.55),mood.y),vec3(17.,9.6,5.2),dawn);
+    vec3 stone=mix(vec3(.0015,.0035,.006),vec3(.035,.031,.06),dawn)+colour*max(0.,dot(n,source))*(.006+.013*sunlit);
     stone*=variation*(.69+.51*rib);
-    stone+=vec3(1.74,.44,.092)*windowLight;
+    stone+=vec3(1.9,.86,.28)*windowLight*(1.-.7*dawn);
     gl_FragColor=vec4(throughMist(stone,p,sunlit),1.);
   }
 `;

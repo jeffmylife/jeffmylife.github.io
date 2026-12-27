@@ -12,7 +12,8 @@ import { loadArt } from "./art";
 import { Controls } from "./controls";
 import { Walk } from "./walk";
 import { Realm } from "./realm";
-import { landmark, type Point } from "./places";
+import { Ascent } from "./ascent";
+import { landmark, lights, greatLantern, type Point, type View } from "./places";
 import { Sound } from "./sound";
 
 export type Quality = "auto" | "smooth" | "detail";
@@ -20,6 +21,8 @@ type Callbacks = {
   pause(): void;
   guide(active: boolean, finished: boolean): void;
   location(place: number): void;
+  woke(light: number, count: number): void;
+  flight(on: boolean, landed: boolean): void;
   activity(): void;
   sound(): void;
   full(): void;
@@ -80,6 +83,11 @@ export class Game {
   private dead = false;
   private lastChange = 0;
   private candidate = 0;
+  private ascent: Ascent | null = null;
+  private pending = 0;
+  private flood = 0;
+  private nextLead = 0;
+  private lead: Point | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -92,7 +100,9 @@ export class Game {
     this.marker.visible = false;
     realm.scene.add(this.marker);
     this.controls = new Controls(canvas, this.walk, {
-      playing: () => this.playing && !this.hidden,
+      flying: () => this.playing && !!this.ascent,
+      land: () => this.land(true),
+      playing: () => this.playing && !this.hidden && !this.ascent,
       pause: () => this.pause(),
       guide: () => this.setGuide(!this.walk.guided),
       target: (x, y) => this.point(x, y),
@@ -208,7 +218,88 @@ export class Game {
     }
     if (!this.title) this.curtain = this.still ? 0 : Math.max(0, this.curtain - dt * 1.65);
     this.realm.lens.finish.uniforms.title.value = this.curtain;
-    this.realm.draw(this.walk.view, this.age, dt, this.fade);
+    this.realm.lens.finish.uniforms.flood.value = this.flood;
+    if (this.realm.draw(this.view(), this.age, dt, this.fade, this.ascent?.pose)) this.sound.whale();
+  }
+
+  // Let the title breathe. The view leans a little, as if standing there.
+  private view(): View {
+    const { view } = this.walk;
+    if (!this.title || this.still) return view;
+    const t = this.age;
+    return [
+      view[0] + 0.24 * Math.sin(t * 0.13),
+      view[1],
+      view[2] + 0.05 * Math.sin(t * 0.09),
+      view[3] + 0.012 * Math.sin(t * 0.17),
+    ];
+  }
+
+  private tend(dt: number, [x, z]: View) {
+    const { vigil, wake, lamps, field } = this.realm;
+    wake.walk(x, z);
+    const moment = vigil.visit(x, z);
+    if (moment) {
+      this.sound.wake(moment.light, moment.count);
+      this.eventsOut.woke(moment.light, moment.count);
+      this.eventsOut.activity();
+      this.nextLead = 0;
+      this.lead = null;
+      if (moment.light === greatLantern) this.pending = this.walk.guided ? 60 : 8.5;
+    }
+    if (this.pending) {
+      if (!this.walk.guided) this.pending = Math.min(this.pending, this.walk.finished ? 1.8 : 8.5);
+      this.pending = Math.max(0.001, this.pending - dt);
+      this.flood = Math.max(0, 1 - this.pending / 1.7);
+      if (this.pending <= 0.001) this.rise();
+    } else this.flood = Math.max(0, this.flood - dt / 2.6);
+
+    this.nextLead -= dt;
+    const goal = vigil.next(x, z);
+    if (this.nextLead <= 0) {
+      this.nextLead = 0.7;
+      this.lead = goal < 0 || this.walk.guided ? null : this.walk.ahead(lights[goal].stand, 5.4);
+    }
+    if (this.lead) {
+      const [u, v] = this.lead;
+      const far = Math.hypot(u - x, v - z);
+      lamps.lead(u, field.height(u, v) + 1.35, v, vigil.since > 5.5 && far > 1.8 ? 1 : 0, dt);
+    } else lamps.lead(x, -9, z, 0, dt);
+  }
+
+  // Everything is awake. Leave the ground and go and meet the morning.
+  private rise() {
+    this.pending = 0;
+    this.controls.release();
+    this.walk.place(0);
+    this.realm.vigil.morning(this.still);
+    if (this.still) {
+      this.place = this.candidate = 0;
+      this.eventsOut.flight(false, true);
+      return;
+    }
+    this.ascent = new Ascent();
+    this.realm.whale.launch();
+    this.sound.morning();
+    this.eventsOut.flight(true, false);
+  }
+  land(early = false) {
+    if (!this.ascent) return;
+    this.ascent = null;
+    this.realm.vigil.morning(early);
+    this.last = 0;
+    this.place = this.candidate = 0;
+    if (early) this.fade = 0.025;
+    this.eventsOut.flight(false, true);
+    this.canvas.focus({ preventScroll: true });
+  }
+  restart() {
+    this.ascent = null;
+    this.pending = this.flood = 0;
+    this.lead = null;
+    this.realm.vigil.reset();
+    this.sound.reset();
+    this.jump(0);
   }
 
   private loop = (now: number) => {
@@ -224,8 +315,17 @@ export class Game {
     if (this.playing) {
       this.budget(elapsed);
       this.fade = Math.min(1, this.fade + dt * 1.8);
+      if (this.ascent) {
+        this.flood = Math.max(0, this.flood - dt / 2.6);
+        if (this.ascent.update(dt, this.realm.whale)) this.land();
+        this.sound.update(this.walk, this.realm.vigil, true);
+        this.paint(dt);
+        this.frames.submitted();
+        return;
+      }
       const view = this.walk.advance(dt, this.controls.read());
-      this.sound.update(this.walk);
+      this.tend(dt, view);
+      this.sound.update(this.walk, this.realm.vigil, false);
       if (this.walk.guided !== this.guide) {
         this.guide = this.walk.guided;
         this.eventsOut.guide(this.guide, this.walk.finished);
@@ -261,6 +361,8 @@ export class Game {
     this.activate();
   }
   jump(place: number) {
+    this.ascent = null;
+    this.eventsOut.flight(false, false);
     this.walk.place(place);
     this.place = this.candidate = place;
     this.markerAt = -8;
@@ -289,7 +391,7 @@ export class Game {
   settings(quality: Quality, light: number) {
     this.quality = quality;
     this.scale = 1;
-    this.realm.exposure = 0.727 * light;
+    this.realm.exposure = 0.79 * light;
     this.resize();
   }
   dispose() {

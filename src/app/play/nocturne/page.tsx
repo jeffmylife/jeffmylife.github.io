@@ -3,11 +3,11 @@ import Nocturne from "@/experiences/nocturne/Experience";
 
 const title = "Nocturne · Ashen Vespers";
 const description =
-  "Explore a moonlit cathedral, a flooded orchard and the ruins of Ashen Vespers. Wander freely in 3D or take a guided walk.";
+  "Carry light through a moonlit cathedral. Flowers open in your footsteps, and a whale made of stars waits for the morning. Wander freely in 3D or take a guided walk.";
 const images = [
   {
     url: "/nocturne/cover.webp",
-    alt: "A firelit causeway beneath a black sun leading to a ruined cathedral",
+    alt: "A lantern-lit road strewn with flowers leads to a cathedral beneath a full moon, as a whale made of stars swims past its towers",
   },
 ];
 

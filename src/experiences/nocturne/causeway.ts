@@ -11,7 +11,7 @@ import {
   type Bridge,
   type Island,
 } from "./places";
-import { Workshop, brass, rock, slate, pale, pitch, trim, front, pi, sides, mourner } from "./workshop";
+import { Workshop, brass, rock, slate, pale, pitch, trim, front, pi, sides, heron } from "./workshop";
 
 function crossing(w: Workshop, b: Bridge, index: number) {
   const { at, top, len, h, y, flat, steps, w: width, ux, uz } = b;
@@ -121,17 +121,9 @@ function crossing(w: Workshop, b: Bridge, index: number) {
         bridge.block([edge + side * 0.41, base - 0.48, -t], [1.56, 2.41, 1.54], slate);
         bridge.block([edge + side * 0.41, base + 0.62, -t], [1.67, 0.23, 1.61], rock);
         bridge.block([edge + side * 0.41, base + 0.47, -t], [1.68, 0.051, 1.62], brass);
-        const scale = 1.54;
-        w.instance(
-          "mourner",
-          mourner,
-          [px, base + 0.61, pz],
-          scale,
-          (-side * pi) / 2 + 0.22 * side,
-          "road",
-          true,
-        );
-        w.light(px - side * 1.26, base + 2.72, pz + 0.25, 0.55);
+        const scale = 1.34;
+        w.instance("heron", heron, [px, base + 0.61, pz], scale, (-side * pi) / 2 + 0.3 * side, "road", true);
+        w.light(px - side * 0.92, base + 3.46, pz + 0.27, 0.42);
       } else {
         bridge.block([edge + side * 0.32, base - 0.72, -t], [1.14, 2.48, 1.07], rock);
         bridge.block([edge + side * 0.32, base + 0.51, -t], [1.18, 0.15, 1.16], pale);
@@ -219,7 +211,7 @@ export function causeway(w: Workshop) {
         z = sign * 7.8;
       w.tower(x, 0, z, sign < 0 ? 16.5 : 12.3, 1.26, "court", true);
       w.banner(x, 6.65, z + 0.87, 1.53, 4.92);
-      w.shrine(x, 0, z + 1.32, -0.21 * s);
+      w.shrine(x, 0, z + 1.5, -0.21 * s);
     }
   w.span(0, 0, -7.8, 11.6, 11.15, 0, false, "court");
   w.span(0, 0, 7.8, 11.6, 12, 0, true, "court");
@@ -243,7 +235,7 @@ export function causeway(w: Workshop) {
   for (let i = 0; i < 32; i++) {
     const a = (tau * i) / 32;
     const p = (r: number): P => [Math.sin(a) * r, 6.8 + Math.cos(a) * r, 51];
-    gateway.tube([p(2.2), p(2.78), p(i % 4 ? 2.9 : 3.77)], [0.027, 0.085, 0], trim, 5);
+    gateway.oval(p(2.86), i % 4 ? [0.05, 0.05, 0.05] : [0.12, 0.12, 0.12], i % 4 ? trim : gold, undefined, 8);
   }
   w.span(0, 0, 51, 8.72, 13.4);
   w.add(gateway, 0, 0, 0, 0, true);

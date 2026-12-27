@@ -13,7 +13,7 @@ export const EXPERIENCE_REGISTRY: Record<string, ExperienceEntry> = {
   nocturne: {
     id: "nocturne",
     title: "Nocturne",
-    description: "A quiet 3D walk through the ruins of Ashen Vespers.",
+    description: "A quiet 3D walk that wakes the ruins and ends in the morning.",
     Component: lazy(() => import("./nocturne/Experience")),
   },
   vespers: {

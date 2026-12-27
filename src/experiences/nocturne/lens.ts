@@ -44,7 +44,7 @@ const diffusion = /*glsl*/ `
 
 const grading = /*glsl*/ `
   uniform sampler2D field, halo, veil, fog;
-  uniform float exposure, shade, grain, title;
+  uniform float exposure, shade, grain, title, flood, dawn;
   uniform vec2 texel;
   varying vec2 st;
   float luma(vec3 v){return dot(v,vec3(.238,.694,.068));}
@@ -75,14 +75,16 @@ const grading = /*glsl*/ `
     c=mix(c,vec3(l),.065);
     vec2 uv=st*2.-1.;
     float vignette=1.-.59*smoothstep(.165,1.93,dot(uv,uv));
-    c*=mix(vec3(.76,.88,1.037),vec3(1.06,.979,.915),smoothstep(.04,.56,l));
-    c+=texture2D(halo,st).rgb*.17+texture2D(veil,st).rgb*.116;
+    c*=mix(mix(vec3(.8,.9,1.04),vec3(1.06,.985,.93),smoothstep(.04,.56,l)),vec3(1.035,.985,.95),dawn);
+    c=mix(c,max(vec3(0.),mix(vec3(dot(c,vec3(.22,.7,.08))),c,1.16)-.012),dawn);
+    c+=texture2D(halo,st).rgb*.18+texture2D(veil,st).rgb*mix(.15,.12,dawn);
     c*=mix(1.,.215+.79*smoothstep(.035,.529,st.y),title);
-    c=film(max(vec3(0.),c*exposure*vignette-.0021));
+    c+=flood*flood*vec3(2.6,1.72,.92);
+    c=film(max(vec3(0.),c*exposure*vignette-.0014));
     gl_FragColor=vec4(c,1.);
     #include <colorspace_fragment>
     float n=fract(52.982*fract(dot(gl_FragCoord.xy+grain,vec2(.06711056,.00583715))));
-    gl_FragColor.rgb=clamp((gl_FragColor.rgb-.163)*1.048+.161+(n-.5)*.016,0.,1.)*shade;
+    gl_FragColor.rgb=clamp((gl_FragColor.rgb-.163)*1.048+.161+(n-.5)*.011,0.,1.)*shade;
   }
 `;
 
@@ -149,6 +151,8 @@ export class Lens {
         halo: new Uniform(this.diffuse.texture),
         veil: new Uniform(this.long.texture),
         title: new Uniform(0),
+        flood: new Uniform(0),
+        dawn: light.uniforms.dawn,
         exposure: new Uniform(0.91),
         grain: new Uniform(0),
         shade: new Uniform(1),

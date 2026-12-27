@@ -69,9 +69,7 @@ export class Walk {
     this.time = chosen;
     const gap = Math.hypot(tx - x, tz - z);
     this.aligned =
-      gap < 0.004 &&
-      Math.abs(arc(heading - yaw)) < 0.01 &&
-      Math.abs(pitch - this.view[3]) < 0.01;
+      gap < 0.004 && Math.abs(arc(heading - yaw)) < 0.01 && Math.abs(pitch - this.view[3]) < 0.01;
     if (gap > 0.13) {
       this.route = this.paths.find([x, z], [tx, tz]);
       if (!this.route.length) return;
@@ -84,6 +82,19 @@ export class Walk {
     this.stop();
     this.route = path;
     return path[path.length - 1];
+  }
+  // A point a few paces along the way to somewhere, for the guide star.
+  ahead(goal: Point, paces: number): Point {
+    let [x, z] = this.view;
+    let left = paces;
+    for (const [tx, tz] of this.paths.find([x, z], goal)) {
+      const d = Math.hypot(tx - x, tz - z);
+      if (d >= left) return [x + ((tx - x) * left) / d, z + ((tz - z) * left) / d];
+      left -= d;
+      x = tx;
+      z = tz;
+    }
+    return [x, z];
   }
   private step(dt: number, input: Axes) {
     const [x, z, yaw, pitch] = this.view;

@@ -18,7 +18,7 @@ const STATIC_PAGES: ContentSummary[] = [
     slug: "",
     href: "/play/nocturne",
     title: "Explore Nocturne",
-    summary: "Wander through the moonlit ruins of Ashen Vespers or take a guided walk.",
+    summary: "Wake eight lights in the moonlit ruins and carry them into the morning.",
     badge: "game",
   },
   {

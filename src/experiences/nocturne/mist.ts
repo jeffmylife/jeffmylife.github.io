@@ -9,7 +9,8 @@ export const scattering = /*glsl*/ `
   uniform sampler2D depth,noise,shadowDepth,irradiance;
   uniform mat4 inverseClip, cameraWorld, sunProjection;
   uniform vec3 mood;
-  uniform float hour, indoors;
+  uniform float hour, indoors, dawn, lit[8];
+  uniform sampler2D trail;
   float sq(float v){return v*v;}
   void main(){
     float z=texture2D(depth,st).x;
@@ -22,8 +23,10 @@ export const scattering = /*glsl*/ `
     vec3 sun=normalize(vec3(.44,.417,-1.));
     float phase=pow(max(0.,dot(ray,sun)),21.);
     vec3 cold=mix(vec3(.065,.103,.162),vec3(.078,.226,.252),mood.x);
-    cold=mix(cold,vec3(.246,.048,.024),mood.y);
-    vec3 beam=mix(vec3(.382,.508,.658),vec3(.828,.218,.101),mood.y);
+    cold=mix(cold,vec3(.142,.095,.126),mood.y);
+    cold=mix(cold,vec3(.24,.18,.2),dawn);
+    vec3 beam=mix(vec3(.382,.508,.658),vec3(.79,.56,.46),mood.y);
+    beam=mix(beam,vec3(1.5,.76,.3),dawn);
     vec3 sum=vec3(0.);
     float through=1.;
     float stepSize=span/14.;
@@ -44,7 +47,10 @@ export const scattering = /*glsl*/ `
       vec3 light=cold*.54;
       light+=beam*(.095+.74*phase)*sunlit*(.41+cloud)*(1.-.73*church);
       vec4 map=textureLod(irradiance,(p.xz+vec2(64.,70.))/128.,0.);
-      light+=vec3(1.,.225,.034)*1.41*sq(map.r)*exp2(-.59*abs(y-1.34));
+      light+=vec3(1.,.36,.09)*1.41*sq(map.r)*exp2(-.59*abs(y-1.34));
+      vec4 woken=textureLod(trail,(p.xz+vec2(64.,70.))/128.,0.);
+      light+=vec3(1.1,.68,.32)*1.5*sq(woken.b)*exp2(-.34*abs(y-1.));
+      light+=vec3(.22,.5,.72)*.6*sq(woken.g)*exp2(-2.*abs(y));
       if(church>.05){
         // Rose and side windows cut the incense into individual shafts.
         float u=p.z-.32*p.x-.42*y;
@@ -54,15 +60,16 @@ export const scattering = /*glsl*/ `
         float apse=1.-smoothstep(3.,6.,radial);
         float x=atan(y-10.+(p.z+59.)*.4,p.x+.22*(p.z+58.));
         float flutes=.36+.64*sq(.5+.5*cos(x*12.));
-        light+=vec3(.183,.255,.871)*(1.66*gap*band+.24)*church;
-        light+=vec3(1.47,.52,.164)*apse*flutes*church;
+        vec3 pane=mix(vec3(.17,.28,.84)*mix(.5,1.15,lit[4]),vec3(1.7,.98,.46),dawn);
+        light+=pane*(1.66*gap*band+.2)*church;
+        light+=vec3(1.47,.88,.42)*apse*flutes*church*mix(.3,2.3,max(lit[5],dawn));
       }
       float opacity=clamp(stepSize*volume,0.,.58)*smoothstep(.36,2.9,d);
       sum+=through*light*opacity;
       through*=1.-opacity;
     }
     float umbra=smoothstep(.071,.233,length(ray-normalize(vec3(.464,.371,-1.))));
-    sum*=mix(.084,1.,umbra+indoors*(1.-umbra));
+    sum*=mix(.2,1.,clamp(umbra+indoors*(1.-umbra)+dawn,0.,1.));
     gl_FragColor=vec4(sum,1.-through);
   }
 `;

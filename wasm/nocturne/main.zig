@@ -1,11 +1,5 @@
 // Fixed-capacity walk surfaces. The nave and bridges meet on level landings.
 // Walking, pointing and the guide all query this same continuous field.
-const vespers = @import("vespers");
-
-export fn vigil(blaze: f32, gaze: f32) void {
-    vespers.vigil(blaze, gaze);
-}
-
 const Strip = struct {
     x: f32,
     z: f32,

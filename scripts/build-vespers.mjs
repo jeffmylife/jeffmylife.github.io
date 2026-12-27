@@ -10,12 +10,11 @@ const nocturne = process.argv.includes("--nocturne");
 const experience = nocturne ? "nocturne" : "vespers";
 const title = nocturne ? "Nocturne · Ashen Vespers" : "Ashen Vespers";
 const outputName = nocturne ? "nocturne.html" : "ashen-vespers.html";
+// Nocturne shares its stonework and three models with the earlier game.
+const borrowed = ["masonry.webp", "relief.webp", "burden.glb", "cloister.glb", "minster.glb"];
 const assets = readdirSync(join(root, "public/vespers"))
   .filter((name) => /\.(glb|webp)$/.test(name) && name !== "vespers.webp")
-  .filter(
-    (name) =>
-      !nocturne || !["evoker.glb", "pilgrim.glb", "rime.webp", "north.webp", "south.webp"].includes(name),
-  )
+  .filter((name) => !nocturne || borrowed.includes(name))
   .map((name) => "/vespers/" + name);
 if (nocturne) {
   const pictures = readdirSync(join(root, "public/nocturne"), { recursive: true });

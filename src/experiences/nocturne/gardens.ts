@@ -10,7 +10,7 @@ import {
   Vector3,
 } from "three";
 import { Forge, randomSequence, tau, type P, type Pigment } from "../vespers/forge";
-import { field, orchard } from "./places";
+import { orchard } from "./places";
 import { Workshop, paleFire, brass, trim, front, rock, pitch, show } from "./workshop";
 import { air, masonry } from "./surfaces";
 
@@ -71,6 +71,7 @@ class Leaves {
         attribute vec4 anchor,stem,pigment;
         varying vec3 radiance;
         uniform sampler2D irradiance;
+        uniform float lit[8];
         void main(){
           vec3 at=(modelMatrix*vec4(anchor.xyz,1.)).xyz;
           vec3 crossBlade=vec3(cos(stem.w),0.,-sin(stem.w));
@@ -79,9 +80,13 @@ class Leaves {
           p.y+=position.z*anchor.w;
           float gust=sin(1.47*hour+.65*at.x+.82*at.z)+.35*sin(3.18*hour+1.7*at.z-at.x);
           p.x+=gust*f*f*length(stem.xyz)*.135;
-          float lit=.133+.79*f+.22*position.x;
+          float shade=.133+.79*f+.22*position.x;
           float hot=texture2D(irradiance,(p.xz+vec2(64.,70.))/128.).r;
-          vec3 color=pigment.rgb*(lit*(.41+hot)+pigment.a);
+          vec3 color=pigment.rgb*(shade*(.3+hot+.34*lit[2]+.5*dawn)+pigment.a*mix(.16,.92,lit[2])*(1.-.35*dawn)
+            *(1.+.8*lit[2]*pow(.5+.5*sin(hour*1.1+at.x*3.1+at.z*2.3+at.y),6.)));
+          // Rose and gold drift through the crown. By day it is all in blossom.
+          float drift_=.5+.5*sin(at.x*.61+at.y*.83-hour*.17+1.7*sin(at.z*.5));
+          color*=mix(mix(vec3(.62,.9,1.22),vec3(1.28,.84,.82),drift_),mix(vec3(1.3,.66,.72),vec3(1.4,1.,.84),drift_),dawn);
           radiance=haze(max(color,vec3(0.)),p);
           gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
         }
@@ -295,89 +300,72 @@ function whiteTree(w: Workshop) {
   }
 }
 
-function meadow(w: Workshop) {
+function lilies(w: Workshop) {
   const rand = randomSequence(830046);
-  for (const eastern of [true, false]) {
-    const { x, z, h } = eastern ? field : orchard;
-    const sprouts = new Leaves(),
-      flowers = new Leaves(),
-      verge = new Forge();
-    const n = eastern ? 3200 : 1190;
-    for (let i = 0; i < n; i++) {
-      const a = rand() * tau,
-        r = Math.sqrt(rand()) * 12.04;
-      const u = r * Math.sin(a),
-        v = r * Math.cos(a);
-      const lane = Math.abs(v + u * (eastern ? 0.314 : -0.314));
-      const path = lane < 1.37 || (Math.abs(u) < 1.364 && v < 0) || Math.abs(r - 5.78) < 1.29;
-      if (r < 1.45 || (path && rand() < 0.717)) continue;
-      const afloat = !eastern && r < 8.46;
-      const scale = (path ? 0.52 : 1) * (0.59 + rand() * 0.99);
-      if (!afloat) {
-        for (let j = 0; j < 4; j++) {
-          const t = rand() * tau,
-            bend = (0.04 + rand() * 0.21) * scale;
-          sprouts.add(
-            u + 0.24 * Math.sin(t),
-            -0.049,
-            v + 0.24 * Math.cos(t),
-            Math.sin(t) * bend,
-            (0.17 + rand() * 0.49) * scale,
-            Math.cos(t) * bend,
-            0.011 + rand() * 0.037,
-            eastern ? (rand() > 0.53 ? 0x967659 : 0x643d38) : 0x506a68,
-            0.48 + rand() * 0.63,
-            0.016,
-          );
-        }
-      }
-      if ((!eastern || rand() > 0.44) && !path) {
-        const y = afloat ? 0.022 : (0.129 + rand() * 0.37) * scale;
-        const hot = rand();
-        if (!afloat) sprouts.add(u, -0.03, v, 0.004, y + 0.049, 0.019, 0.016, 0x9a734c, 1, 0.05);
-        const petals = eastern ? 5 : 7;
-        for (let j = 0; j < petals; j++) {
-          const t = (j * tau) / petals + hot,
-            span = (eastern ? 0.095 : 0.112) * scale;
-          const tint = eastern ? (hot > 0.41 ? 0xcc1509 : 0x8f100a) : hot > 0.36 ? 0xffeaca : 0xa9d8f4;
-          flowers.add(
-            u,
-            y,
-            v,
-            span * Math.sin(t),
-            (0.045 + rand() * 0.084) * scale,
-            span * Math.cos(t),
-            span * (eastern ? 0.81 : 0.54),
-            tint,
-            0.65 + rand() * 0.8,
-            eastern ? 0.19 + hot * 0.29 : 0.42 + hot * 0.42,
-          );
-        }
-        flowers.add(
-          u,
-          y,
-          v,
-          0.018,
-          0.113 * scale,
-          0.012,
-          0.051 * scale,
-          eastern ? 0x20181a : 0xffbb53,
-          1.83,
-          0.84,
+  const { x, z, h } = orchard;
+  const sprouts = new Leaves(),
+    flowers = new Leaves(),
+    verge = new Forge();
+  for (let i = 0; i < 1190; i++) {
+    const a = rand() * tau,
+      r = Math.sqrt(rand()) * 12.04;
+    const u = r * Math.sin(a),
+      v = r * Math.cos(a);
+    const path =
+      Math.abs(v - u * 0.314) < 1.37 || (Math.abs(u) < 1.364 && v < 0) || Math.abs(r - 5.78) < 1.29;
+    if (r < 1.45 || (path && rand() < 0.717)) continue;
+    const afloat = r < 8.46;
+    const scale = (path ? 0.52 : 1) * (0.59 + rand() * 0.99);
+    if (!afloat) {
+      for (let j = 0; j < 4; j++) {
+        const t = rand() * tau,
+          bend = (0.04 + rand() * 0.21) * scale;
+        sprouts.add(
+          u + 0.24 * Math.sin(t),
+          -0.049,
+          v + 0.24 * Math.cos(t),
+          Math.sin(t) * bend,
+          (0.17 + rand() * 0.49) * scale,
+          Math.cos(t) * bend,
+          0.011 + rand() * 0.037,
+          0x506a68,
+          0.48 + rand() * 0.63,
+          0.016,
         );
       }
-      if (!afloat && i % 14 === 0) {
+      if (i % 14 === 0) {
         const k = rand() * 0.31 + 0.058;
         verge.rubble([u, 0.001, v], [k, k * 0.73, k * 1.57], a, rand() < 0.6 ? rock : pitch, rand);
       }
     }
-    w.keep(w.add(verge, x, h, z, 0, false, false), x, z, 35);
-    sprouts.grow(w, x, h, z, false, 28);
-    flowers.grow(w, x, h, z, false, 42, true);
+    if (path) continue;
+    const y = afloat ? 0.022 : (0.129 + rand() * 0.37) * scale;
+    const hue = rand();
+    if (!afloat) sprouts.add(u, -0.03, v, 0.004, y + 0.049, 0.019, 0.016, 0x9a734c, 1, 0.05);
+    for (let j = 0; j < 7; j++) {
+      const t = (j * tau) / 7 + hue,
+        span = 0.112 * scale;
+      flowers.add(
+        u,
+        y,
+        v,
+        span * Math.sin(t),
+        (0.045 + rand() * 0.084) * scale,
+        span * Math.cos(t),
+        span * 0.54,
+        hue > 0.36 ? 0xffeaca : 0xa9d8f4,
+        0.65 + rand() * 0.8,
+        0.42 + hue * 0.42,
+      );
+    }
+    flowers.add(u, y, v, 0.018, 0.113 * scale, 0.012, 0.051 * scale, 0xffbb53, 1.83, 0.84);
   }
+  w.keep(w.add(verge, x, h, z, 0, false, false), x, z, 35);
+  sprouts.grow(w, x, h, z, false, 28);
+  flowers.grow(w, x, h, z, false, 42, true);
 }
 
 export function gardens(w: Workshop) {
   whiteTree(w);
-  meadow(w);
+  lilies(w);
 }
