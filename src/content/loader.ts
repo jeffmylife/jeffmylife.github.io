@@ -57,7 +57,6 @@ export interface SkillItem extends SkillFrontmatter {
 
 export function includeDrafts(): boolean {
   if (process.env.INCLUDE_DRAFTS === "true") return true;
-  if (process.env.VERCEL_ENV === "production") return false;
   return process.env.NODE_ENV !== "production";
 }
 

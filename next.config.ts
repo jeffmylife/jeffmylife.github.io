@@ -1,25 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Every page is built into plain files in dist/, which Cloudflare serves for free.
+  // Not out/: exporting empties its folder, and the standalone game builds live there.
+  output: "export",
+  distDir: process.env.NODE_ENV === "production" ? "dist" : ".next",
   typedRoutes: true,
-  headers: () => [
-    {
-      source: "/nocturne.html",
-      headers: [
-        { key: "Content-Disposition", value: 'attachment; filename="nocturne.html"' },
-        { key: "X-Robots-Tag", value: "noindex" },
-      ],
-    },
-    {
-      source: "/ashen-vespers.html",
-      headers: [
-        { key: "Content-Disposition", value: 'attachment; filename="ashen-vespers.html"' },
-        { key: "X-Robots-Tag", value: "noindex" },
-      ],
-    },
-  ],
   images: {
     unoptimized: true,
   },

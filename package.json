@@ -5,12 +5,13 @@
   "scripts": {
     "dev": "next dev",
     "build": "node scripts/build-vespers.mjs --public && node scripts/build-vespers.mjs --nocturne --public && next build",
-    "start": "next start",
+    "start": "wrangler dev",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "content:validate": "tsx scripts/validate-content.ts",
     "new": "tsx scripts/new-content.ts",
     "check": "pnpm content:validate && pnpm typecheck && pnpm lint && pnpm build",
+    "ship": "pnpm check && wrangler deploy",
     "wasm:build": "zig build-exe wasm/waist-field/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip -femit-bin=public/wasm/waist-field.wasm",
     "wasm:fps": "zig build-exe wasm/jello-fps/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 262144 --initial-memory=2097152 --max-memory=2097152 -femit-bin=public/wasm/jello-fps.wasm",
     "wasm:vespers": "zig build-exe wasm/vespers/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 131072 --initial-memory=1048576 --max-memory=1048576 -femit-bin=public/wasm/vespers.wasm",
@@ -59,7 +60,8 @@
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.16",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "4.177.0"
   },
   "packageManager": "pnpm@10.27.0"
 }

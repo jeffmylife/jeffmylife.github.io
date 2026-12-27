@@ -7,6 +7,8 @@ import {
 } from "@/content/loader";
 import { SITE } from "@/content/site";
 
+export const dynamic = "force-static";
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const staticRoutes = ["", "/research", "/writing", "/projects", "/skills", "/lab", "/play", "/play/emberwold", "/play/nocturne", "/play/vespers"].map(
     (path) => ({

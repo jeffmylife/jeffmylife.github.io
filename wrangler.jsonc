@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "jeffreylemoine",
+  "compatibility_date": "2026-12-27",
+  // Files only, with no Worker script: these requests are free and unlimited.
+  // Adding "main" or "run_worker_first" would start counting them.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  "workers_dev": true
+}

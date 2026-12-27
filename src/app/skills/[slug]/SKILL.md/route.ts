@@ -1,5 +1,7 @@
 import { getAllSkills, getSkillBySlug } from "@/content/loader";
 
+export const dynamic = "force-static";
+
 export function generateStaticParams() {
   return getAllSkills().map((skill) => ({ slug: skill.slug }));
 }

@@ -1,6 +1,8 @@
 import { ImageResponse } from "next/og";
 import { SITE } from "@/content/site";
 
+export const dynamic = "force-static";
+
 export const alt = `${SITE.name} — ${SITE.tagline}`;
 export const size = {
   width: 1200,

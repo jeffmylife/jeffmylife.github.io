@@ -6,6 +6,8 @@ import {
 } from "@/content/loader";
 import { SITE } from "@/content/site";
 
+export const dynamic = "force-static";
+
 export async function GET() {
   const research = getAllResearch({ includeDrafts: false });
   const writing = getAllWriting({ includeDrafts: false });

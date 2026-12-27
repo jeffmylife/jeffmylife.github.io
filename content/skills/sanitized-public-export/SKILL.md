@@ -29,4 +29,4 @@ The public website repository must **never** mount, submodule, symlink, or read 
    pnpm check
    ```
    This checks frontmatter schemas, math rendering, links, and the static build. Fix everything before you push.
-5. **Review the preview deploy.** Open a branch and pull request, read the rendered Vercel preview, and only then merge to `main`.
+5. **Review the preview deploy.** Open a branch and pull request, read the rendered preview, and only then merge to `main`.

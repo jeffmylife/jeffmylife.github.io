@@ -25,7 +25,8 @@ This site is built to be **100% maintained by coding agents**. Follow these boun
 - **Internal cross-references:** Use `[Title](ref:<collection>/<slug>)` (e.g. `ref:research/free-above-sufficient-below`) for validated links with hover preview cards.
 - **Interactive experiences:** Build first-class React/TSX modules under `src/experiences/<id>/` and register them in `src/experiences/registry.ts`.
 - **Heavy assets (PDFs, videos, audio):** Host on Cloudflare R2 and register entries in `assets.lock.json` rather than committing large binaries to Git.
-- **Design rules:** Read `DESIGN.md` before changing any UI. Keep every page statically prerendered (do not use `export const dynamic = 'force-static'` under Next 16 `cacheComponents`, and avoid uncached `new Date()` calls in Server Components).
+- **Design rules:** Read `DESIGN.md` before changing any UI. Keep every page statically prerendered and avoid `new Date()` calls in Server Components.
+- **Hosting:** The site is a static export (`output: "export"`) served by Cloudflare Workers static assets, where requests are free and unlimited. Keep it that way: no server actions, no request-time rendering, and no `main` or `run_worker_first` in `wrangler.jsonc`. Route handlers and metadata files need `export const dynamic = "force-static"`. Response headers live in `public/_headers`, because `headers`, `redirects` and `rewrites` in `next.config.ts` do nothing in an export. The build goes to `dist/`; `out/` holds standalone game builds.
 - **Privacy boundary:** Never reference, mount, or copy directly from private repositories (`knowledge-base`) without explicit sanitization.
 
 ## Commands
@@ -33,6 +34,7 @@ This site is built to be **100% maintained by coding agents**. Follow these boun
 ```bash
 pnpm new <paper|working-note|essay|note|project|skill> <slug> ["Title"]
 pnpm check        # content:validate + typecheck + lint + production build
+pnpm ship         # pnpm check, then deploy to Cloudflare (pushing to main does not deploy)
 pnpm dev          # local dev server (shows draft: true entries)
 ```
 

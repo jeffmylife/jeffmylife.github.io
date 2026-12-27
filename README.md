@@ -3,7 +3,7 @@
 Personal research press, engineering hub, and Agent Skills catalog for Jeffrey Lemoine.
 
 - **Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 (locked semantic tokens) · `@base-ui/react` · `motion` · `unified` + `KaTeX` + `Shiki` + `Zod`
-- **Hosting:** Vercel (`main` → `https://jeffreylemoine.com`), heavy assets via Cloudflare R2 (`assets.lock.json`)
+- **Hosting:** Cloudflare Workers static assets (`wrangler.jsonc`). `pnpm ship` checks, builds plain files into `dist/` and deploys them. Heavy assets go to Cloudflare R2 (`assets.lock.json`)
 - **Archived legacy site:** Preserved on `master`
 
 ## Workflow
@@ -18,6 +18,9 @@ pnpm new skill my-skill "My Skill"
 
 # Full verification gate (Zod + KaTeX + ref graph + leak scan + typecheck + lint + build)
 pnpm check
+
+# Check, build and deploy to Cloudflare
+pnpm ship
 
 # Local dev (includes drafts & /specimen)
 pnpm dev

@@ -43,8 +43,8 @@ linked directly, for example `/play#board=starburst`.
 
 ## Development
 
-The site serves the checked-in `public/wasm/jello-fps.wasm`. Node and Vercel
-need no native compiler. After editing the engine, use Zig 0.15.2 on your PATH.
+The site serves the checked-in `public/wasm/jello-fps.wasm`. Building the
+site needs no native compiler. After editing the engine, use Zig 0.15.2 on your PATH.
 
 ```sh
 zig fmt wasm/jello-fps/src

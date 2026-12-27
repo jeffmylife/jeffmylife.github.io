@@ -1,5 +1,4 @@
 import React from "react";
-import { cacheLife } from "next/cache";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -166,9 +165,6 @@ export async function compileMarkdown(
   content: React.ReactElement;
   toc: TocHeading[];
 }> {
-  "use cache";
-  cacheLife("max");
-
   const catalogMap = catalog ?? getCatalogMap();
 
   const processor = unified()
