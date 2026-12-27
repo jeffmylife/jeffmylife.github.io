@@ -10,6 +10,12 @@ export interface ExperienceEntry {
 }
 
 export const EXPERIENCE_REGISTRY: Record<string, ExperienceEntry> = {
+  emberwold: {
+    id: "emberwold",
+    title: "Emberwold",
+    description: "An endless, half-asleep land to explore with a sword and a torch that listens.",
+    Component: lazy(() => import("./emberwold/Experience")),
+  },
   nocturne: {
     id: "nocturne",
     title: "Nocturne",

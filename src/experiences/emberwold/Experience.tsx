@@ -1,0 +1,594 @@
+"use client";
+
+import { Button } from "@base-ui/react/button";
+import { Input } from "@base-ui/react/input";
+import {
+  ArrowLeft,
+  ArrowUp,
+  Expand,
+  Map as MapIcon,
+  Minimize,
+  Pause,
+  Shuffle,
+  Sun,
+  Swords,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import type { Hand } from "./controls";
+import type { Game, Graphics } from "./game";
+import { kinds, type Site } from "./land";
+import { clean, invent, lastWorld, restore } from "./save";
+import { approach, type Lesson } from "./words";
+import css from "./emberwold.module.css";
+
+type Screen = "title" | "walk" | "menu" | "map" | "error";
+interface Notice {
+  key: number;
+  title: string;
+  line: string;
+  lesson: Lesson | null;
+}
+const graphics: Record<Graphics, string> = { performance: "Smooth", auto: "Auto", quality: "Sharp" };
+const brightness = [
+  { name: "Dark", value: 0.78 },
+  { name: "Normal", value: 1 },
+  { name: "Bright", value: 1.5 },
+];
+const looking = [
+  { name: "Slow", value: 0.6 },
+  { name: "Normal", value: 1 },
+  { name: "Fast", value: 1.6 },
+];
+const keys: Record<Hand, [string, string][]> = {
+  mouse: [
+    ["W A S D", "Walk"],
+    ["Shift", "Run"],
+    ["Space", "Jump and climb"],
+    ["Click or E", "Send the flame, then follow it"],
+    ["Q", "Call the flame back"],
+    ["Right click or F", "Swing the sword"],
+    ["T", "Hurry the hours, once learned"],
+    ["M", "Map"],
+  ],
+  touch: [
+    ["Left thumb", "Walk, or push further to run"],
+    ["Right thumb", "Look around"],
+    ["Tap", "Send the flame, then follow it"],
+    ["Arrow button", "Jump and climb"],
+    ["Sun button", "Hurry the hours, once learned"],
+  ],
+  pad: [
+    ["Left stick", "Walk, press to run"],
+    ["Right stick", "Look around"],
+    ["Right trigger", "Send the flame, then follow it"],
+    ["B or circle", "Call the flame back"],
+    ["A or cross", "Jump and climb"],
+    ["X or square", "Swing the sword"],
+    ["Left trigger", "Hurry the hours, once learned"],
+    ["Y or triangle", "Map"],
+  ],
+};
+const first: Record<Hand, string[]> = {
+  mouse: [
+    "W A S D to walk, Shift to run, Space to climb",
+    "Click to send the flame ahead of you",
+    "Look for small warm lights. Something is asleep there.",
+  ],
+  touch: [
+    "Left thumb walks, right thumb looks",
+    "Tap anywhere to send the flame there",
+    "Look for small warm lights. Something is asleep there.",
+  ],
+  pad: [
+    "Left stick walks, A climbs",
+    "Right trigger sends the flame ahead of you",
+    "Look for small warm lights. Something is asleep there.",
+  ],
+};
+
+function noticeKind(notice: Notice): "lesson" | "place" | "verse" {
+  if (notice.lesson) return "lesson";
+  return notice.title ? "place" : "verse";
+}
+// A lesson, worded for whatever the player is holding.
+function lessonText(lesson: Lesson, hand: Hand): string {
+  if (hand === "touch") return lesson.touch;
+  if (hand === "pad")
+    return lesson.mouse.replace("click", "pull the trigger").replace("Hold T", "Hold the left trigger");
+  return lesson.mouse;
+}
+// A thumb button that stays down for as long as it is held.
+function Hold({
+  label,
+  press,
+  children,
+}: {
+  label: string;
+  press: (down: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press(true);
+      }}
+      onPointerUp={() => press(false)}
+      onPointerCancel={() => press(false)}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {children}
+    </button>
+  );
+}
+
+export default function Emberwold({ fullViewport = false }: { fullViewport?: boolean }) {
+  const host = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const chart = useRef<HTMLCanvasElement>(null);
+  const engine = useRef<Game | null>(null);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [screen, setScreen] = useState<Screen>("title");
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [name, setName] = useState("");
+  const [found, setFound] = useState<number | null>(null);
+  const [hand, setHand] = useState<Hand>("mouse");
+  const [woken, setWoken] = useState(0);
+  const [near, setNear] = useState(false);
+  const [away, setAway] = useState(false);
+  const [notice, setNotice] = useState<Notice>({ key: 0, title: "", line: "", lesson: null });
+  const [tip, setTip] = useState(-1);
+  const [muted, setMuted] = useState(false);
+  const [quality, setQuality] = useState<Graphics>("auto");
+  const [light, setLight] = useState(1);
+  const [pace, setPace] = useState(1);
+  const [full, setFull] = useState(false);
+  const [expandable, setExpandable] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [spot, setSpot] = useState<{ site: Site; known: boolean; awake: boolean } | null>(null);
+  const timers = useRef<number[]>([]);
+  const walking = screen === "walk";
+
+  function say(title: string, line: string, lesson: Lesson | null = null) {
+    setNotice((n) => ({ key: n.key + 1, title, line, lesson }));
+  }
+  function later(ms: number, then: () => void) {
+    timers.current.push(window.setTimeout(then, ms));
+  }
+  function rename(value: string) {
+    setName(value);
+    const s = value.trim() ? restore(value) : null;
+    setFound(s ? s.woken.length : null);
+  }
+  async function enter() {
+    const game = engine.current;
+    if (!ready || busy || !game) return;
+    const world = clean(name);
+    setName(world);
+    setBusy(true);
+    // Sound and the mouse may only be taken while a click is being handled.
+    setScreen("walk");
+    game.enter();
+    await game.travel(world);
+    setBusy(false);
+    const { fresh, woken: count } = game.summary;
+    setWoken(count);
+    if (fullViewport)
+      window.history.replaceState(window.history.state, "", `?world=${encodeURIComponent(world)}`);
+    if (!fresh) return;
+    [0, 1, 2].forEach((i) => later(1400 + i * 9500, () => setTip(i)));
+    later(1400 + 3 * 9500, () => setTip(-1));
+  }
+  function resume() {
+    setSure(false);
+    setScreen("walk");
+    engine.current?.enter();
+  }
+  function mute() {
+    engine.current?.mute(!muted);
+    setMuted(!muted);
+  }
+  function fullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void host.current?.requestFullscreen?.().catch(() => {});
+  }
+  function settings(q: Graphics, b: number, p: number) {
+    setQuality(q);
+    setLight(b);
+    setPace(p);
+    engine.current?.settings(q, brightness[b].value, looking[p].value);
+  }
+  async function visit(site: Site) {
+    resume();
+    await engine.current?.visit(site);
+  }
+  async function again() {
+    // Ask once more before a whole land is forgotten.
+    if (!sure) return setSure(true);
+    setSure(false);
+    setBusy(true);
+    await engine.current?.restart();
+    setBusy(false);
+    setWoken(0);
+    resume();
+  }
+
+  const onArrive = useEffectEvent((title: string, line: string) => say(title, line));
+  const onWoke = useEffectEvent((count: number, line: string, lesson: Lesson | null) => {
+    setWoken(count);
+    setTip(-1);
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+    later(2600, () => say("", line));
+    if (lesson) later(10800, () => say("", "", lesson));
+  });
+  const onSound = useEffectEvent(() => mute());
+  const onFull = useEffectEvent(() => fullscreen());
+  const onVisit = useEffectEvent((site: Site) => void visit(site));
+  const shortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (walking || e.repeat || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!fullViewport && !host.current?.contains(document.activeElement)) return;
+    const typing = e.target instanceof HTMLInputElement;
+    if (
+      (screen === "menu" || screen === "map") &&
+      (e.code === "Escape" || (screen === "map" && (e.code === "KeyM" || e.code === "Tab")))
+    ) {
+      e.preventDefault();
+      resume();
+    } else if (
+      screen === "title" &&
+      e.code === "Enter" &&
+      !(e.target instanceof Element && e.target.closest("button, a"))
+    ) {
+      e.preventDefault();
+      void enter();
+    } else if (!typing && screen === "menu" && e.code === "KeyM") setScreen("map");
+  });
+
+  useEffect(() => {
+    if (screen === "menu") resumeButton.current?.focus({ preventScroll: true });
+    if (screen !== "map" || !chart.current || !engine.current) return;
+    const game = engine.current,
+      awake = game.world.woken;
+    const map = game.chart(
+      chart.current,
+      (site) => onVisit(site),
+      (site, known) => setSpot(site ? { site, known, awake: awake.has(site.key) } : null),
+    );
+    chart.current.focus({ preventScroll: true });
+    return () => {
+      map.dispose();
+      setSpot(null);
+    };
+  }, [screen]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    const surface = canvas.current!,
+      waiting = timers.current;
+    const onKey = (e: KeyboardEvent) => shortcut(e),
+      onScreen = () => setFull(document.fullscreenElement === host.current);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onScreen);
+    const fail = (e: unknown) => {
+      if (abort.signal.aborted) return;
+      setError(e instanceof Error ? e.message : "The land didn’t load. Check your connection and try again.");
+      setScreen("error");
+    };
+    void import("./game")
+      .then(async ({ load }) => {
+        if (abort.signal.aborted) return;
+        const world = lastWorld();
+        rename(world);
+        if (matchMedia("(pointer: coarse)").matches) setHand("touch");
+        const game = await load(
+          surface,
+          world,
+          {
+            pause: () => setScreen("menu"),
+            map: () => setScreen("map"),
+            sound: () => onSound(),
+            fullscreen: () => onFull(),
+            hand: setHand,
+            arrive: (title, line) => onArrive(title, line),
+            woke: (count, line, lesson) => onWoke(count, line, lesson),
+            state: (s) => {
+              setNear(s.near);
+              setAway(s.stage === "out");
+            },
+            error: fail,
+          },
+          abort.signal,
+        );
+        if (abort.signal.aborted) return game.dispose();
+        engine.current = game;
+        setExpandable(!!document.fullscreenEnabled && typeof host.current?.requestFullscreen === "function");
+        setReady(true);
+      })
+      .catch(fail);
+    return () => {
+      abort.abort();
+      engine.current?.dispose();
+      engine.current = null;
+      waiting.forEach((t) => window.clearTimeout(t));
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onScreen);
+    };
+  }, [attempt]);
+
+  const press = (button: "jump" | "hours", down: boolean) => engine.current?.press(button, down);
+
+  return (
+    <section
+      className={css.game}
+      ref={host}
+      data-emberwold=""
+      data-full={fullViewport}
+      data-mode={screen}
+      data-hand={hand}
+      aria-label="Emberwold, an endless land to wander"
+    >
+      <canvas
+        key={`world${attempt}`}
+        ref={canvas}
+        className={css.world}
+        tabIndex={walking ? 0 : -1}
+        aria-label="First person view. W A S D to walk, the mouse to look, click to send the flame. Escape opens the menu."
+      />
+      {screen === "title" && (
+        <div className={css.title} data-ready={ready}>
+          <div className={css.front}>
+            <h1>Emberwold</h1>
+            <p className={css.pitch}>
+              An endless land, half asleep. You have a sword, and a torch that listens.
+            </p>
+            {ready ? (
+              <div className={css.begin}>
+                <label className={css.field}>
+                  <span>Name of the land</span>
+                  <span className={css.box}>
+                    <Input
+                      value={name}
+                      onValueChange={(v) => rename(v)}
+                      maxLength={24}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <Button
+                      onClick={() => rename(invent())}
+                      aria-label="Pick another name"
+                      title="Pick another name"
+                    >
+                      <Shuffle size={17} />
+                    </Button>
+                  </span>
+                </label>
+                <Button className={css.main} onClick={() => void enter()} disabled={busy}>
+                  {found === null ? "Enter" : "Continue"}
+                </Button>
+              </div>
+            ) : (
+              <p className={css.loading} role="status">
+                Growing the forest…
+              </p>
+            )}
+            {ready && (
+              <p className={css.small}>
+                {found === null
+                  ? "Every name is a different land. The same name is always the same one."
+                  : found === 0
+                    ? "You have walked here before."
+                    : `You have woken ${found} ${found === 1 ? "place" : "places"} here.`}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {walking && (
+        <>
+          {busy && (
+            <p className={css.travel} role="status">
+              Growing the forest…
+            </p>
+          )}
+          {hand !== "touch" && <i className={css.dot} data-near={near} data-away={away} />}
+          <div
+            className={css.notice}
+            key={`notice${notice.key}`}
+            aria-live="polite"
+            data-kind={noticeKind(notice)}
+          >
+            {notice.title && <strong>{notice.title}</strong>}
+            {notice.line && <em>{notice.line}</em>}
+            {notice.lesson && (
+              <>
+                <strong>{notice.lesson.title}</strong>
+                <span>{lessonText(notice.lesson, hand)}</span>
+              </>
+            )}
+          </div>
+          {tip >= 0 && (
+            <p className={css.tip} key={`tip${tip}`}>
+              {first[hand][tip]}
+            </p>
+          )}
+          {hand === "touch" && (
+            <div className={css.thumbs}>
+              {woken >= 3 && (
+                <Hold label="Hurry the hours" press={(down) => press("hours", down)}>
+                  <Sun size={23} />
+                </Hold>
+              )}
+              <button type="button" aria-label="Swing the sword" onClick={() => engine.current?.sword()}>
+                <Swords size={22} />
+              </button>
+              <Hold label="Jump and climb" press={(down) => press("jump", down)}>
+                <ArrowUp size={25} />
+              </Hold>
+            </div>
+          )}
+        </>
+      )}
+      {screen === "map" && (
+        <div className={css.map}>
+          <canvas
+            ref={chart}
+            tabIndex={0}
+            aria-label="Map of the land you have seen. Drag or use the arrow keys to move, plus and minus to zoom."
+          />
+          <p className={css.legend} aria-live="polite">
+            {spot?.known ? (
+              <>
+                <strong>{spot.site.name}</strong>
+                <span>
+                  {spot.awake
+                    ? `${kinds[spot.site.kind].label}, awake. Press it to go there.`
+                    : approach[spot.site.kind]}
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>{name}</strong>
+                <span>
+                  {woken ? "Press a place that glows to go back to it." : "Places you wake will glow here."}
+                </span>
+              </>
+            )}
+          </p>
+        </div>
+      )}
+      {screen === "menu" && (
+        <div className={css.overlay}>
+          <div className={css.menu}>
+            <h2>{name}</h2>
+            <p className={css.small}>
+              {woken === 0
+                ? "Nothing has woken yet."
+                : `${woken} ${woken === 1 ? "place is" : "places are"} awake.`}
+            </p>
+            <div className={css.row}>
+              <Button ref={resumeButton} className={css.main} onClick={resume}>
+                Resume
+              </Button>
+              <Button className={css.alt} onClick={() => setScreen("map")}>
+                <MapIcon size={17} />
+                Map
+              </Button>
+            </div>
+            <dl className={css.keys}>
+              {keys[hand].map(([key, what]) => (
+                <div key={key}>
+                  <dt>{key}</dt>
+                  <dd>{what}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className={css.options}>
+              <div role="group" aria-label="Picture">
+                <strong>Picture</strong>
+                {(Object.keys(graphics) as Graphics[]).map((q) => (
+                  <Button key={q} aria-pressed={q === quality} onClick={() => settings(q, light, pace)}>
+                    {graphics[q]}
+                  </Button>
+                ))}
+              </div>
+              <div role="group" aria-label="Brightness">
+                <strong>Brightness</strong>
+                {brightness.map((b, i) => (
+                  <Button key={b.name} aria-pressed={i === light} onClick={() => settings(quality, i, pace)}>
+                    {b.name}
+                  </Button>
+                ))}
+              </div>
+              <div role="group" aria-label="Look speed">
+                <strong>Look speed</strong>
+                {looking.map((p, i) => (
+                  <Button key={p.name} aria-pressed={i === pace} onClick={() => settings(quality, light, i)}>
+                    {p.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className={css.row}>
+              <Button
+                className={css.quiet}
+                onClick={() => {
+                  setScreen("title");
+                  rename(name);
+                }}
+              >
+                Another land
+              </Button>
+              <Button className={css.quiet} onClick={() => void again()} disabled={busy}>
+                {sure ? "Sure? Everything you woke here will be forgotten" : "Put this land back to sleep"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {screen === "error" && (
+        <div className={css.overlay} role="alert">
+          <div className={css.menu}>
+            <h2>Emberwold</h2>
+            <p>{error}</p>
+            <div className={css.row}>
+              <Button
+                className={css.main}
+                onClick={() => {
+                  setAttempt((n) => n + 1);
+                  setReady(false);
+                  setBusy(false);
+                  setScreen("title");
+                }}
+              >
+                Try again
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      <div className={css.top}>
+        {!walking && fullViewport && screen === "title" && (
+          <Link href="/lab" className={css.back}>
+            <ArrowLeft size={17} />
+            Lab
+          </Link>
+        )}
+        <div className={css.corner}>
+          <Button onClick={mute} aria-label={muted ? "Turn sound on" : "Turn sound off"}>
+            {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+          </Button>
+          {expandable && (
+            <Button onClick={fullscreen} aria-label={full ? "Leave full screen" : "Full screen"}>
+              {full ? <Minimize size={17} /> : <Expand size={17} />}
+            </Button>
+          )}
+          {walking && (
+            <>
+              <Button onClick={() => engine.current?.open("map")} aria-label="Map">
+                <MapIcon size={17} />
+              </Button>
+              <Button onClick={() => engine.current?.open("menu")} aria-label="Menu">
+                <Pause size={17} />
+              </Button>
+            </>
+          )}
+          {(screen === "map" || screen === "menu") && (
+            <Button onClick={resume} aria-label="Back to the walk">
+              <X size={18} />
+            </Button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

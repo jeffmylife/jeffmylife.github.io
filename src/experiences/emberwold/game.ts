@@ -1,0 +1,841 @@
+import { Color, Quaternion, Vector3 } from "three";
+import { FrameQueue, Resolution, type Graphics } from "../vespers/display";
+import { Arms } from "./arms";
+import { loadArtwork, type Artwork } from "./artwork";
+import { Chart } from "./chart";
+import { Controls, type Hand } from "./controls";
+import { Creatures } from "./creatures";
+import { FireShow } from "./fire";
+import { Flora } from "./flora";
+import { Ground } from "./ground";
+import { Hours } from "./hours";
+import { Jobs } from "./jobs";
+import { kinds, Land, type Site } from "./land";
+import { Magic } from "./magic";
+import type { V } from "./masonry";
+import { clamp, ease, mix, smooth } from "./noise";
+import { Places, type Fire, type Looks, type Place } from "./places";
+import { Player, type Step } from "./player";
+import { Roots, type Span } from "./roots";
+import { clean, forget, keep, restore, type Saved } from "./save";
+import { Sound } from "./sound";
+import { caveSurface, groundSurface, leafSurface, stoneSurface, type Surface } from "./surfaces";
+import { Terrain } from "./terrain";
+import { View } from "./view";
+import { lessons, reading, type Lesson } from "./words";
+
+export type { Graphics } from "../vespers/display";
+export interface Callbacks {
+  pause(): void;
+  map(): void;
+  sound(): void;
+  fullscreen(): void;
+  hand(kind: Hand): void;
+  // A name and, sometimes, a line of verse below it.
+  arrive(title: string, line: string): void;
+  woke(count: number, line: string, lesson: Lesson | null): void;
+  state(s: { stage: "held" | "out"; near: boolean; hour: number }): void;
+  error(message: unknown): void;
+}
+// Sixteen real minutes to a day.
+const hoursPerSecond = 24 / (16 * 60);
+const start = 16.6;
+const warm = new Color(1, 0.52, 0.18);
+const cool = new Color(0.36, 1, 0.72);
+
+// One named land and everything standing on it.
+class World {
+  readonly land: Land;
+  readonly terrain: Terrain;
+  readonly flora: Flora;
+  readonly places: Places;
+  readonly ground: Ground;
+  readonly player: Player;
+  readonly creatures: Creatures;
+  readonly magic: Magic;
+  readonly roots: Roots[] = [];
+  readonly woken: Set<string>;
+  readonly trail: number[];
+  readonly fresh: boolean;
+  time: number;
+  played: number;
+  ox = 0;
+  oz = 0;
+  private readonly soil: Surface;
+  private readonly looks: Looks;
+
+  constructor(
+    readonly name: string,
+    private readonly view: View,
+    readonly jobs: Jobs,
+    light: boolean,
+    private readonly clock: () => number,
+  ) {
+    const { scene, shared } = view,
+      saved = restore(name);
+    this.fresh = !saved;
+    this.woken = new Set(saved?.woken);
+    this.trail = saved?.trail ?? [];
+    this.time = saved?.time ?? start;
+    this.played = saved?.played ?? 0;
+    this.land = new Land(name.toLowerCase());
+    this.soil = groundSurface(shared);
+    this.looks = {
+      stone: stoneSurface(shared),
+      ivy: leafSurface(shared, [0, 0, 300, 320]),
+      cave: caveSurface(shared),
+    };
+    this.terrain = new Terrain(this.land, scene, jobs, this.soil, light ? 1.6 : 2.1);
+    this.flora = new Flora(this.land, scene, jobs, shared, view.renderer, light, (x, z, y) =>
+      this.places.bars(x, z, y),
+    );
+    this.places = new Places(
+      this.land,
+      scene,
+      jobs,
+      this.looks,
+      shared,
+      (key) => this.woken.has(key),
+      (p) => this.built(p),
+      light ? 480 : 700,
+    );
+    this.ground = new Ground(this.land, this.places, this.flora);
+    this.player = new Player(this.ground);
+    this.creatures = new Creatures(this.land, this.ground, scene, shared);
+    this.magic = new Magic(
+      this.land,
+      this.ground,
+      this.places,
+      this.flora,
+      this.player,
+      (span) => this.bridge(span, false),
+      () => this.woken.size,
+    );
+    const b = this.land.beginning();
+    this.player.x = saved?.x ?? b.x;
+    this.player.z = saved?.z ?? b.z;
+    this.player.y = saved?.y ?? Math.max(-1.2, this.land.height(b.x, b.z));
+    this.player.eye = this.player.y + 1.7;
+    this.player.yaw = saved?.yaw ?? b.yaw;
+    this.player.pitch = saved ? 0 : -0.03;
+    for (const [x, y, z, r] of saved?.blooms ?? []) this.flora.blooms.push({ x, y, z, r, born: 0 });
+    for (const span of saved?.roots ?? []) this.bridge(span, true);
+    this.centre(true);
+  }
+  private built(p: Place) {
+    const { site } = p;
+    if (p.garden.length) this.flora.extras.set(site.key, p.garden);
+    this.flora.replant(site.x, site.z, site.pad + 12);
+  }
+  bridge(span: Span, grown: boolean) {
+    // One way across is enough.
+    if (
+      this.roots.some(
+        (r) =>
+          Math.hypot(r.span.b[0] - span.b[0], r.span.b[2] - span.b[2]) < 4 &&
+          Math.hypot(r.span.a[0] - span.a[0], r.span.a[2] - span.a[2]) < 6,
+      )
+    )
+      return false;
+    const r = new Roots(span, this.view.scene, this.view.shared, this.land, this.flora, grown, this.clock());
+    r.shift(this.ox, this.oz);
+    this.roots.push(r);
+    this.ground.bridges.push(...r.boxes);
+    if (this.roots.length > 60) {
+      const old = this.roots.shift()!;
+      this.ground.bridges.splice(0, old.boxes.length);
+      old.dispose();
+    }
+    return true;
+  }
+  // Shaders only keep a few metres of precision far from the middle, so the
+  // whole world is drawn relative to a nearby point that follows the player.
+  centre(force = false) {
+    const { x, z } = this.player;
+    if (!force && Math.abs(x - this.ox) < 460 && Math.abs(z - this.oz) < 460) return;
+    this.ox = Math.round(x / 512) * 512;
+    this.oz = Math.round(z / 512) * 512;
+    this.terrain.shift(this.ox, this.oz);
+    this.flora.shift(this.ox, this.oz);
+    this.places.shift(this.ox, this.oz);
+    for (const r of this.roots) r.shift(this.ox, this.oz);
+    this.view.stale();
+  }
+  settle(dt: number, time: number) {
+    const { x, z } = this.player;
+    this.terrain.update(x, z);
+    this.flora.update(x, z);
+    this.places.update(x, z, dt, time);
+  }
+  save() {
+    const p = this.player,
+      round = (v: number) => Math.round(v * 100) / 100;
+    const s: Saved = {
+      x: round(p.x),
+      y: round(p.y),
+      z: round(p.z),
+      yaw: round(p.yaw),
+      time: this.time,
+      woken: [...this.woken],
+      blooms: this.flora.blooms.slice(-140).map((b) => [b.x, b.y, b.z, b.r].map(round)),
+      roots: this.roots.map((r) => r.span),
+      trail: this.trail.slice(-3000),
+      played: Math.round(this.played),
+    };
+    keep(this.name, s);
+  }
+  dispose() {
+    this.jobs.clear();
+    this.creatures.dispose();
+    this.roots.forEach((r) => r.dispose());
+    this.places.dispose();
+    this.flora.dispose();
+    this.terrain.dispose();
+    for (const l of [this.soil, this.looks.stone, this.looks.ivy, this.looks.cave]) {
+      l.look.dispose();
+      l.caster.dispose();
+    }
+  }
+}
+
+export async function load(canvas: HTMLCanvasElement, name: string, on: Callbacks, cancel: AbortSignal) {
+  const light = matchMedia("(pointer: coarse)").matches;
+  let view: View;
+  try {
+    view = new View(canvas, new Hours(), light);
+  } catch {
+    throw Error("This browser can’t draw the world. Turn on hardware acceleration, or try another browser.");
+  }
+  try {
+    const art = await loadArtwork(view.renderer, light, cancel);
+    cancel.throwIfAborted();
+    view.art = art;
+    const game = new Game(canvas, view, art, name, light, on);
+    await game.prepare(cancel);
+    cancel.throwIfAborted();
+    return game;
+  } catch (e) {
+    view.dispose();
+    throw e;
+  }
+}
+
+export class Game {
+  world!: World;
+  private readonly controls;
+  private readonly sound = new Sound();
+  private readonly fires;
+  private readonly arms;
+  private readonly jobs = new Jobs();
+  private readonly frames;
+  private readonly size;
+  private readonly events = new AbortController();
+  private readonly still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  private resolution = new Resolution("auto");
+  private mode: "title" | "walk" | "paused" = "title";
+  private muted = false;
+  private hidden = false;
+  private frame = 0;
+  private last = 0;
+  private age = 0;
+  private veil = 1;
+  private veilTo = 0;
+  private hurry = 0;
+  private turnX = 0;
+  private turnY = 0;
+  private inside = 0;
+  private cover = 0;
+  private flood = 0.3;
+  private bright = 0;
+  private flicker = 1;
+  private place = "";
+  private saved = 0;
+  private told = 0;
+  private lastState = "";
+  private swinging = 0;
+  private dead = false;
+  private readonly eye: V = [0, 0, 0];
+  private readonly dir: V = [0, 0, -1];
+  private readonly head: V = [0, 0, 0];
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    readonly view: View,
+    art: Artwork,
+    name: string,
+    private readonly light: boolean,
+    private readonly on: Callbacks,
+  ) {
+    this.fires = new FireShow(view.over, view.shared);
+    this.arms = new Arms(view.over, view.shared, art.torch, art.sword);
+    this.frames = new FrameQueue(view.renderer.getContext() as WebGL2RenderingContext);
+    this.raise(name);
+    this.controls = new Controls(canvas, {
+      playing: () => this.mode === "walk" && !this.hidden,
+      look: (x, y) => {
+        this.world.player.look(x, y);
+        this.turnX += x;
+        this.turnY += y;
+      },
+      flame: (x, y) => this.flame(x, y),
+      recall: () => this.world.magic.recall(),
+      sword: () => this.sword(),
+      pause: () => this.open("menu"),
+      map: () => this.open("map"),
+      sound: on.sound,
+      fullscreen: on.fullscreen,
+      hand: on.hand,
+    });
+    const { signal } = this.events;
+    canvas.addEventListener(
+      "webglcontextlost",
+      (e) => {
+        e.preventDefault();
+        this.stop();
+        on.error(
+          Error("The browser took back its graphics memory. Your walk is saved. Try again to carry on."),
+        );
+      },
+      { signal },
+    );
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        this.last = 0;
+        this.hidden = document.hidden;
+        if (this.hidden) this.keep();
+        this.controls.release();
+        this.sound.play(!this.hidden && !this.muted && this.mode === "walk");
+      },
+      { signal },
+    );
+    window.addEventListener("pagehide", () => this.keep(), { signal });
+    this.size = new ResizeObserver(() => this.resize());
+    this.size.observe(canvas);
+    this.resize();
+  }
+
+  private raise(name: string) {
+    this.world?.dispose();
+    const w = (this.world = new World(name, this.view, this.jobs, this.light, () => this.age));
+    const { magic: m, player, creatures } = w;
+    m.onThrow = () => {
+      this.arms.throwing();
+      this.sound.now?.throw();
+    };
+    m.onHome = () => this.sound.now?.home();
+    m.onLand = (x, z) => creatures.startle(x, z);
+    m.onRide = () => this.sound.now?.ride();
+    m.onGrow = (kind) => this.sound.now?.grow(kind === "roots");
+    m.onWake = (p) => this.wake(p);
+    player.onStep = (kind, weight) => {
+      const s = this.sound.now;
+      if (!s) return;
+      if (kind === "land" || kind === "splash") s.land(weight, kind === "splash");
+      else if (kind === "step") s.step(this.footing(), weight);
+      else s.step(this.footing(), 0.6);
+    };
+    creatures.onCall = (kind) => kind === "stag" && this.sound.now?.stag();
+    this.place = "";
+    this.bright = 0;
+  }
+  // Make the ground you will stand on before showing it.
+  async prepare(cancel?: AbortSignal) {
+    const w = this.world,
+      end = performance.now() + 9000;
+    do {
+      w.settle(0, this.age);
+      this.jobs.run(24);
+      await new Promise((done) => setTimeout(done));
+      cancel?.throwIfAborted();
+      if (this.dead) return;
+    } while (this.jobs.waiting && performance.now() < end);
+    w.settle(0, this.age);
+    // Draw once unseen, so every shader is ready before the first real frame.
+    this.look();
+    this.paint(0.016);
+    // Loading is slow for its own reasons and says nothing about the picture.
+    this.last = 0;
+    this.resolution = new Resolution(this.resolution.mode);
+    this.resize();
+    if (!this.frame) this.frame = requestAnimationFrame(this.loop);
+  }
+
+  private resize() {
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    if (!w || !h || this.dead) return;
+    const { width, height } = this.resolution.size(w, h, window.devicePixelRatio, this.light);
+    this.view.resize(width, height);
+    this.view.scale(this.resolution.scale);
+    this.last = 0;
+    if (this.mode !== "walk" && this.frame) this.paint(0);
+  }
+  settings(graphics: Graphics, brightness: number, sensitivity: number) {
+    this.view.brightness = brightness;
+    this.controls.sensitivity = sensitivity;
+    if (graphics !== this.resolution.mode) this.resolution = new Resolution(graphics);
+    this.resize();
+  }
+
+  // ---- what the player can do
+
+  private aimAt(x?: number, y?: number): V {
+    const d = new Vector3(x ?? 0, y ?? 0, 0.5)
+      .unproject(this.view.camera)
+      .sub(this.view.camera.position)
+      .normalize();
+    return [d.x, d.y, d.z];
+  }
+  flame(x?: number, y?: number) {
+    const { magic } = this.world;
+    this.look();
+    if (magic.stage === "held")
+      magic.cast(this.head, this.eye, this.aimAt(x, y), x === undefined ? 0.13 : 0.2);
+    else magic.follow();
+  }
+  sword() {
+    if (this.arms.striking) return;
+    this.arms.strike();
+    this.swinging = 0.17;
+    this.sound.now?.sword();
+  }
+  press(button: "jump" | "hours", down: boolean) {
+    this.controls.press(button, down);
+  }
+  private struck() {
+    const h = this.world.ground.ray(...this.eye, ...this.dir, 2.3);
+    if (h.missed || h.water) return;
+    const box = Math.abs(h.y - this.world.land.height(h.x, h.z)) > 0.3;
+    if (box) this.fires.burst(h.x + h.nx * 0.05, h.y, h.z + h.nz * 0.05, 14, 1.6, warm, 6);
+    this.sound.now?.strike(box);
+    this.world.player.bob -= 0.03;
+  }
+  private wake(p: Place) {
+    const w = this.world;
+    if (w.woken.has(p.site.key)) return;
+    const n = w.woken.add(p.site.key).size;
+    this.sound.now?.wake(n, p.site.kind);
+    this.on.woke(n, reading(n - 1), lessons[n] ?? null);
+    this.keep();
+  }
+  private footing(): Step {
+    const { player: p, land, ground } = this.world;
+    if (p.y < -0.12) return "water";
+    if (
+      this.world.roots.some((r) =>
+        r.boxes.some((b) => Math.hypot(b.x - p.x, b.z - p.z) < 1.3 && Math.abs(b.y1 - p.y) < 0.4),
+      )
+    )
+      return "wood";
+    if (ground.hollow(p.x, p.y + 0.8, p.z) || Math.abs(p.y - land.height(p.x, p.z)) > 0.12) return "stone";
+    return this.cover > 0.35 ? "leaves" : "earth";
+  }
+
+  // ---- modes
+
+  enter() {
+    this.mode = "walk";
+    this.controls.release();
+    this.last = 0;
+    this.canvas.focus({ preventScroll: true });
+    this.controls.capture();
+    this.sound.play(!this.muted);
+  }
+  open(what: "menu" | "map") {
+    this.stop();
+    if (what === "map") this.on.map();
+    else this.on.pause();
+  }
+  private stop() {
+    if (this.mode !== "walk") return;
+    this.mode = "paused";
+    this.controls.release();
+    this.sound.play(false);
+    this.keep();
+  }
+  // Leave for a different land.
+  async travel(name: string) {
+    if (clean(name).toLowerCase() === this.world.name.toLowerCase()) return;
+    this.world.save();
+    this.raise(clean(name));
+    await this.prepare();
+    this.veil = 1;
+  }
+  async restart() {
+    const { name } = this.world;
+    forget(name);
+    this.raise(name);
+    await this.prepare();
+    this.veil = 1;
+  }
+  // Step out of the map beside a place that is awake.
+  async visit(site: Site) {
+    const { player, magic, ground, land } = this.world;
+    this.veil = 1;
+    magic.reset();
+    const dx = site.door.x - site.x,
+      dz = site.door.z - site.z,
+      l = Math.hypot(dx, dz),
+      far = site.kind === "cave" ? 88 : site.pad + 9;
+    const a = l > 1 ? Math.atan2(dx, dz) : site.yaw;
+    let best: V = [site.x, 0, site.z],
+      score = -1e9;
+    for (let k = 0; k < 12; k++) {
+      const b = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5,
+        x = site.x + Math.sin(b) * far,
+        z = site.z + Math.cos(b) * far,
+        h = land.height(x, z),
+        s = (h > 0.2 ? 4 : 0) - k * 0.2 - Math.abs(h - site.y) * 0.1;
+      if (s > score) [best, score] = [[x, Math.max(h, -1.2), z], s];
+    }
+    player.put(best[0], best[2], best[1]);
+    player.yaw = Math.atan2(best[0] - site.x, best[2] - site.z);
+    player.pitch = 0;
+    this.world.centre();
+    await this.prepare();
+    player.put(best[0], best[2], ground.floor(best[0], best[2], best[1] + 3));
+    this.veil = 1;
+  }
+  chart(canvas: HTMLCanvasElement, pick: (s: Site) => void, hover: (s: Site | null, known: boolean) => void) {
+    const { land, player, trail, woken } = this.world;
+    return new Chart(canvas, land, { x: player.x, z: player.z, yaw: player.yaw, trail, woken }, pick, hover);
+  }
+  get summary() {
+    const { trail, woken, name } = this.world;
+    let walked = 0;
+    for (let i = 2; i < trail.length; i += 2)
+      walked += Math.hypot(trail[i] - trail[i - 2], trail[i + 1] - trail[i - 1]);
+    return { name, woken: woken.size, walked, fresh: this.world.fresh && !woken.size && trail.length < 8 };
+  }
+  mute(value: boolean) {
+    this.muted = value;
+    if (this.mode === "walk") this.sound.play(!value);
+  }
+  private keep() {
+    if (this.mode === "title" && this.world.fresh) return;
+    this.world.save();
+    this.saved = this.age;
+  }
+
+  // ---- every frame
+
+  private look() {
+    const { player: p, ox, oz } = this.world,
+      { camera } = this.view,
+      s = p.sway;
+    const calm = this.still ? 0 : 1,
+      a = s.phase * Math.PI * 2,
+      title = this.mode === "title" && !this.still;
+    const up = p.eye + p.bob + Math.abs(Math.sin(a)) * 0.045 * s.amount * calm,
+      side = Math.sin(a) * 0.022 * s.amount * calm;
+    const yaw = p.yaw + (title ? Math.sin(this.age * 0.07) * 0.09 : 0);
+    camera.position.set(p.x - ox + Math.cos(yaw) * side, up, p.z - oz - Math.sin(yaw) * side);
+    const lean = p.climbing ? Math.sin(p.climbing.t * Math.PI) * 0.05 : 0;
+    camera.rotation.set(p.pitch - lean * 1.5, yaw, -side * 0.12 + lean, "YXZ");
+    camera.updateMatrixWorld();
+    this.eye[0] = camera.position.x + ox;
+    this.eye[1] = up;
+    this.eye[2] = camera.position.z + oz;
+    const d = camera.getWorldDirection(new Vector3());
+    [this.dir[0], this.dir[1], this.dir[2]] = [d.x, d.y, d.z];
+    // The torch hangs in front of the left hand, wherever the screen shows it.
+    const h = new Vector3(this.arms.headOnScreen.x, this.arms.headOnScreen.y + 0.1, 0.5)
+      .unproject(camera)
+      .sub(camera.position)
+      .normalize();
+    this.head[0] = this.eye[0] + h.x * 0.95;
+    this.head[1] = this.eye[1] + h.y * 0.95;
+    this.head[2] = this.eye[2] + h.z * 0.95;
+  }
+
+  private advance(dt: number) {
+    const w = this.world,
+      { player: p, magic, creatures } = w;
+    const wish = this.controls.read(dt);
+    const hours = wish.hours && w.woken.size >= 3;
+    this.hurry = ease(this.hurry, hours ? 1 : 0, hours ? 2.2 : 4, dt);
+    w.time += dt * hoursPerSecond * (1 + 480 * this.hurry * this.hurry);
+    w.played += dt;
+    if (!magic.ride) p.update(dt, wish);
+    // Nobody should ever fall out of the world.
+    if (p.y < w.land.height(p.x, p.z) - 2.5 && !w.ground.hollow(p.x, p.y + 0.5, p.z))
+      p.put(p.x, p.z, w.land.height(p.x, p.z) + 0.1);
+    w.centre();
+    this.look();
+    magic.update(dt, this.age, this.head, this.fires);
+    if (magic.ride || magic.rush > 0.5) this.look();
+    for (const r of w.roots) r.update(dt);
+    if (this.swinging > 0 && (this.swinging -= dt) <= 0) this.struck();
+
+    // Close beside a sleeping heart, the flame goes by itself.
+    let near = false;
+    for (const q of w.places.list.values()) {
+      if (q.awake || !q.ready) continue;
+      const d = Math.hypot(q.heart.x - p.x, q.heart.y - p.y - 1, q.heart.z - p.z);
+      if (d < 2.5) magic.offer(this.head, q);
+      if (d < magic.reach) near = true;
+    }
+    const t = w.trail,
+      n = t.length;
+    if (!n || Math.hypot(t[n - 2] - p.x, t[n - 1] - p.z) > 70) t.push(Math.round(p.x), Math.round(p.z));
+
+    const site = w.land.siteAt(p.x, p.z),
+      d = Math.hypot(site.x - p.x, site.z - p.z),
+      ring = site.kind === "cave" ? 92 : site.pad + 26;
+    if (d < ring && this.place !== site.key) {
+      this.place = site.key;
+      this.on.arrive(site.name, w.woken.has(site.key) ? "" : kinds[site.kind].label);
+    } else if (d > ring + 60 && this.place === site.key) this.place = "";
+
+    creatures.update(
+      dt,
+      this.age,
+      {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        yaw: p.yaw,
+        speed: p.speed,
+        sword: this.arms.striking,
+        night: this.view.hours.night,
+        wood: this.cover,
+        inside: this.inside,
+        ox: w.ox,
+        oz: w.oz,
+        flame: magic.stage === "resting" ? magic : null,
+        asleep: (key) => !w.woken.has(key),
+        lead: w.played > 20,
+      },
+      this.fires,
+    );
+    if (this.age - this.told > 0.25) {
+      this.told = this.age;
+      const s = {
+          stage: magic.stage === "held" ? ("held" as const) : ("out" as const),
+          near,
+          hour: Math.floor(w.time % 24),
+        },
+        key = `${s.stage}${s.near}${s.hour}`;
+      if (key !== this.lastState) this.on.state(s);
+      this.lastState = key;
+      let hum = 0;
+      for (const q of w.places.list.values())
+        if (q.awake) hum = Math.max(hum, smooth(70, 6, Math.hypot(q.site.x - p.x, q.site.z - p.z)) * q.level);
+      this.sound.now?.update({
+        night: this.view.hours.night,
+        wood: this.cover,
+        inside: this.inside,
+        hum,
+        hurry: this.hurry,
+      });
+    }
+    if (this.age - this.saved > 12) this.keep();
+  }
+
+  private paint(dt: number) {
+    const { world: w, view, age } = this,
+      { player: p, magic, ox, oz } = w,
+      { shared: S, hours, gaze } = view;
+    hours.set(w.time);
+    // What surrounds the player decides how the air and the eye behave.
+    const cave = w.ground.hollow(p.x, p.eye - 0.2, p.z),
+      deep = cave ? smooth(74, 46, Math.hypot(p.x - cave.site.x, p.z - cave.site.z)) : 0,
+      wood = w.land.wood(p.x, p.z),
+      site = w.land.siteAt(p.x, p.z);
+    const soon = dt || 99;
+    this.inside = ease(this.inside, deep, 2.6, soon);
+    this.cover = ease(this.cover, wood * (1 - deep), 0.9, soon);
+    this.flood = ease(
+      this.flood,
+      clamp(
+        (site.kind === "valley" ? smooth(190, 60, Math.hypot(site.x - p.x, site.z - p.z)) * 0.8 : 0) +
+          0.2 +
+          hours.night * 0.25,
+      ),
+      0.7,
+      soon,
+    );
+    gaze.cover = this.cover * 0.9;
+    gaze.inside = this.inside;
+    gaze.flood = this.flood;
+    const level = mix(
+      hours.level * (1 - this.cover * 0.55),
+      0.04 + 0.05 * smooth(24, 8, cave ? Math.hypot(p.x - cave.site.x, p.z - cave.site.z) : 99) * hours.level,
+      this.inside,
+    );
+    this.bright = this.bright ? ease(this.bright, level, level > this.bright ? 1.5 : 0.75, soon) : level;
+    gaze.exposure = 0.78 / Math.max(this.bright, 0.014) ** 0.37;
+
+    this.flicker = 0.86 + 0.09 * Math.sin(age * 11.3) * Math.sin(age * 7.1) + 0.05 * Math.sin(age * 23.7);
+    const held = magic.torch * (this.mode === "title" ? 0 : this.arms.raised),
+      wet = p.swimming ? 0.55 : 1;
+    S.uTorch.value.set(this.head[0] - ox, this.head[1], this.head[2] - oz, 7.5 * held * this.flicker * wet);
+    S.uFlame.value.set(magic.x - ox, magic.y, magic.z - oz, magic.strength);
+
+    const fires: (Fire & { d: number })[] = [],
+      glints: Parameters<FireShow["update"]>[5] = [];
+    for (const q of w.places.list.values()) {
+      if (!q.ready) continue;
+      const far = Math.hypot(q.site.x - p.x, q.site.z - p.z);
+      if (far < 320)
+        for (const f of q.fires)
+          if (f.level > 0.02) fires.push({ ...f, d: Math.hypot(f.x - p.x, f.y - p.y, f.z - p.z) });
+      const breath = 0.62 + 0.38 * Math.sin(age * 1.5 + (q.site.seed % 6));
+      const { heart } = q;
+      if (!q.awake) {
+        const d = Math.hypot(heart.x - p.x, heart.y - p.y, heart.z - p.z);
+        glints.push({
+          x: heart.x,
+          y: heart.y + 0.12,
+          z: heart.z,
+          size: 0.55,
+          colour: warm,
+          level: 1.15 * breath * (0.5 + hours.night * 0.5),
+        });
+        if (d < 40)
+          fires.push({
+            x: heart.x,
+            y: heart.y + 0.25,
+            z: heart.z,
+            size: 0.5 + breath * 0.25,
+            level: -0.12 * breath,
+            d,
+          });
+      }
+      // A lamp over the doorway tells of the light inside the hill.
+      if (q.cave) {
+        const s = Math.sin(q.site.yaw),
+          c = Math.cos(q.site.yaw);
+        glints.push({
+          x: q.site.x - s * 72,
+          y: q.site.y + 4.4,
+          z: q.site.z - c * 72,
+          size: 0.5,
+          colour: q.awake ? cool : warm,
+          level: (q.awake ? 1 : 1.1 * breath) * (0.5 + hours.night * 0.5) * (1 - this.inside),
+        });
+      }
+    }
+    if (magic.stage !== "held")
+      glints.push({
+        x: magic.x,
+        y: magic.y,
+        z: magic.z,
+        size: 0.62,
+        colour: cool,
+        level: clamp(magic.strength / 15) * 0.95,
+      });
+    fires.sort((a, b) => a.d - b.d);
+    for (let i = 0; i < 6; i++) {
+      const f = fires[i],
+        at = S.uLamps.value[i],
+        col = S.uLampCol.value[i] as Color;
+      if (!f) {
+        at.set(0, 0, 0, 0);
+        continue;
+      }
+      const flick = 0.92 + 0.08 * Math.sin(age * 9 + i * 2.1),
+        asleep = f.level < 0,
+        power = Math.abs(f.level);
+      at.set(f.x - ox, f.y + f.size * 0.4, f.z - oz, asleep ? 8 : 18 + f.size * 14);
+      col.setRGB(1, 0.5, 0.18).multiplyScalar(power * f.size * (asleep ? 13 : 21) * flick);
+    }
+    if (dt && Math.random() < dt * 14)
+      for (const f of fires.slice(0, 3))
+        if (f.level > 0.3 && f.d < 40)
+          this.fires.spark(
+            f.x + (Math.random() - 0.5) * 0.3,
+            f.y + 0.4,
+            f.z + (Math.random() - 0.5) * 0.3,
+            0,
+            0.8,
+            0,
+            1.2 + Math.random() * 1.6,
+            0.014,
+            warm,
+            5,
+          );
+    this.fires.uniforms.tDepth.value = view.depth;
+    this.fires.uniforms.uPixels.value.copy(view.pixels);
+    this.fires.trail(magic.trail, { x: this.eye[0], y: this.eye[1], z: this.eye[2] }, ox, oz, 0.26);
+    this.fires.update(dt, age, ox, oz, fires, glints);
+
+    // Light the arms with whatever reaches the player.
+    const l = this.arms.lit,
+      back = new Quaternion().setFromRotationMatrix(view.camera.matrixWorld).invert(),
+      open = (1 - this.cover * 0.6) * (1 - this.inside * 0.96);
+    l.uSky.value.setRGB(0, 0, 0).add(hours.zenith).multiplyScalar(1.5);
+    l.uSky.value.r = (l.uSky.value.r + hours.horizon.r * 0.55) * open;
+    l.uSky.value.g = (l.uSky.value.g + hours.horizon.g * 0.55) * open;
+    l.uSky.value.b = (l.uSky.value.b + hours.horizon.b * 0.55) * open;
+    l.uKey.value.copy(hours.lightCol).multiplyScalar(0.55 * (1 - this.cover * 0.85) * (1 - this.inside));
+    l.uKeyDir.value.copy(hours.light).applyQuaternion(back);
+    l.uFire.value.copy(S.uTorchCol.value).multiplyScalar(1.7 * held * this.flicker * wet);
+    const fx = magic.x - this.eye[0],
+      fy = magic.y - this.eye[1],
+      fz = magic.z - this.eye[2],
+      f2 = fx * fx + fy * fy + fz * fz;
+    l.uWisp.value.copy(S.uFlameCol.value).multiplyScalar((magic.strength * 1.1) / (2.4 + f2));
+    l.uWispDir.value.set(fx, fy, fz).normalize().applyQuaternion(back);
+    this.arms.update(dt, age, view.camera.aspect, {
+      turnX: dt ? (this.turnX / dt) * 0.03 : 0,
+      turnY: dt ? (this.turnY / dt) * 0.03 : 0,
+      phase: p.sway.phase,
+      walk: this.still ? 0 : p.sway.amount,
+      bob: p.bob,
+      swim: p.swimming,
+      climb: !!p.climbing,
+      level: magic.torch * wet,
+      magic: magic.charm * 0.85,
+      blade: smooth(0.02, 0.12, this.swinging) * 0.8,
+      hidden: this.mode === "title",
+    });
+    this.turnX = this.turnY = 0;
+    view.torchLit =
+      held > 0.05 && (hours.night > 0.02 || this.inside > 0.05 || this.cover > 0.2 || !this.light);
+    S.uTorchShadow.value = view.torchLit ? 1 : 0;
+    if (dt) this.veil = ease(this.veil, this.veilTo, 1.9, dt);
+    view.render(age, this.still ? 0 : magic.rush, this.veil < 0.004 ? 0 : this.veil);
+  }
+
+  private loop = (now: number) => {
+    if (this.dead) return;
+    this.frame = requestAnimationFrame(this.loop);
+    if (this.hidden || this.mode === "paused") {
+      this.last = 0;
+      return;
+    }
+    const elapsed = this.last ? Math.max(0, (now - this.last) / 1000) : 1 / 60;
+    // The title only needs a gentle thirty frames a second.
+    if (this.mode === "title" && this.last && elapsed < 0.031) return;
+    if (!this.frames.ready(elapsed)) return;
+    this.last = now;
+    const dt = Math.min(elapsed, 0.07);
+    this.age += dt;
+    if (this.mode === "walk") {
+      if (this.resolution.sample(elapsed)) this.view.scale(this.resolution.scale);
+      this.advance(dt);
+    } else this.look();
+    this.world.settle(dt, this.age);
+    this.jobs.run(this.light ? 2.4 : 3.2);
+    this.paint(dt);
+    this.frames.submitted();
+  };
+
+  dispose() {
+    if (this.dead) return;
+    this.keep();
+    this.dead = true;
+    cancelAnimationFrame(this.frame);
+    this.events.abort();
+    this.size.disconnect();
+    this.controls.dispose();
+    this.sound.dispose();
+    this.frames.clear();
+    this.world.dispose();
+    this.fires.dispose();
+    this.arms.dispose();
+    this.view.dispose();
+  }
+}

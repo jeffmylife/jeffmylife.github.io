@@ -376,3 +376,23 @@ body {
   --ash-edge: 0 0 0 1px #151311, inset 0 0 0 1px #151311;
   --ash-cut: polygon(0 50%, 9px 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 9px 100%);
 }
+
+/* Emberwold is always seen against its own night, whatever the site theme.
+   These tokens stay inside the game. */
+[data-emberwold] {
+  --paper: #070b0c;
+  --surface: #10181a;
+  --surface-raised: #1b2726;
+  --ink: #f5efe0;
+  --muted: #c4c7b8;
+  --subtle: #949c90;
+  --rule: #38453f;
+  --rule-strong: #83917d;
+  --accent: #f2b765;
+  --accent-soft: #ffdfae;
+  --signal: #8fe8cc;
+  --ember-scrim: rgb(6 11 12 / 62%);
+  --ember-deep: rgb(5 9 10 / 86%);
+  --ember-type: 0 1px 3px rgb(0 0 0 / 85%), 0 0 22px rgb(0 0 0 / 55%);
+  --ember-glow: 0 0 9px 2px rgb(255 190 105 / 75%);
+}

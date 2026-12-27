@@ -13,6 +13,15 @@ interface CommandPaletteProps {
 
 const STATIC_PAGES: ContentSummary[] = [
   {
+    id: "page/play/emberwold",
+    collection: "projects",
+    slug: "",
+    href: "/play/emberwold",
+    title: "Wander Emberwold",
+    summary: "An endless, half-asleep land to explore with a sword and a torch that listens.",
+    badge: "game",
+  },
+  {
     id: "page/play/nocturne",
     collection: "projects",
     slug: "",

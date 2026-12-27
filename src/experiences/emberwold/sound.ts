@@ -1,0 +1,364 @@
+import type { Kind } from "./land";
+import { clamp, dice } from "./noise";
+import type { Step } from "./player";
+
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+export interface Air {
+  night: number;
+  wood: number;
+  inside: number;
+  // How near the closest waking machine is, and what it is.
+  hum: number;
+  hurry: number;
+}
+// Open, unhurried chords. Daylight sits higher than night.
+const day = [
+  [50, 57, 62, 66, 69, 76],
+  [43, 59, 62, 66, 71, 74],
+  [47, 54, 62, 66, 69, 73],
+  [45, 57, 64, 69, 71, 76],
+  [40, 55, 59, 64, 66, 71],
+  [43, 57, 62, 67, 69, 74],
+];
+const dark = [
+  [38, 53, 57, 60, 64, 69],
+  [46, 53, 58, 62, 65, 72],
+  [41, 53, 60, 64, 67, 72],
+  [36, 55, 60, 64, 67, 71],
+  [43, 55, 58, 62, 69, 74],
+  [45, 52, 57, 60, 64, 71],
+];
+
+// Everything heard is a tone that starts and ends in silence. Nothing loops
+// and nothing hisses.
+class Instrument {
+  private readonly out;
+  private readonly wet;
+  private readonly room;
+  private readonly soft;
+  private readonly random = dice(80417);
+  private readonly drone: { osc: OscillatorNode; vol: GainNode }[] = [];
+  private next = 0;
+  private bar = 0;
+  private rest = 0;
+  private call = 0;
+  private drip = 0;
+  private live = 0;
+
+  constructor(private readonly c: AudioContext) {
+    const gain = (amount: number) => {
+      const g = c.createGain();
+      g.gain.value = amount;
+      return g;
+    };
+    const limiter = c.createDynamicsCompressor();
+    limiter.threshold.value = -14;
+    limiter.knee.value = 14;
+    limiter.ratio.value = 3;
+    limiter.attack.value = 0.008;
+    limiter.release.value = 0.35;
+    limiter.connect(c.destination);
+    this.out = gain(0);
+    this.out.connect(limiter);
+    const impulse = c.createBuffer(2, Math.floor(c.sampleRate * 4.2), c.sampleRate);
+    for (let k = 0; k < 2; k++) {
+      const s = impulse.getChannelData(k);
+      let low = 0,
+        lower = 0;
+      for (let i = 400; i < s.length; i++) {
+        const u = i / s.length,
+          cut = 1 - Math.exp((-2 * Math.PI * (3000 * (1 - u) ** 2 + 380)) / c.sampleRate);
+        low += cut * (this.random() * 2 - 1 - low);
+        lower += cut * (low - lower);
+        s[i] = lower * (1 - u) ** 3 * Math.min(1, (i - 400) / 900);
+      }
+    }
+    this.room = c.createConvolver();
+    this.room.buffer = impulse;
+    this.wet = gain(0.7);
+    this.room.connect(this.wet).connect(this.out);
+    this.soft = c.createPeriodicWave(new Float32Array(5), [0, 1, 0.17, 0.05, 0.016]);
+    // A sleeping hum for the machines, silent until one is close.
+    for (const note of [38, 45, 50.04]) {
+      const osc = c.createOscillator(),
+        vol = gain(0);
+      osc.setPeriodicWave(this.soft);
+      osc.frequency.value = hz(note);
+      osc.connect(vol).connect(this.out);
+      osc.start();
+      this.drone.push({ osc, vol });
+    }
+  }
+  enable(on: boolean) {
+    this.out.gain.setTargetAtTime(on ? 1.6 : 0, this.c.currentTime, on ? 0.6 : 0.04);
+  }
+  private tone(
+    f: number,
+    at: number,
+    duration: number,
+    level: number,
+    { pan = 0, attack = 0.012, glide = 0, wave = false, send = 1 } = {},
+  ) {
+    // A long walk should never pile up more voices than a phone can play.
+    if (this.live > 90 || f > 9000) return;
+    const c = this.c,
+      osc = c.createOscillator(),
+      vol = c.createGain(),
+      side = c.createStereoPanner(),
+      start = Math.max(at, c.currentTime + 0.008);
+    if (wave) osc.setPeriodicWave(this.soft);
+    osc.frequency.setValueAtTime(f, start);
+    if (glide) osc.frequency.exponentialRampToValueAtTime(f * glide, start + duration * 0.8);
+    side.pan.value = clamp(pan, -1, 1);
+    vol.gain.value = 0;
+    vol.gain.setValueAtTime(0, start);
+    vol.gain.linearRampToValueAtTime(level, start + attack);
+    vol.gain.exponentialRampToValueAtTime(Math.max(0.00002, level * 0.0012), start + duration);
+    vol.gain.linearRampToValueAtTime(0, start + duration + 0.02);
+    osc.connect(vol).connect(side);
+    side.connect(this.out);
+    if (send) side.connect(this.room);
+    this.live++;
+    osc.onended = () => this.live--;
+    osc.start(start);
+    osc.stop(start + duration + 0.03);
+  }
+  private piano(note: number, at: number, level: number, pan = 0) {
+    const f = hz(note),
+      long = clamp(5.6 - (note - 40) * 0.055, 1.9, 6);
+    for (const [n, power] of [
+      [1, 1],
+      [2.001, 0.34],
+      [3.004, 0.11],
+      [4.011, 0.04],
+    ])
+      this.tone(f * n, at, long / n ** 0.62, level * power, { pan, attack: 0.008 + 0.002 * n });
+  }
+  private glass(note: number, at: number, level: number, pan = 0) {
+    this.tone(hz(note), at, 2.8, level, { pan, attack: 0.02 });
+    this.tone(hz(note) * 2.756, at, 0.9, level * 0.12, { pan, attack: 0.008 });
+  }
+  private voices(note: number, at: number, duration: number, level: number, attack = 2.6) {
+    for (const [cents, pan] of [
+      [-5, -0.5],
+      [6, 0.5],
+    ])
+      this.tone(hz(note + cents / 100), at, duration, level, { pan, attack, wave: true });
+  }
+
+  update(air: Air) {
+    const now = this.c.currentTime,
+      r = this.random;
+    this.wet.gain.setTargetAtTime(0.6 + 0.55 * air.inside, now, 0.7);
+    this.drone.forEach(({ osc, vol }, i) => {
+      vol.gain.setTargetAtTime(
+        air.hum ** 1.5 * [0.03, 0.016, 0.012][i] + air.hurry * [0.02, 0.016, 0.02][i],
+        now,
+        0.5,
+      );
+      osc.frequency.setTargetAtTime(hz([38, 45, 50.04][i] + air.hurry * [0, 7, 12][i]), now, 1.1);
+    });
+    if (this.next < now - 0.5) this.next = now + 0.4;
+    // One slow phrase, then a while of nothing but the place itself.
+    while (this.next < now + 0.6) {
+      const at = this.next;
+      if (this.rest > 0) {
+        this.rest--;
+        this.next += 3;
+        continue;
+      }
+      const chord = (air.night > 0.45 || air.inside > 0.6 ? dark : day)[this.bar % 6],
+        beat = 1.16;
+      this.piano(chord[0], at, 0.055, -0.15);
+      for (let i = 1; i < 4; i++) this.voices(chord[i], at + i * 0.14, 9.4, 0.0058, 2.8);
+      const line = [5, 4, 3, 5, 2, 4].map((k) => chord[k]);
+      for (let i = 0; i < 6; i++) {
+        if (r() < 0.36) continue;
+        this.piano(
+          line[i] + (r() < 0.24 ? 12 : 0),
+          at + (i + 1) * beat + r() * 0.03,
+          0.026 + r() * 0.016,
+          r() * 0.7 - 0.35,
+        );
+      }
+      if (r() < 0.4)
+        this.glass(chord[3 + Math.floor(r() * 3)] + 24, at + beat * (2 + r() * 4), 0.007, r() * 1.4 - 0.7);
+      this.next += beat * 7.6;
+      if (++this.bar % 6 === 0) this.rest = 5 + Math.floor(r() * 6);
+    }
+    if (this.call === 0) this.call = now + 3;
+    if (now > this.call && air.inside < 0.4) {
+      if (air.night < 0.3) this.bird(air.wood);
+      else if (air.wood > 0.15) this.owl(r() * 1.6 - 0.8, 0.5 + r() * 0.5);
+      this.call = now + (air.night < 0.3 ? 1.6 + r() * 6 * (1.4 - air.wood) : 14 + r() * 24);
+    }
+    if (now > this.drip && air.inside > 0.4) {
+      const f = 520 + r() * 900,
+        pan = r() * 1.6 - 0.8;
+      this.tone(f, now, 0.11, 0.022, { glide: 1.7, pan, attack: 0.004 });
+      if (r() < 0.4) this.tone(f * 1.12, now + 0.19, 0.09, 0.012, { glide: 1.6, pan, attack: 0.004 });
+      this.drip = now + 0.8 + r() * 3.6;
+    }
+  }
+  // A short whistled phrase, different every time but never sharp.
+  private bird(wood: number) {
+    const r = this.random,
+      now = this.c.currentTime + 0.03,
+      pan = r() * 1.7 - 0.85,
+      level = (0.004 + r() * 0.007) * (0.5 + wood * 0.7),
+      base = 2100 + r() * 1700,
+      kind = r();
+    let t = now;
+    const n = 2 + Math.floor(r() * 4);
+    for (let i = 0; i < n; i++) {
+      const long = kind < 0.4 ? 0.07 : 0.13 + r() * 0.1;
+      this.tone(base * (kind < 0.4 ? 1 : [1, 1.19, 0.89, 1.33][Math.floor(r() * 4)]), t, long, level, {
+        pan,
+        glide: kind < 0.7 ? 0.84 : 1.16,
+        attack: 0.018,
+      });
+      t += long + 0.03 + (kind < 0.4 ? 0.03 : r() * 0.09);
+    }
+  }
+  private owl(pan: number, power: number) {
+    const now = this.c.currentTime + 0.05;
+    for (const [at, f, long, level] of [
+      [0, 392, 0.36, 0.7],
+      [0.62, 370, 0.2, 0.45],
+      [0.9, 392, 0.9, 1],
+    ])
+      this.tone(f, now + at, long, level * 0.017 * power, {
+        pan,
+        attack: long * 0.3,
+        glide: 0.93,
+        wave: true,
+      });
+  }
+  step(on: Step, weight: number) {
+    const r = this.random(),
+      pan = (this.random() - 0.5) * 0.3;
+    if (on === "water") {
+      this.tone(300 + r * 240, 0, 0.13, 0.024 * weight, { glide: 1.9, pan, attack: 0.012 });
+      this.tone(190 + r * 90, 0, 0.18, 0.03 * weight, { glide: 1.4, pan, attack: 0.02, send: 0 });
+      return;
+    }
+    const low = { earth: 74, leaves: 82, stone: 118, wood: 142 }[on];
+    this.tone(low + 14 * r, 0, 0.13, 0.075 * weight, { glide: 0.58, pan, attack: 0.009, send: 0 });
+    if (on === "stone" || on === "wood")
+      this.tone((on === "wood" ? 320 : 640) + 90 * r, 0, 0.055, 0.007 * weight, {
+        glide: 0.7,
+        pan,
+        attack: 0.004,
+      });
+    else this.tone(210 + 60 * r, 0.0, 0.07, 0.008 * weight, { glide: 0.6, pan, attack: 0.012, send: 0 });
+  }
+  land(weight: number, wet: boolean) {
+    this.tone(70, 0, 0.26, 0.14 * weight, { glide: 0.5, attack: 0.008, send: 0 });
+    if (wet)
+      for (let i = 0; i < 4; i++)
+        this.tone(260 + this.random() * 420, this.c.currentTime + i * 0.045, 0.18, 0.024 * weight, {
+          glide: 1.8,
+          pan: this.random() - 0.5,
+          attack: 0.012,
+        });
+  }
+  throw() {
+    const t = this.c.currentTime + 0.01;
+    this.tone(196, t, 0.6, 0.032, { glide: 2.3, attack: 0.05, wave: true });
+    [69, 74, 78, 81].forEach((n, i) => this.glass(n + 12, t + 0.05 + i * 0.055, 0.0085, i * 0.25 - 0.4));
+  }
+  home() {
+    const t = this.c.currentTime + 0.01;
+    this.glass(81, t, 0.009, -0.4);
+    this.glass(74, t + 0.09, 0.011, -0.5);
+    this.tone(150, t, 0.3, 0.035, { glide: 0.7, attack: 0.02 });
+  }
+  ride() {
+    const t = this.c.currentTime + 0.01;
+    this.tone(110, t, 0.75, 0.07, { glide: 2.6, attack: 0.08, wave: true });
+    [62, 69, 74, 78, 81, 86].forEach((n, i) =>
+      this.tone(hz(n), t + i * 0.034, 0.75, 0.013, { attack: 0.02, pan: i * 0.3 - 0.75 }),
+    );
+  }
+  grow(roots: boolean) {
+    const t = this.c.currentTime + 0.02,
+      scale = [50, 54, 57, 62, 66, 69, 74, 78, 81];
+    if (roots)
+      for (let i = 0; i < 6; i++)
+        this.tone(64 + i * 11, t + i * 0.16, 0.5, 0.03, {
+          glide: 1.3,
+          attack: 0.1,
+          wave: true,
+          pan: this.random() - 0.5,
+        });
+    scale.forEach((n, i) =>
+      this.glass(n + 12, t + 0.12 + i * (roots ? 0.13 : 0.07), 0.0085, Math.sin(i * 1.7) * 0.6),
+    );
+  }
+  wake(count: number, kind: Kind) {
+    const t = this.c.currentTime + 0.03,
+      up = [62, 66, 69, 74, 76, 78, 81, 86, 88, 90];
+    this.piano(38, t, 0.12);
+    this.piano(50, t, 0.08);
+    // Old bronze turns over before it rises.
+    if (kind !== "castle" && kind !== "valley")
+      for (let i = 0; i < 4; i++)
+        this.tone(58 + i * 6, t + 0.5 + i * 0.55, 1.5, 0.05, { glide: 1.24, attack: 0.3, wave: true });
+    for (const [i, n] of [50, 57, 62, 66, 69].entries()) this.voices(n, t + 0.1 * i, 9, 0.012, 1);
+    up.slice(0, Math.min(10, 6 + count)).forEach((n, i) => {
+      this.piano(n, t + 0.3 + i * 0.13, 0.044 - 0.0022 * i, Math.sin(i * 1.4) * 0.5);
+      if (i > 2) this.glass(n + 12, t + 0.36 + i * 0.13, 0.01, -Math.sin(i * 1.4) * 0.6);
+    });
+    for (const [ratio, power] of [
+      [1, 1],
+      [1.26, 0.3],
+      [1.498, 0.34],
+      [2.002, 0.36],
+      [3.003, 0.12],
+    ])
+      this.tone(hz(50) * ratio, t + 2.4, 8 / (1 + 0.5 * ratio), 0.045 * power, { attack: 0.02 });
+  }
+  sword() {
+    const r = this.random();
+    this.tone(340 + r * 40, 0, 0.24, 0.02, { glide: 0.5, attack: 0.06, send: 0 });
+    for (const n of [1, 2.32, 3.77])
+      this.tone(1240 * n, this.c.currentTime + 0.07, 0.5 / n, 0.0045 / n, { attack: 0.02 });
+  }
+  strike(stone: boolean) {
+    if (stone)
+      for (const n of [1, 1.51, 2.74, 4.1]) this.tone(880 * n, 0, 0.7 / n, 0.014 / n, { attack: 0.002 });
+    this.tone(stone ? 130 : 96, 0, 0.14, 0.09, { glide: 0.6, attack: 0.004, send: 0 });
+  }
+  stag() {
+    const t = this.c.currentTime + 0.05;
+    this.glass(86, t, 0.012, 0.3);
+    this.glass(93, t + 0.34, 0.01, -0.2);
+    this.glass(81, t + 0.7, 0.012, 0.1);
+  }
+}
+
+// Holds the browser's audio, which may only start after a click.
+export class Sound {
+  private context: AudioContext | null = null;
+  private player: Instrument | null = null;
+  play(on: boolean) {
+    if (on && !this.context) {
+      try {
+        this.context = new AudioContext({ latencyHint: "balanced" });
+        this.player = new Instrument(this.context);
+      } catch {
+        this.context = null;
+        return;
+      }
+    }
+    if (on) void this.context?.resume().catch(() => {});
+    this.player?.enable(on);
+  }
+  get now() {
+    return this.context?.state === "running" ? this.player : null;
+  }
+  dispose() {
+    void this.context?.close().catch(() => {});
+    this.context = this.player = null;
+  }
+}

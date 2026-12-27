@@ -72,6 +72,9 @@ export default function LabPage() {
             >
               Read the paper: Free Above, Sufficient Below <ArrowUpRight size={15} />
             </Link>
+            <Link href="/play/emberwold" className="inline-flex items-center gap-1 hover:underline">
+              Wander Emberwold <ArrowUpRight size={15} />
+            </Link>
             <Link href="/play/nocturne" className="inline-flex items-center gap-1 hover:underline">
               Explore Nocturne <ArrowUpRight size={15} />
             </Link>
