@@ -1,353 +1,324 @@
-import {
-  DoubleSide,
-  DynamicDrawUsage,
-  InstancedBufferAttribute,
-  InstancedBufferGeometry,
-  Mesh,
-  type BufferGeometry,
-  type Scene,
-} from "three";
-import { Builder, everywhere } from "./build";
+import { Mesh, type Scene, type ShaderMaterial } from "three";
+import { copiesOf, grain, Poses, Skeleton, skinning, type Bodies, type Copies } from "./bodies";
 import type { Company } from "./company";
 import type { Ground } from "./ground";
 import type { Land } from "./land";
-import { clamp, ease, smooth } from "./noise";
+import { clamp, ease, mix, smooth } from "./noise";
+import { indexOf, shiba as bones, type V } from "./rig";
 import { surface, type Surface, type Uniforms } from "./surfaces";
 import { shibaCoats } from "./wire";
 
-type V = [number, number, number];
-
 export const shibaCoatTints: Record<(typeof shibaCoats)[number], string> = {
   none: "#52525b",
-  red: "#d67a32",
+  red: "#c07a3e",
   black: "#2b292c",
-  cream: "#e8dcc4",
-  sesame: "#8c5c38",
+  cream: "#e3d3b6",
+  sesame: "#7d573b",
 };
 
 const maxShibas = 48;
 const wildTarget = 14;
 const shortAngle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
-function loft(
-  b: Builder,
-  rings: [V, number, number][],
-  sides: number,
-  bone: (x: number, y: number, z: number, i: number) => number[],
-) {
-  const first = b.count,
-    n = rings.length;
-  rings.forEach(([c, w, h], i) => {
-    const p = rings[Math.max(0, i - 1)][0],
-      q = rings[Math.min(n - 1, i + 1)][0];
-    const l = Math.hypot(q[1] - p[1], q[2] - p[2]) || 1,
-      ty = (q[1] - p[1]) / l,
-      tz = (q[2] - p[2]) / l;
-    for (let k = 0; k <= sides; k++) {
-      const a = (k / sides) * Math.PI * 2,
-        s = Math.sin(a) * w,
-        u = Math.cos(a) * h;
-      const x = c[0] + s,
-        y = c[1] + u * tz,
-        z = c[2] - u * ty;
-      const d = bone(x, y, z, i);
-      b.vertex(x, y, z, 0, 1, 0, k / sides, i / Math.max(1, n - 1), d[0], d[1], d[2], d[3]);
-    }
-  });
-  const row = sides + 1;
-  for (let i = 0; i < n - 1; i++)
-    for (let k = 0; k < sides; k++) {
-      const a = first + i * row + k;
-      b.quad(a, a + row, a + row + 1, a + 1);
-    }
-  b.smoothFrom(first, sides);
+// ---- how a shiba moves
+
+const b = indexOf(bones);
+const sitting = { x: 0, y: -0.232, z: -0.05 };
+const legs = (["L", "R"] as const).flatMap((s) => {
+  const e = s === "L" ? -1 : 1;
+  return [
+    {
+      fore: true,
+      e,
+      upper: b[`upper${s}`],
+      lower: b[`fore${s}`],
+      foot: b[`paw${s}`],
+      toe: -1,
+      ankle: bones[b[`paw${s}`]].at,
+      ground: [e * 0.065, 0, -0.163] as V,
+      walk: s === "L" ? 0.25 : 0.75,
+      trot: s === "L" ? 0.5 : 0,
+      leap: s === "L" ? 0.42 : 0.56,
+    },
+    {
+      fore: false,
+      e,
+      upper: b[`thigh${s}`],
+      lower: b[`shin${s}`],
+      foot: b[`hock${s}`],
+      toe: b[`foot${s}`],
+      ankle: bones[b[`hock${s}`]].at,
+      ground: [e * 0.066, 0, 0.168] as V,
+      walk: s === "L" ? 0 : 0.5,
+      trot: s === "L" ? 0 : 0.5,
+      leap: s === "L" ? 0.94 : 0.06,
+    },
+  ];
+});
+// How far one full stride carries a dog, and so how fast its legs must go.
+const strideOf = (speed: number) => 0.5 + 0.235 * speed;
+
+interface Stance {
+  phase: number;
+  speed: number;
+  sit: number;
+  excited: number;
+  seed: number;
+  scale: number;
+  // Where it is looking, from straight ahead.
+  lookX: number;
+  lookY: number;
+  turning: number;
 }
-
-// Sculpt a plush, unmistakable Shiba Inu (~0.50 m tall at shoulder, facing -z).
-// data.x = bone part: 0 torso, 1 neck/head/ears, 2..5 legs (FL, FR, BL, BR), 6 curled sickle tail
-// data.y = limb/tail weight 0..1
-// data.z = Urajiro cream fur mask (chest, belly, cheeks, paws, eyebrows, tail underside)
-// data.w = dark mask (black nose, eyes, inner ear / dark tip)
-function buildShiba(): BufferGeometry {
-  const b = new Builder();
-
-  // ---- Compact plush body & fluffy chest ruff
-  loft(
-    b,
-    [
-      [[0, 0.36, 0.28], 0.025, 0.025], // rump end
-      [[0, 0.36, 0.24], 0.095, 0.095], // hind
-      [[0, 0.35, 0.14], 0.112, 0.105], // loin
-      [[0, 0.34, 0.0], 0.114, 0.108], // mid ribcage
-      [[0, 0.35, -0.14], 0.122, 0.118], // deep chest
-      [[0, 0.37, -0.23], 0.12, 0.116], // fluffy neck ruff
-      [[0, 0.41, -0.28], 0.082, 0.082],
-    ],
-    14,
-    (_, y, z) => {
-      // Urajiro cream belly and fluffy front chest
-      const belly = smooth(0.32, 0.24, y) * 0.95;
-      const chest = smooth(-0.12, -0.23, z) * smooth(0.41, 0.31, y) * 0.95;
-      return [0, smooth(0.18, -0.16, z), clamp(Math.max(belly, chest)), 0];
-    },
+function pose(s: Skeleton, d: Stance, time: number) {
+  const speed = d.speed / d.scale,
+    go = smooth(0.05, 0.7, speed) * (1 - d.sit),
+    trot = smooth(1.3, 2, speed),
+    leap = smooth(3.6, 4.8, speed),
+    turn = Math.PI * 2,
+    t = d.phase * turn,
+    { sit } = d,
+    up = 1 - sit;
+  const hop = d.excited * Math.abs(Math.sin(time * 9 + d.seed * 6)) * 0.085 * (1 - go),
+    breath = Math.sin(time * mix(2.6, 13, clamp(sit * 0.4 + d.excited)) + d.seed * 9) * 0.0016,
+    bob =
+      Math.cos(t * 2 + 0.5) * mix(0.004, 0.011, trot) * go * (1 - leap) +
+      Math.sin(t + 0.9) * 0.034 * leap +
+      0.012 * leap;
+  const pitch = Math.sin(t - 0.35) * 0.17 * leap + d.excited * Math.sin(time * 9 + d.seed * 6) * 0.05 * (1 - go),
+    sway = Math.sin(t) * 0.045 * go * (1 - leap),
+    arch = Math.sin(t + 0.6) * 0.3 * leap,
+    wagging = Math.sin(time * (7 + d.excited * 9 + go * 2) + d.seed * 17) * mix(0.14, 0.5, clamp(d.excited + sit * 0.25)),
+    idle = (1 - go) * up;
+  s.root(
+    sitting.x + Math.sin(time * 0.5 + d.seed * 20) * 0.006 * idle,
+    bob + breath + hop + sitting.y * sit - 0.006 * go,
+    sitting.z * sit,
+    pitch * 0.6 - arch * 0.5 + sit * 0.98,
+    sway + wagging * 0.07 * (1 - leap) - d.turning * 0.12,
+    -sway * 0.7 + wagging * 0.05,
   );
+  s.bend(b.loin, arch * 0.7 - sit * 0.17, -sway + d.turning * 0.16, 0);
+  s.bend(b.chest, arch * 0.6 - sit * 0.1, -sway + d.turning * 0.18, sway * 0.7);
 
-  // ---- Plush Shiba neck & broad cheeky head + pointed fox muzzle (part 1)
-  loft(
-    b,
-    [
-      [[0, 0.37, -0.21], 0.095, 0.098], // collar ruff
-      [[0, 0.45, -0.27], 0.088, 0.09], // neck
-      [[0, 0.51, -0.32], 0.112, 0.102], // back skull + wide cheeks
-      [[0, 0.52, -0.38], 0.118, 0.098], // broad Shiba cheeks!
-      [[0, 0.5, -0.44], 0.068, 0.064], // stop / bridge of muzzle
-      [[0, 0.485, -0.5], 0.044, 0.042], // tapered snout
-      [[0, 0.48, -0.545], 0.024, 0.024], // nose tip
-      [[0, 0.48, -0.56], 0.01, 0.01],
-    ],
-    14,
-    (x, y, z) => {
-      const cheeks = smooth(0.51, 0.45, y) * smooth(-0.28, -0.36, z);
-      const snoutUnder = smooth(0.505, 0.46, y) * smooth(-0.4, -0.49, z);
-      // Cute cream eyebrow dots above each eye
-      const brow = smooth(0.045, 0.015, Math.hypot(Math.abs(x) - 0.042, y - 0.56, z + 0.415)) * 0.9;
-      const nose = smooth(-0.525, -0.545, z);
-      return [1, smooth(-0.21, -0.31, z), clamp(Math.max(cheeks, snoutUnder, brow)), nose];
-    },
-  );
-
-  // Expressive dark almond eyes & cute upright triangular Shiba ears
-  for (const s of [-1, 1]) {
-    // Expressive dark eye protruding cleanly on the front-side brow
-    b.tube(
-      [
-        [s * 0.044, 0.542, -0.435],
-        [s * 0.055, 0.542, -0.452],
-        [s * 0.06, 0.541, -0.458],
-      ],
-      (t) => [0.017, 0.016, 0.005][Math.round(t * 2)],
-      8,
-      { data: [1, 1, 0, 1] },
-    );
-
-    // Upright triangular Shiba ear (thick, plush, slightly pitched forward)
-    loft(
-      b,
-      [
-        [[s * 0.068, 0.565, -0.335], 0.036, 0.024],
-        [[s * 0.078, 0.615, -0.345], 0.03, 0.018],
-        [[s * 0.084, 0.66, -0.355], 0.018, 0.012],
-        [[s * 0.086, 0.692, -0.362], 0.005, 0.005],
-      ],
-      8,
-      (_, y, z) => {
-        const inner = z < -0.35 ? 0.75 : 0.0;
-        const tip = smooth(0.64, 0.69, y) * 0.35;
-        return [1, 1, inner, tip];
-      },
-    );
-  }
-
-  // ---- Thick plush curled sickle tail over the back (part 6!)
-  loft(
-    b,
-    [
-      [[0, 0.39, 0.23], 0.038, 0.038], // tail base
-      [[0, 0.46, 0.29], 0.05, 0.052], // rising
-      [[0, 0.55, 0.295], 0.056, 0.058], // plush arch
-      [[0, 0.61, 0.235], 0.054, 0.054], // curling forward over back
-      [[0, 0.605, 0.155], 0.046, 0.046], // sickle curl
-      [[0, 0.555, 0.115], 0.034, 0.034], // fluffy tip
-      [[0, 0.515, 0.125], 0.014, 0.014],
-    ],
-    10,
-    (_, y, z, i) => [6, i / 6, smooth(0.56, 0.48, y) * 0.7 + smooth(0.18, 0.12, z) * 0.55, 0],
-  );
-
-  // ---- 4 Articulated Legs with neat Shiba paws (parts 2, 3 = fore, 4, 5 = hind)
-  for (const [leg, x, z, hind] of [
-    [2, -0.068, -0.17, 0],
-    [3, 0.068, -0.17, 0],
-    [4, -0.072, 0.18, 1],
-    [5, 0.072, 0.18, 1],
+  // The head stays level and looks where it likes while the body works below.
+  const nod = Math.sin(t * 2 + 1.1) * 0.03 * go * (1 - leap),
+    tilt = sit * Math.sin(time * 0.43 + d.seed * 31) ** 3 * 0.3,
+    glance = Math.sin(time * 0.37 + d.seed * 11) * Math.sin(time * 0.83 + d.seed * 5) * 0.55 * (1 - go) * (1 - d.excited),
+    lookX = clamp(d.lookX + glance * (1 - Math.min(1, Math.abs(d.lookX) * 2 + d.lookY * 3)), -1.05, 1.05),
+    lookY = d.lookY + Math.sin(time * 0.61 + d.seed * 3) * 0.05 * idle;
+  s.bend(b.neck, sit * -0.42 - pitch * 0.35 - leap * 0.22 - trot * 0.06 + lookY * 0.25 + nod, lookX * 0.4, 0);
+  s.face(b.head, lookY * 0.75 - leap * 0.06 + nod * 0.6 - 0.02, lookX * 0.95, tilt);
+  const pant = clamp(sit * 0.55 + leap * 0.8 + d.excited * 0.8 + trot * 0.25) * smooth(0.25, 0.6, d.seed + sit * 0.5 + d.excited);
+  s.bend(b.jaw, -pant * (0.3 + Math.sin(time * 15 + d.seed * 8) * 0.045));
+  for (const [ear, e] of [
+    [b.earL, -1],
+    [b.earR, 1],
   ]) {
-    const rings: [V, number, number][] = hind
-      ? [
-          [[x * 0.85, 0.34, z - 0.01], 0.048, 0.066], // hip
-          [[x, 0.25, z], 0.042, 0.052], // thigh
-          [[x, 0.17, z + 0.045], 0.028, 0.034], // hock
-          [[x, 0.08, z + 0.03], 0.023, 0.025], // ankle
-          [[x, 0.025, z - 0.005], 0.026, 0.034], // paw
-          [[x, 0.0, z - 0.012], 0.025, 0.034],
-        ]
-      : [
-          [[x * 0.85, 0.33, z], 0.044, 0.052], // shoulder
-          [[x, 0.23, z + 0.005], 0.034, 0.038], // elbow
-          [[x, 0.14, z], 0.025, 0.028], // foreleg
-          [[x, 0.06, z - 0.005], 0.023, 0.025], // wrist
-          [[x, 0.022, z - 0.02], 0.026, 0.034], // paw
-          [[x, 0.0, z - 0.026], 0.025, 0.034],
-        ];
-    loft(b, rings, 8, (_, y) => [
-      leg,
-      clamp((0.34 - y) / 0.34),
-      smooth(0.18, 0.06, y) * 0.92, // adorable Urajiro cream socks!
-      0,
-    ]);
+    const flick = Math.max(0, Math.sin(time * (0.9 + d.seed * 0.3) + e * 1.9 + d.seed * 40) - 0.965) * 28,
+      back = leap * 0.5 + d.excited * 0.55;
+    s.bend(ear, back + flick * 0.35 * Math.sin(time * 46), e * -(back * 0.7 + flick * 0.3), e * -(back * 0.4));
   }
+  const lift = leap * -0.45 + sit * -0.15;
+  s.bend(b.tail0, lift - sit * 0.75, wagging * 0.35, wagging * 0.9);
+  s.bend(b.tail1, lift * 0.5 + Math.sin(t * 2) * 0.05 * go, 0, wagging * 0.45);
+  s.bend(b.tail2, lift * 0.4, 0, wagging * 0.25);
+  s.bend(b.tail3, lift * 0.3 + Math.sin(t * 2 - 0.6) * 0.07 * go, 0, wagging * 0.2);
 
-  return b.geometry();
+  const duty = mix(mix(0.64, 0.5, trot), 0.3, leap),
+    span = Math.min((strideOf(d.speed) * duty) / d.scale, 0.3) * 0.5;
+  for (const l of legs) {
+    const from = mix(mix(l.walk, l.trot, trot), l.leap, leap),
+      u = (((d.phase + from) % 1) + 1) % 1,
+      swing = u > duty ? (u - duty) / (1 - duty) : 0,
+      stand = u / duty;
+    let z: number, y: number, roll: number;
+    if (u <= duty) {
+      z = mix(-span, span, stand);
+      y = 0;
+      // The heel lifts before the toes leave the ground.
+      roll = smooth(0.62, 1, stand) * 0.75;
+    } else {
+      const k = swing * swing * (3 - 2 * swing);
+      z = mix(span, -span, k);
+      y = Math.sin(swing * Math.PI) ** 0.85 * mix(mix(0.045, 0.066, trot), 0.1, leap);
+      roll = mix(0.75, -0.12, smooth(0, 0.85, swing)) + Math.sin(swing * Math.PI) * (l.fore ? 0.95 : 0.35);
+    }
+    z = z * go + (l.fore ? -0.01 : 0.012) * leap;
+    y *= go;
+    roll *= go;
+    let foot: V = [l.ground[0] * mix(1, 0.8, trot * go), y + hop * 0.7, l.ground[2] + z];
+    if (sit > 0.001)
+      foot = l.fore
+        ? [mix(foot[0], l.e * 0.052, sit), foot[1], mix(foot[2], -0.155, sit)]
+        : [mix(foot[0], l.e * 0.098, sit), foot[1], mix(foot[2], -0.028, sit)];
+    // From the toes up to the wrist or the hock.
+    const lean = l.fore ? -roll : -roll * 0.85 + sit * 1.32,
+      c = Math.cos(lean),
+      n = Math.sin(lean),
+      ry = l.ankle[1] - 0.012,
+      rz = l.ankle[2] - l.ground[2];
+    const flat = l.fore ? 0 : sit * 0.012;
+    const ankle: V = [foot[0], foot[1] + 0.012 + flat + ry * c - rz * n, foot[2] + ry * n + rz * c];
+    s.reach(l.upper, l.lower, l.ankle, ankle, l.fore ? [l.e * 0.12, 0, 1] : [l.e * (0.1 + sit * 0.35), sit * 0.6, -1]);
+    s.face(l.foot, lean, l.fore ? 0 : -l.e * sit * 0.25, 0);
+    if (l.toe >= 0) s.face(l.toe, mix(Math.min(0, lean * 0.55), 0, sit), -l.e * sit * 0.25, 0);
+  }
 }
 
-function buildShibaSurface(shared: Uniforms): Surface {
-  return surface(
-    shared,
-    /* glsl */ `
-attribute vec4 aPlace; // x, y, z, scale
-attribute vec4 aPose;  // yaw, stridePhase, speedNorm (0..1), sitAmt (0..1)
-attribute vec4 aCoat;  // coatIdx (1..4), wagRate, hopAmt (0..1), seed
-varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec3 vL; varying vec4 vCoat;
-mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+// ---- the coat
+
+const colours = /* glsl */ `
+varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec4 vFlow; varying vec3 vL; varying vec4 vOwn; varying vec3 vCombed;
+${grain}
+// One hair colour, from its root to its tip.
+vec3 hairs(vec3 p, float up, float grain) {
+  int coat = int(vOwn.x + .5);
+  float pale = vData.z, brow = max(vFlow.w, 0.), ink = max(-vFlow.w, 0.);
+  float back = smoothstep(.3, .44, p.y + grain * .05) * smoothstep(.54, .48, p.y);
+  float crown = smoothstep(.545, .58, p.y) * smoothstep(-.385, -.33, p.z);
+  float edge = clamp(pale + grain * .5, 0., 1.);
+  vec3 main_, over, cream = vec3(.46, .395, .3);
+  if (coat == 2) {
+    // Black and tan: the tan shows only between the black and the cream.
+    main_ = mix(vec3(.02, .017, .016), vec3(.045, .032, .025), up * .5 + grain * .4);
+    vec3 tan_ = vec3(.27, .125, .048);
+    main_ = mix(main_, tan_, max(smoothstep(.12, .4, edge), smoothstep(.2, .6, brow)));
+    over = main_;
+    edge = smoothstep(.5, .95, edge);
+  } else if (coat == 3) {
+    main_ = vec3(.44, .345, .225); over = vec3(.36, .245, .13); cream = vec3(.54, .48, .39);
+  } else if (coat == 4) {
+    // Sesame: red hair, each tipped with black.
+    float tip = smoothstep(.25, .8, up + grain * 1.1 + back * .45 + crown * .25 - .1);
+    main_ = mix(vec3(.25, .115, .048), vec3(.03, .022, .02), tip * (.45 + .4 * max(back, crown)));
+    over = main_;
+  } else {
+    main_ = vec3(.31, .158, .068); over = vec3(.205, .09, .037);
+  }
+  vec3 c = mix(main_, over, clamp(max(back, crown * .7) + grain * .6, 0., 1.));
+  if (coat != 2) brow *= .75;
+  c = mix(c, cream, smoothstep(.12, .82, max(edge, coat == 2 ? 0. : brow)));
+  // Greyer underneath, warmer at the tips.
+  c *= mix(vec3(.62, .6, .6), vec3(1.1, 1.06, 1.), up) * (1. + grain * .55);
+  return mix(c, vec3(.02, .015, .014), ink * .92);
+}
+`;
+
+const moved = /* glsl */ `
+${skinning}
+attribute vec4 aOwn; // coat, seed, shell height, how much fur is shown
+varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec4 vFlow; varying vec3 vL; varying vec4 vOwn; varying vec3 vCombed;
 void main() {
-  vec3 p = position, n = normal;
-  float part = data.x;
-  float phase = aPose.y * 6.2832;
-  float go = aPose.z;
-  float sit = aPose.w;
-  float run = smoothstep(.45, 1., go);
-  float walkAmt = clamp(go * 2.8, 0., 1.) * (1. - sit);
-  float wag = sin(uTime * aCoat.y + aCoat.w * 17.3);
-  float hop = aCoat.z;
-  vL = p; vData = data; vCoat = aCoat;
+  vec3 p = rested(), n = normal;
+  vL = p; vData = data; vFlow = flow; vOwn = aOwn;
+  #ifdef SHELL
+  if (data.x > .1) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float h = aOwn.z, l = data.w * aOwn.w * .027;
+  // Longer hair droops and lies further over.
+  p += (n * h * .82 + flow.xyz * h * h * .75) * l + vec3(0., -.18, 0.) * h * h * l;
+  n = normalize(n + flow.xyz * h * .35);
+  #endif
+  mat3x4 m = bones();
+  vec3 w = vec4(p, 1.) * m;
+  vN = normalize(vec4(n, 0.) * m);
+  vCombed = vec4(flow.xyz, 0.) * m;
+  vP = w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
+}`;
 
-  // Sitting pose: lower rump, pitch torso back, tuck hind legs, plant forelegs
-  if (sit > .001) {
-    if (part > 3.5 && part < 5.5) {
-      // Tuck hind legs neatly forward onto ground
-      vec2 hip = vec2(.32, .18);
-      mat2 rh = rot(sit * 1.15 * smoothstep(.05, .45, data.y));
-      p.yz = rh * (p.yz - hip) + hip;
-      n.yz = rh * n.yz;
-      p.y = max(0., p.y - sit * .17);
-      p.z -= sit * .04;
-    } else if (part > 1.5 && part < 3.5) {
-      // Forelegs stay planted forward
-      p.z -= sit * .03;
-    } else if (part > 5.5) {
-      // Tail lowers with rump
-      p.y -= sit * .2;
-      p.z += sit * .05;
-    } else if (part > .5 && part < 1.5) {
-      // Head rises proudly & does an adorable gentle head-tilt!
-      p.y += sit * .055;
-      p.z += sit * .04;
-      float tilt = sin(uTime * .9 + aCoat.w * 11.) * .16 * sit;
-      mat2 rt = rot(tilt);
-      p.xy = rt * (p.xy - vec2(0., .5)) + vec2(0., .5);
-      n.xy = rt * n.xy;
-    } else {
-      // Torso pitches up ~32 deg around front shoulders
-      vec2 sh = vec2(.35, -.16);
-      mat2 rs = rot(-sit * .56);
-      p.yz = rs * (p.yz - sh) + sh;
-      n.yz = rs * n.yz;
-    }
-  }
-
-  // Animated 4-legged Shiba trot & bounding gallop
-  if (part > 1.5 && part < 5.5) {
-    bool hind = part > 3.5;
-    float trot = part < 2.5 ? 0. : part < 3.5 ? .5 : part < 4.5 ? .5 : 0.;
-    float gallop = part < 2.5 ? 0. : part < 3.5 ? .14 : part < 4.5 ? .52 : .64;
-    float t = phase + mix(trot, gallop, run) * 6.2832;
-    float swing = sin(t) * mix(.48, .92, run) * walkAmt;
-    float lift = max(cos(t), 0.) * mix(.55, 1.1, run) * walkAmt;
-    vec2 knee = hind ? vec2(.17, .22) : vec2(.16, -.17);
-    vec2 hip = hind ? vec2(.33, .18) : vec2(.32, -.17);
-    float low = smoothstep(.04, -.04, p.y - knee.x);
-    mat2 rk = rot((hind ? -1. : 1.) * lift * low * .85);
-    p.yz = rk * (p.yz - knee) + knee;
-    n.yz = rk * n.yz;
-    mat2 rh = rot(swing * smoothstep(.05, .38, data.y));
-    p.yz = rh * (p.yz - hip) + hip;
-    n.yz = rh * n.yz;
-  } else if (part > 5.5) {
-    // Enthusiastic curled Shiba tail wag!
-    float wagAmp = mix(.22, .52, clamp(go + hop + sit * .4, 0., 1.));
-    vec2 tailBase = vec2(0., .24);
-    mat2 rw = rot(wag * wagAmp * smoothstep(.05, .8, data.y));
-    p.xz = rw * (p.xz - tailBase) + tailBase;
-    n.xz = rw * n.xz;
-  } else if (part > .5 && part < 1.5) {
-    // Cheerful head bob while trotting / looking around when idle
-    float bob = sin(phase * 2.) * .045 * walkAmt;
-    float look = sin(uTime * .75 + aCoat.w * 9.3) * .18 * (1. - walkAmt * .7);
-    mat2 ry = rot(look * data.y);
-    p.xz = ry * (p.xz - vec2(0., -.24)) + vec2(0., -.24);
-    n.xz = ry * n.xz;
-    p.y += bob;
-  }
-
-  // Trot bounce + excited happy hop!
-  float bound = abs(sin(phase)) * run * .09 * (1. - sit) + abs(sin(phase * 2.)) * .018 * walkAmt;
-  float joyHop = hop * abs(sin(uTime * 11. + aCoat.w * 6.)) * .18;
-  float breathe = sin(uTime * 2.4 + aCoat.w * 8.) * .006 * (1. - walkAmt * .5);
-  if (part < .5) p.x *= 1. + breathe * 4.;
-  p.y += bound + joyHop;
-
-  float c = cos(aPose.x), s = sin(aPose.x);
-  vec3 wp = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c) * aPlace.w + aPlace.xyz;
-  vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
-  vP = wp;
-  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.);
-}`,
-    /* glsl */ `
-varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec3 vL; varying vec4 vCoat;
+const hide = (shared: Uniforms, own: Uniforms) =>
+  surface(
+    shared,
+    moved,
+    /* glsl */ `${colours}
 void cut() {}
 #ifndef DEPTH
 vec3 paint(inout float a) {
   vec3 n = normalize(vN), v = normalize(uEye - vP);
-  if (!gl_FrontFacing) n = -n;
-  float fur = texture2D(tNoise, vec2(vL.y * 8. + vL.x * 5., vL.z * 5.5)).a - .5;
-  int coat = int(vCoat.x + .5);
-
-  vec3 mainCol, backCol, creamCol;
-  if (coat == 2) {
-    // Black & Tan Shiba (Kuro-shiba): sleek charcoal-black coat, warm tan cheeks/eyebrows, cream urajiro
-    mainCol = vec3(.042, .04, .046);
-    backCol = vec3(.024, .022, .028);
-    creamCol = mix(vec3(.34, .19, .09), vec3(.48, .42, .34), smoothstep(.42, .25, vL.y));
-  } else if (coat == 3) {
-    // Cream Shiba (Shiro-shiba): warm toasted ivory with biscuit ears (calibrated for HDR exposure)
-    mainCol = vec3(.44, .37, .28);
-    backCol = vec3(.34, .27, .19);
-    creamCol = vec3(.56, .51, .43);
-  } else if (coat == 4) {
-    // Sesame Shiba (Goma-shiba): rich toasted russet overlaid with dark-tipped guard hairs
-    mainCol = vec3(.26, .14, .065);
-    backCol = vec3(.08, .055, .042);
-    creamCol = vec3(.48, .42, .33);
-  } else {
-    // Classic Red Shiba (Aka-shiba): rich ginger-fox orange with iconic crisp cream urajiro
-    mainCol = vec3(.42, .18, .055);
-    backCol = vec3(.3, .115, .032);
-    creamCol = vec3(.54, .48, .38);
+  float kind = vData.x, ao = vData.y, d = distance(uEye, vP);
+  if (kind < .1) {
+    vec3 lie = normalize(vFlow.xyz + 1e-4);
+    float near = smoothstep(16., 3., d);
+    float broad = combed(vL, lie, 95.), fine = near > .01 ? combed(vL + 3.1, lie, 330.) * near : 0.;
+    float shade_ = broad * .75 + fine * .7;
+    // Slopes between locks of hair, read from how the grain changes on screen.
+    n = raised(vP, n, shade_ * (.0035 + .009 * vData.w), .8);
+    vec3 col = hairs(vL, mix(.75, .28, vOwn.w * vData.w) + broad * .4, shade_);
+    float bare = max(-vFlow.w, 0.);
+    ao = ao * ao * (.75 + .25 * ao);
+    Skin s = Skin(col, mix(.78, .5, bare), 0., ao, .18 * vData.w, 0., .3);
+    vec3 lit = shade(vP, n, v, s, sunShadow(vP, n, 0.), 1.);
+    // Light caught in the fuzz along the outline.
+    float rim = pow(1. - max(dot(n, v), 0.), 3.5) * (1. - bare);
+    return lit + (uHorizon * .4 + uLightCol * .16 * max(dot(-v, uLightDir) + .6, 0.)) * rim * col * ao * 1.6;
   }
-
-  float dorsal = smoothstep(.34, .47, vL.y) * (coat == 4 ? .85 : .45);
-  vec3 col = mix(mainCol, backCol, clamp(dorsal + fur * .3, 0., 1.));
-  // Apply signature Shiba Urajiro cream markings
-  col = mix(col, creamCol, clamp(vData.z + fur * .16, 0., 1.));
-  // Glossy black nose & expressive dark eyes
-  col = mix(col, vec3(.025, .02, .022), vData.w);
-  float rough = mix(.88, .22, vData.w);
-  Skin s = Skin(col, rough, 0., 1., 0., 0., .08);
-  return shade(vP, n, v, s, sunShadow(vP, n, 0.), 1.);
+  vec3 col; float rough = .5;
+  if (kind < .3) {
+    // A brown iris that is nearly black, under a wet surface.
+    float at = vData.z;
+    col = mix(vec3(.035, .014, .006), vec3(.004), smoothstep(.86, .91, at));
+    col = mix(vec3(.006, .004, .004), col, smoothstep(.5, .66, at));
+    ao = .8;
+    rough = .13;
+    vec3 lit = shade(vP, n, v, Skin(col, rough, 0., ao, 0., 0., .1), sunShadow(vP, n, 0.), 1.);
+    // The sky, small and bright, in the top of the eye.
+    vec3 r = reflect(-v, n);
+    float sky = smoothstep(.42, .8, r.y);
+    // One bright glint, where the light of the open sky gathers.
+    vec3 across = normalize(cross(vec3(0., 1., 0.), v)), up = normalize(v + vec3(0., .5, 0.) + across * .3 * sign(dot(across, uLightDir)));
+    lit += (uHorizon + uLightCol * .35) * smoothstep(.972, .988, dot(n, up)) * .7;
+    return lit + (uHorizon + uZenith) * sky * .07 + uHorizon * .02 * smoothstep(-.2, .4, r.y);
+  }
+  if (kind < .5) {
+    float bump = soft3(vL * 1500.) - .5;
+    n = normalize(n + (vec3(soft3(vL * 1300. + 7.), bump + .5, soft3(vL * 1300. + 19.)) - .5) * .5);
+    col = vec3(.014, .012, .012) * (.8 + vData.z * .5); rough = .36;
+  } else if (kind < .7) { col = vData.z > .99 && vData.w < .01 ? vec3(.33, .085, .075) : vec3(.09, .03, .03); rough = .34; }
+  else { col = vec3(.03, .024, .02); rough = .42; }
+  return shade(vP, n, v, Skin(col, rough, 0., ao, 0., 0., .15), sunShadow(vP, n, 0.), 1.);
 }
 #endif`,
-    { side: DoubleSide },
+    { own },
   );
+
+// Close by, every dog wears thin layers of real hair over its skin.
+const layers = 16;
+const plush = (shared: Uniforms, own: Uniforms) =>
+  surface(
+    shared,
+    moved,
+    /* glsl */ `${colours}
+void cut() {}
+#ifndef DEPTH
+vec3 paint(inout float a) {
+  float h = vOwn.z, long_ = vData.w * vOwn.w;
+  if (long_ < .05 || vFlow.w < -.6) discard;
+  vec3 q = vL * mix(520., 300., smoothstep(.15, .6, vData.w)), i = floor(q), f = fract(q) - .5;
+  float r = speck(i);
+  vec3 o = (vec3(r, speck(i + 5.3), speck(i + 9.7)) - .5) * .55;
+  float clump = soft3(vL * 85.) * .6 + soft3(vL * 190.) * .4;
+  float tall = (.45 + .55 * speck(i + 2.1)) * (.55 + .75 * clump);
+  float wide = (1. - h / tall) * .66 + .06, there = wide - length(f - o);
+  float px = max(length(fwidth(q)), .02);
+  a = h > tall ? 0. : clamp(there / px + .5, 0., 1.);
+  if (a < .06) discard;
+  vec3 n = normalize(vN), v = normalize(uEye - vP), t = normalize(vCombed + n * .5);
+  float grain = (r - .5) * .55 + (clump - .5) * .5;
+  vec3 col = hairs(vL, h, grain);
+  // Deep between the hairs it is dark; the tips stand in the open.
+  float ao = vData.y * mix(.36, 1., smoothstep(0., .75, h));
+  vec3 bent = normalize(n + (o + (clump - .5) * .5) * .9);
+  Skin s = Skin(col, .72, 0., ao, .32, 0., .42);
+  vec3 lit = shade(vP, bent, v, s, sunShadow(vP, n, 0.), 1.);
+  // Hair shines across its length, not at a point.
+  float th = dot(t, normalize(uLightDir + v));
+  lit += uLightCol * col * pow(max(1. - th * th, 0.), 22.) * .22 * ao * max(dot(n, uLightDir) + .3, 0.) * sunShadow(vP, n, 0.);
+  return lit;
 }
+#endif`,
+    { own, defines: { SHELL: "" }, coverage: true },
+  );
 
 interface ShibaAgent {
   x: number;
@@ -370,14 +341,24 @@ interface ShibaAgent {
   goalUntil: number;
   wantSit: boolean;
   curious: boolean;
+  lookX: number;
+  lookY: number;
+  turning: number;
+  lastYaw: number;
 }
 
+// Metres at which each level of detail takes over, and where the fur ends.
+const nearer = [9, 26];
+const furry = 11;
+
 export class Shibas {
-  private readonly surface: Surface;
-  private readonly mesh: Mesh<InstancedBufferGeometry>;
-  private readonly place: InstancedBufferAttribute;
-  private readonly pose: InstancedBufferAttribute;
-  private readonly coatAttr: InstancedBufferAttribute;
+  private readonly poses = new Poses(bones, maxShibas);
+  private readonly skeleton = new Skeleton(bones);
+  private readonly skin: Surface;
+  private readonly hair: Surface;
+  private readonly meshes: Mesh[] = [];
+  private readonly levels: Copies[] = [];
+  private readonly shells: Copies;
   private companion: ShibaAgent | null = null;
   private companionCoat = 1;
   private readonly remoteCompanions = new Map<number, ShibaAgent>();
@@ -389,27 +370,25 @@ export class Shibas {
     private readonly ground: Ground,
     private readonly scene: Scene,
     shared: Uniforms,
+    bodies: Bodies,
   ) {
-    const flat = buildShiba(),
-      g = new InstancedBufferGeometry();
-    for (const [name, attribute] of Object.entries(flat.attributes)) g.setAttribute(name, attribute);
-    g.setIndex(flat.index);
-    this.place = new InstancedBufferAttribute(new Float32Array(maxShibas * 4), 4).setUsage(DynamicDrawUsage);
-    this.pose = new InstancedBufferAttribute(new Float32Array(maxShibas * 4), 4).setUsage(DynamicDrawUsage);
-    this.coatAttr = new InstancedBufferAttribute(new Float32Array(maxShibas * 4), 4).setUsage(DynamicDrawUsage);
-    g.setAttribute("aPlace", this.place);
-    g.setAttribute("aPose", this.pose);
-    g.setAttribute("aCoat", this.coatAttr);
-    g.boundingSphere = everywhere;
-    g.instanceCount = 0;
-
-    this.surface = buildShibaSurface(shared);
-    this.mesh = new Mesh(g, this.surface.look);
-    this.mesh.userData.caster = this.surface.caster;
-    this.mesh.layers.enable(1);
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    scene.add(this.mesh);
+    const own = { tBones: { value: this.poses.picture } };
+    this.skin = hide(shared, own);
+    this.hair = plush(shared, own);
+    const add = (copies: Copies, look: ShaderMaterial, caster?: ShaderMaterial) => {
+      const mesh = new Mesh(copies.shape, look);
+      if (caster) {
+        mesh.userData.caster = caster;
+        mesh.layers.enable(1);
+      }
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.meshes.push(mesh);
+      return copies;
+    };
+    for (let i = 0; i < 3; i++)
+      this.levels.push(add(copiesOf(bodies.shiba, i, maxShibas), this.skin.look, this.skin.caster));
+    this.shells = add(copiesOf(bodies.shiba, 1, layers * 6), this.hair.look);
   }
 
   setCompanionCoat(coat: number) {
@@ -453,6 +432,10 @@ export class Shibas {
       goalUntil: 0,
       wantSit: false,
       curious: false,
+      lookX: 0,
+      lookY: 0,
+      turning: 0,
+      lastYaw: yaw,
     };
   }
 
@@ -549,7 +532,8 @@ export class Shibas {
     const shouldSit = dog.idleTime > 2.2 && dog.speed < 0.15 && dog.y > -0.1 && dog.excited < 0.25;
     dog.sit = ease(dog.sit, shouldSit ? 1 : 0, 5, dt);
     dog.excited = Math.max(0, dog.excited - dt * 0.45);
-    if (dog.speed > 0.08) dog.phase += (dog.speed / 0.92) * dt;
+    this.watch(dog, ownerX, ownerY + 1.6, ownerZ, dt);
+    this.carryOn(dog, dt);
   }
 
   private stepWild(dog: ShibaAgent, px: number, pz: number, dt: number, age: number) {
@@ -613,7 +597,7 @@ export class Shibas {
     const targetY = Math.max(-0.42, this.ground.floor(dog.x, dog.z, dog.y + 1.1));
     dog.y = ease(dog.y, targetY, 12, dt);
     dog.sit = ease(dog.sit, dog.wantSit && dog.speed < 0.15 && dog.y > -0.1 ? 1 : 0, 4.5, dt);
-    if (dog.speed > 0.08) dog.phase += (dog.speed / 0.92) * dt;
+    this.carryOn(dog, dt);
   }
 
   update(
@@ -661,7 +645,11 @@ export class Shibas {
       this.populateWild(player.x, player.z, player.yaw, !this.spawned);
       this.spawned = true;
     }
-    if (dt > 0) for (const w of this.wild) this.stepWild(w, player.x, player.z, dt, age);
+    if (dt > 0)
+      for (const w of this.wild) {
+        this.stepWild(w, player.x, player.z, dt, age);
+        this.watch(w, player.x, player.y + 1.6, player.z, dt);
+      }
 
     // 3. Other multiplayer travellers' companion Shibas (zero extra network bytes!)
     const seen = new Set<number>();
@@ -692,34 +680,62 @@ export class Shibas {
     }
     for (const id of this.remoteCompanions.keys()) if (!seen.has(id)) this.remoteCompanions.delete(id);
 
-    // Pack all active Shibas into one single instanced draw call!
-    let count = 0;
-    const write = (d: ShibaAgent) => {
-      if (count >= maxShibas) return;
-      const i = count++;
-      this.place.setXYZW(i, d.x - ox, d.y, d.z - oz, d.scale);
-      this.pose.setXYZW(i, d.yaw, d.phase, clamp(d.speed / 6.2), d.sit);
-      const wagRate = 6.5 + d.excited * 9.5 + (d.curious ? 4.0 : 0) + clamp(d.speed / 6) * 3.5;
-      this.coatAttr.setXYZW(i, d.coat, wagRate, d.excited, d.seed);
-    };
+    this.draw(player, age, ox, oz);
+  }
 
-    if (this.companion) write(this.companion);
-    for (const d of this.remoteCompanions.values()) write(d);
-    for (const d of this.wild) write(d);
+  // Legs keep time with the ground, and the body follows through turns.
+  private carryOn(dog: ShibaAgent, dt: number) {
+    if (dog.speed > 0.04) dog.phase = (dog.phase + (dog.speed / strideOf(dog.speed)) * dt) % 1;
+    dog.turning = ease(dog.turning, clamp(shortAngle(dog.lastYaw, dog.yaw) / dt / 3, -1, 1), 7, dt);
+    dog.lastYaw = dog.yaw;
+  }
+  // Friendly dogs look up at whoever stands beside them.
+  private watch(dog: ShibaAgent, x: number, y: number, z: number, dt: number) {
+    const dx = x - dog.x,
+      dz = z - dog.z,
+      d = Math.hypot(dx, dz),
+      side = shortAngle(dog.yaw, Math.atan2(-dx, -dz)),
+      keen = smooth(9, 6, d) * smooth(2.1, 1.5, Math.abs(side)) * (1 - 0.7 * smooth(1.5, 4, dog.speed));
+    dog.lookX = ease(dog.lookX, clamp(side, -1.05, 1.05) * keen, 4.5, dt);
+    dog.lookY = ease(dog.lookY, clamp(Math.atan2(y - dog.y - 0.53 * dog.scale, d), -0.3, 0.75) * keen, 4.5, dt);
+  }
 
-    this.mesh.geometry.instanceCount = count;
-    this.mesh.visible = count > 0;
-    if (count > 0) {
-      this.place.needsUpdate = true;
-      this.pose.needsUpdate = true;
-      this.coatAttr.needsUpdate = true;
+  private draw(player: { x: number; y: number; z: number }, age: number, ox: number, oz: number) {
+    const { levels, shells, poses, skeleton } = this,
+      all = [...(this.companion ? [this.companion] : []), ...this.remoteCompanions.values(), ...this.wild]
+        .map((dog) => ({ dog, d: Math.hypot(dog.x - player.x, dog.y - player.y, dog.z - player.z) }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, maxShibas);
+    for (const c of [...levels, shells]) c.count = 0;
+    all.forEach(({ dog, d }, row) => {
+      pose(skeleton, dog, age);
+      poses.write(row, skeleton, dog.x - ox, dog.y, dog.z - oz, dog.yaw, dog.scale);
+      const c = levels[d < nearer[0] ? 0 : d < nearer[1] ? 1 : 2],
+        fur = smooth(furry, furry * 0.62, d);
+      c.row.setX(c.count, row);
+      c.own.setXYZW(c.count++, dog.coat, dog.seed, 0, fur);
+      if (fur > 0.02 && shells.count + layers <= shells.row.count)
+        for (let i = 1; i <= layers; i++) {
+          shells.row.setX(shells.count, row);
+          shells.own.setXYZW(shells.count++, dog.coat, dog.seed, i / layers, fur);
+        }
+    });
+    if (all.length) poses.picture.needsUpdate = true;
+    for (const c of [...levels, shells]) {
+      c.shape.instanceCount = c.count;
+      if (c.count) c.row.needsUpdate = c.own.needsUpdate = true;
     }
   }
 
   dispose() {
-    this.scene.remove(this.mesh);
-    this.mesh.geometry.dispose();
-    this.surface.look.dispose();
-    this.surface.caster.dispose();
+    for (const m of this.meshes) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    }
+    for (const s of [this.skin, this.hair]) {
+      s.look.dispose();
+      s.caster.dispose();
+    }
+    this.poses.dispose();
   }
 }

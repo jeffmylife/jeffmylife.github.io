@@ -16,6 +16,7 @@
     "live:types": "wrangler types -c live/wrangler.jsonc live/types.d.ts > /dev/null",
     "live:check": "node live/check.mjs rules",
     "live:ship": "wrangler deploy -c live/wrangler.jsonc",
+    "sculpt": "tsx scripts/emberwold/sculpt.ts",
     "wasm:build": "zig build-exe wasm/waist-field/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip -femit-bin=public/wasm/waist-field.wasm",
     "wasm:fps": "zig build-exe wasm/jello-fps/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 262144 --initial-memory=2097152 --max-memory=2097152 -femit-bin=public/wasm/jello-fps.wasm",
     "wasm:vespers": "zig build-exe wasm/vespers/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 131072 --initial-memory=1048576 --max-memory=1048576 -femit-bin=public/wasm/vespers.wasm",

@@ -8,6 +8,7 @@ import {
   Texture,
   type WebGLRenderer,
 } from "three";
+import { loadBodies, type Bodies } from "./bodies";
 import { fbm, noise } from "./noise";
 
 export interface Artwork {
@@ -17,6 +18,9 @@ export interface Artwork {
   noise: DataTexture;
   torch: Texture;
   sword: Texture;
+  // Sculpted figures: strangers and their dogs.
+  wanderer: Bodies;
+  shiba: Bodies;
 }
 
 async function picture(name: string, cancel: AbortSignal) {
@@ -50,9 +54,11 @@ export async function loadArtwork(
   light: boolean,
   cancel: AbortSignal,
 ): Promise<Artwork> {
-  const [skins, leaves, torch, sword] = await Promise.all(
-    ["skins", "leaves", "torch-arm", "sword-arm"].map((name) => picture(name, cancel)),
-  );
+  const [[skins, leaves, torch, sword], wanderer, shiba] = await Promise.all([
+    Promise.all(["skins", "leaves", "torch-arm", "sword-arm"].map((name) => picture(name, cancel))),
+    loadBodies("wanderer", cancel),
+    loadBodies("shiba", cancel),
+  ]);
   const size = light ? 512 : 1024,
     fine = 512,
     sharp = Math.min(light ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
@@ -129,6 +135,8 @@ export async function loadArtwork(
     noise: clouds(),
     torch: arm(torch),
     sword: arm(sword),
+    wanderer,
+    shiba,
   };
 }
 

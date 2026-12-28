@@ -94,6 +94,7 @@ class World {
     readonly name: string,
     private readonly view: View,
     readonly jobs: Jobs,
+    art: Artwork,
     light: boolean,
     private readonly clock: () => number,
   ) {
@@ -128,7 +129,7 @@ class World {
     this.ground = new Ground(this.land, this.places, this.flora);
     this.player = new Player(this.ground);
     this.creatures = new Creatures(this.land, this.ground, scene, shared);
-    this.shibas = new Shibas(this.land, this.ground, scene, shared);
+    this.shibas = new Shibas(this.land, this.ground, scene, shared, art.shiba);
     this.shibas.setCompanionCoat(loadLook().shiba);
     this.magic = new Magic(
       this.land,
@@ -335,7 +336,7 @@ export class Game {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     readonly view: View,
-    art: Artwork,
+    private readonly art: Artwork,
     name: string,
     private readonly light: boolean,
     private readonly on: Callbacks,
@@ -348,6 +349,7 @@ export class Game {
       this.fires.uniforms,
       view.emberTex,
       view.emberOrigin,
+      art.wanderer,
     );
     this.arms = new Arms(view.over, view.shared, art.torch, art.sword);
     this.frames = new FrameQueue(view.renderer.getContext() as WebGL2RenderingContext);
@@ -401,7 +403,7 @@ export class Game {
   private raise(name: string) {
     this.part();
     this.world?.dispose();
-    const w = (this.world = new World(name, this.view, this.jobs, this.light, () => this.age));
+    const w = (this.world = new World(name, this.view, this.jobs, this.art, this.light, () => this.age));
     const { magic: m, player, creatures } = w;
     m.onThrow = (flight) => {
       this.arms.throwing();

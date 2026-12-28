@@ -4,7 +4,6 @@ import {
   Color,
   DataTexture,
   DoubleSide,
-  DynamicDrawUsage,
   FloatType,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -12,16 +11,17 @@ import {
   NearestFilter,
   RGBAFormat,
   ShaderMaterial,
-  type BufferGeometry,
   type Scene,
   type Vector4,
 } from "three";
-import { Builder, everywhere } from "./build";
+import { copiesOf, grain, Poses, Skeleton, skinning, type Bodies, type Copies } from "./bodies";
+import { everywhere } from "./build";
 import { tintOf, type Company, type Other } from "./company";
 import { strangers, type FireShow } from "./fire";
 import { common } from "./glsl";
-import { clamp, ease, smooth } from "./noise";
+import { clamp, ease, mix, smooth } from "./noise";
 import type { Fire } from "./places";
+import { cloakColumns, cloakRows, indexOf, wanderer as bones, type V } from "./rig";
 import { surface, type Surface, type Uniforms } from "./surfaces";
 import { bits, cloaks, flames, helms } from "./wire";
 
@@ -38,375 +38,215 @@ const colours = flames.map((_, i) => new Color(tintOf(i)));
 const echoColours = colours.map((c) => c.clone().lerp(pale, 0.52));
 
 export const cloakTints: Record<(typeof cloaks)[number], string> = {
-  ash: "#2d2f36",
-  moss: "#283b2c",
-  crimson: "#5c1d20",
-  indigo: "#222c4d",
-  ochre: "#694a22",
-  bone: "#70685a",
+  ash: "#45464a",
+  moss: "#424b34",
+  crimson: "#662a26",
+  indigo: "#2f3a54",
+  ochre: "#7a5a30",
+  bone: "#93886f",
 };
 const cloakPalette = cloaks.map((k) => new Color(cloakTints[k]));
 
-type V = [number, number, number];
+// ---- how a wanderer moves
 
-// Smooth oval-ring loft helper (matching creatures.ts) for organic limbs, torso, and cloak.
-function loft(
-  b: Builder,
-  rings: [V, number, number][],
-  sides: number,
-  bone: (x: number, y: number, z: number, i: number, a: number) => number[],
-) {
-  const first = b.count,
-    n = rings.length;
-  rings.forEach(([c, w, h], i) => {
-    const p = rings[Math.max(0, i - 1)][0],
-      q = rings[Math.min(n - 1, i + 1)][0];
-    const dy = q[1] - p[1],
-      dz = q[2] - p[2],
-      l = Math.hypot(dy, dz) || 1,
-      ny = -dz / l,
-      nz = dy / l;
-    for (let k = 0; k <= sides; k++) {
-      const a = (k / sides) * Math.PI * 2,
-        sx = Math.sin(a) * w,
-        cz = Math.cos(a) * h;
-      const x = c[0] + sx,
-        y = c[1] + cz * ny,
-        z = c[2] + cz * nz;
-      const d = bone(x, y, z, i, a);
-      b.vertex(x, y, z, 0, 1, 0, k / sides, i / Math.max(1, n - 1), d[0], d[1], d[2], d[3]);
+const b = indexOf(bones);
+const sides = (["L", "R"] as const).map((s) => ({
+  e: s === "L" ? -1 : 1,
+  thigh: b[`thigh${s}`],
+  shin: b[`shin${s}`],
+  foot: b[`foot${s}`],
+  toe: b[`toe${s}`],
+  ankle: bones[b[`foot${s}`]].at,
+}));
+// The torch's flame, on the resting body. It is held in the left hand.
+const torchHead = ((): V => {
+  const w = bones[b.handL].at,
+    f = bones[b.foreL].at,
+    d = [w[0] - f[0], w[1] - f[1], w[2] - f[2]],
+    l = Math.hypot(...d),
+    [x, y, z] = d.map((v) => v / l),
+    k = -0.1 * y - z,
+    a = [-x * k, -0.1 - y * k, -1 - z * k],
+    m = Math.hypot(...a),
+    long = 0.435;
+  return [w[0] + x * 0.07 + (a[0] / m) * long, w[1] + y * 0.07 + (a[1] / m) * long, w[2] + z * 0.07 + (a[2] / m) * long];
+})();
+
+// A cut from the right shoulder down across the body. Each row: when, how far
+// the body twists and leans, the arm, the elbow, and where the blade points.
+const cut = [
+  [0, 0, 0, 0.1, -0.12, 0, 0.32, -0.5, -0.42, 0],
+  [0.26, -0.62, 0.12, 2.35, 0.4, -0.25, 1.55, 2.25, -0.35, 0.25],
+  [0.34, -0.5, 0.06, 2.4, 0.32, -0.2, 1.3, 1.9, -0.25, 0.3],
+  [0.48, 0.3, -0.24, 1.25, -0.25, 0.15, 0.25, -0.1, 0.15, 0.55],
+  [0.62, 0.72, -0.34, 0.6, -0.62, 0.45, 0.35, -0.72, 0.85, 0.75],
+  [0.74, 0.62, -0.26, 0.45, -0.55, 0.4, 0.45, -0.75, 0.75, 0.6],
+  [1, 0, 0, 0.1, -0.12, 0, 0.32, -0.5, -0.42, 0],
+];
+function cutting(t: number, k: number) {
+  let i = 0;
+  while (i < cut.length - 2 && t > cut[i + 1][0]) i++;
+  const p = cut[i],
+    q = cut[i + 1];
+  return mix(p[k], q[k], smooth(p[0], q[0], t));
+}
+// How far two steps carry somebody at this speed.
+const strideOf = (speed: number) => 0.78 + 0.43 * speed;
+
+function pose(s: Skeleton, w: WalkAnim, time: number) {
+  const { speed, hail, swim, seed } = w,
+    run = smooth(3.4, 6.4, speed) * (1 - swim),
+    go = smooth(0.08, 1.2, speed) * (1 - swim),
+    still = (1 - go) * (1 - swim),
+    turn = Math.PI * 2,
+    t = w.phase * turn,
+    slow = time + seed * 50;
+  const struck = w.strikeT > 0 ? w.strikeT : 0,
+    hit = struck ? smooth(0, 0.1, struck) * smooth(1, 0.86, struck) : 0;
+  const breath = Math.sin(slow * 1.7) * (0.011 + 0.012 * go),
+    shift = Math.sin(slow * 0.33) * still,
+    // Walking is highest over the standing leg, running in the air between.
+    bob = go * mix(-Math.cos(t * 2 + 0.5) * 0.02, Math.cos(t * 2 - 0.55) * 0.042, run),
+    lean = -(0.035 + 0.02 * speed) * go - 0.1 * run,
+    hips = -Math.cos(t) * mix(0.12, 0.2, run) * go,
+    drop = Math.sin(t) * mix(0.045, 0.03, run) * go;
+  s.root(
+    shift * 0.022 + Math.sin(t - 0.25) * -0.018 * go * (1 - run),
+    -0.022 - 0.014 * go - 0.045 * run + bob - 0.075 * hit - 0.16 * swim + Math.sin(slow * 2.1) * 0.03 * swim,
+    0.015 * still,
+    lean * 0.45 - 0.55 * swim,
+    hips + cutting(struck, 1) * 0.35 + shift * 0.05 - w.turning * 0.08,
+    drop - shift * 0.035 + w.turning * 0.05 * go,
+  );
+  const twist = -hips * 1.05 + cutting(struck, 1) * 0.38;
+  s.bend(b.spine, lean * 0.35 + cutting(struck, 2) * 0.5 + hail * 0.05, twist * 0.7, -drop * 0.7 + shift * 0.02);
+  s.bend(b.chest, lean * 0.3 + breath + cutting(struck, 2) * 0.5 + hail * 0.09 + 0.12 * swim, twist * 0.9, -drop * 0.55 + hail * -0.06);
+  const glance = Math.sin(slow * 0.41) * Math.sin(slow * 0.23 + 1) * 0.42 * still;
+  s.bend(b.neck, -0.03 + swim * 0.3 - lean * 0.25, glance * 0.35 - twist * 0.25);
+  s.face(b.head, lean * 0.3 + hail * 0.2 + Math.sin(slow * 0.57) * 0.035 * still - 0.035 + swim * 0.05, glance + cutting(struck, 1) * 0.35, shift * 0.02);
+
+  // ---- feet that stay where they are put down
+  const duty = mix(0.61, 0.36, run),
+    span = Math.min((strideOf(speed) * duty) / 2, mix(0.37, 0.44, run));
+  const heel: number[] = [];
+  for (const l of sides) {
+    const u = (((w.phase + (l.e < 0 ? 0 : 0.5)) % 1) + 1) % 1;
+    let z: number, up: number, tip: number;
+    if (u < duty) {
+      const k = u / duty;
+      z = mix(-span, span, k);
+      up = 0;
+      // Down on the heel, over the flat foot, and off the toes.
+      tip = mix(0.34, 0.06, run) * smooth(0.2, 0, k) - mix(0.62, 0.8, run) * smooth(0.56, 1, k);
+    } else {
+      const k = (u - duty) / (1 - duty);
+      z = mix(span, -span, k * k * (3 - 2 * k)) + Math.sin(k * Math.PI) * 0.05;
+      up = Math.sin(Math.PI * k ** 0.72) * mix(0.085, 0.33, run) * (1 - 0.25 * k);
+      tip = mix(-mix(0.62, 0.8, run), mix(0.34, 0.06, run), smooth(0.05, 0.85, k)) - Math.sin(k * Math.PI) * 0.35 * run;
     }
+    z *= go;
+    up *= go;
+    tip *= go;
+    // The stance at rest: one foot a little ahead, toes turned out.
+    const rest = still * (l.e < 0 ? -0.075 : 0.06);
+    let x = l.ankle[0] * mix(1.12, mix(0.72, 0.45, run), go) + shift * 0.004;
+    z += rest + hit * still * (l.e < 0 ? -0.2 : 0.13);
+    if (swim > 0.01) {
+      const kick = Math.sin(t * 2 + (l.e < 0 ? 0 : Math.PI));
+      x = mix(x, l.e * 0.13, swim);
+      z = mix(z, 0.42 + kick * 0.17, swim);
+      up = mix(up, 0.2 + kick * -0.07, swim);
+      tip = mix(tip, -0.95, swim);
+    }
+    const pivotY = 0,
+      pivotZ = tip < 0 ? -0.1 : 0.075,
+      c = Math.cos(tip),
+      n = Math.sin(tip),
+      ry = l.ankle[1] - pivotY,
+      rz = l.ankle[2] - pivotZ;
+    const ankle: V = [x, up + ry * c - rz * n, pivotZ + z + ry * n + rz * c];
+    const out = -l.e * mix(0.2, 0.06, go);
+    s.reach(l.thigh, l.shin, l.ankle, ankle, [l.e * mix(0.24, 0.05, go), 0, -1]);
+    s.face(l.foot, tip, out, 0);
+    s.face(l.toe, up > 0.01 ? tip * 0.8 : Math.max(tip, 0) + Math.min(tip, 0) * 0.12, out, 0);
+    heel.push(Math.max(s.at[l.foot * 3 + 2] + 0.09, s.at[l.shin * 3 + 2] + 0.06), s.at[l.foot * 3 + 1]);
+  }
+
+  // ---- arms: the torch is carried high and steady, the sword low and ready
+  const swing = Math.cos(t) * go,
+    wave = Math.sin(time * 5.2) * 0.13 * hail;
+  s.bend(b.clavL, 0, 0, -0.1 * hail - breath * 0.6);
+  s.bend(
+    b.armL,
+    mix(0.34 - swing * mix(0.12, 0.2, run) + breath, 2.62, hail) + swim * 0.75 * (1 - hail),
+    mix(0.12, 0, hail),
+    mix(-0.02, 0.16 + wave, hail),
+  );
+  s.bend(b.foreL, mix(1.22 + run * 0.12 - swing * 0.06, 0.34, hail), 0, mix(0.1, 0, hail));
+  s.face(b.handL, mix(1.4 - run * 0.1 - swing * 0.05, 1.62 + wave * 0.3, hail), mix(0.1, 0, hail) - hips * 0.2, mix(0.05, wave * 0.8, hail));
+  const free = 1 - hit;
+  s.bend(b.clavR, 0, 0, breath * 0.6 + 0.16 * hit * smooth(0.5, 0.2, struck));
+  s.bend(
+    b.armR,
+    mix(0.08 + swing * mix(0.24, 0.5, run) - 0.12 * run + swim * (1.1 + Math.sin(t * 2) * 0.5), cutting(struck, 3), hit),
+    mix(0, cutting(struck, 5), hit),
+    mix(-0.13 + 0.05 * run, cutting(struck, 4), hit),
+  );
+  s.bend(b.foreR, mix(0.3 + run * 0.75 + swing * 0.1, cutting(struck, 6), hit), 0, 0);
+  s.face(
+    b.handR,
+    mix(-0.5 + swing * 0.12 + run * 0.42 + breath + swim * 0.3, cutting(struck, 7), hit),
+    mix(-0.36 - run * 0.2 + hips * 0.4, cutting(struck, 8), hit),
+    cutting(struck, 9) * (1 - free),
+  );
+
+  // ---- cloth: gravity pulls it down, speed and wind stream it back, legs push it
+  // Bending forward leaves the cloth hanging clear of the back.
+  const bent = Math.max(0, -(lean + cutting(struck, 2) - 0.45 * swim)) * 0.8;
+  const gust = 0.5 + 0.5 * Math.sin(slow * 0.7) * Math.sin(slow * 0.31 + 2);
+  cloakColumns.forEach((a, i) => {
+    const left = i < 2,
+      outer = i === 0 || i === 3,
+      [z, y] = left ? heel : heel.slice(2);
+    cloakRows.forEach((_, j) => {
+      const bone = b[`cloak${i}${j}`],
+        flap = Math.sin(time * (2.1 + speed * 0.9) - j * 1.05 + i * 1.7 + seed * 30) * (0.018 + 0.03 * gust + 0.022 * speed) * (0.35 + j * 0.3),
+        stream = w.lift * [0.42, 0.86, 1.02, 1.12][j],
+        // Keep in front of whichever heel swings back into the hem.
+        low = clamp((1.32 - y) / 0.9),
+        push = j ? Math.max(0, Math.atan2(z - 0.2, 1.25 - y * 0.5)) * [0, 0.55, 1, 0.9][j] * low * (outer ? 0.75 : 1) : 0;
+      s.face(
+        bone,
+        -Math.max(stream + flap + 0.02, push + flap * 0.4, bent),
+        (s.turn[b.chest * 9 + 2] || 0) * [0.9, 0.7, 0.45, 0.3][j],
+        w.sway * (0.4 + j * 0.25) + Math.sin(a) * (w.lift * 0.1 + 0.02) + flap * 0.35 * Math.cos(i * 2.1),
+      );
+    });
   });
-  const row = sides + 1;
-  for (let i = 0; i < n - 1; i++)
-    for (let k = 0; k < sides; k++) {
-      const a = first + i * row + k;
-      b.quad(a, a + row, a + row + 1, a + 1);
-    }
-  b.smoothFrom(first, sides);
-}
-
-// Build a dark-fantasy articulated wanderer (~1.82 m tall, facing -z).
-// data.x = bone part (0 torso, 1 head/helm, 2 cloak, 3 L leg, 4 R leg, 5 L arm + torch, 6 R arm + broadsword)
-// data.y = joint weight 0..1
-// data.z = material (0 cloak cloth, 0.25 dark leather, 0.50 steel, 0.75 torch wood, 1.0 bone/skin)
-// data.w = detail/glow accent
-function buildWanderer(helmKind: number): BufferGeometry {
-  const b = new Builder();
-
-  // ---- Torso: layered medieval surcoat, dark iron cuirass, cinched leather belt, draped mantle
-  loft(
-    b,
-    [
-      [[0, 0.56, 0.015], 0.245, 0.175], // flared surcoat hem
-      [[0, 0.72, 0.01], 0.21, 0.155],
-      [[0, 0.88, 0.0], 0.17, 0.132], // cinched leather belt
-      [[0, 1.05, -0.01], 0.19, 0.142],
-      [[0, 1.24, -0.015], 0.23, 0.16], // chest cuirass
-      [[0, 1.38, -0.008], 0.255, 0.165], // broad draped shoulder mantle
-      [[0, 1.47, 0.0], 0.135, 0.115], // high collar
-      [[0, 1.54, 0.0], 0.078, 0.078], // neck
-    ],
-    14,
-    (_, y, z) => {
-      const belt = smooth(0.83, 0.87, y) * smooth(0.95, 0.91, y);
-      const mantle = smooth(1.3, 1.37, y);
-      const chestPlate = smooth(1.02, 1.14, y) * smooth(1.34, 1.27, y) * smooth(0.05, -0.06, z);
-      const mat = mantle > 0.45 ? 0.0 : belt > 0.4 ? 0.25 : chestPlate > 0.45 ? 0.5 : y < 0.88 ? 0.0 : 0.25;
-      const shadeAcc = clamp((1 - smooth(0.56, 1.38, y)) * 0.35 + belt * 0.45);
-      return [0, clamp((y - 0.85) / 0.65), mat, shadeAcc];
-    },
-  );
-
-  // Layered medieval shoulder pauldrons & cloak clasp
-  for (const s of [-1, 1]) {
-    loft(
-      b,
-      [
-        [[s * 0.19, 1.45, -0.005], 0.06, 0.06],
-        [[s * 0.26, 1.42, -0.01], 0.115, 0.125],
-        [[s * 0.31, 1.33, -0.005], 0.105, 0.112],
-        [[s * 0.3, 1.24, 0.0], 0.065, 0.07],
-      ],
-      10,
-      (_, y) => [0, 0.9, y > 1.35 ? 0.0 : 0.5, y > 1.35 ? 0.25 : 0.18],
-    );
-  }
-
-  // ---- Flowing rear cloak / mantle (part 2, hangs from shoulders down back to calves)
-  const cloakRows = 10,
-    cloakCols = 10,
-    cloakStart = b.count;
-  for (let i = 0; i <= cloakRows; i++) {
-    const t = i / cloakRows; // 0 at shoulders, 1 at hem
-    const y = 1.45 - t * 1.24;
-    const zBack = 0.095 + t * 0.2 + Math.sin(t * Math.PI) * 0.045;
-    const halfSpan = 0.27 + t * 0.22;
-    const wrap = 0.12 + t * 0.06;
-    for (let k = 0; k <= cloakCols; k++) {
-      const u = k / cloakCols,
-        ang = (u - 0.5) * Math.PI * 1.22;
-      const x = Math.sin(ang) * halfSpan;
-      const z = zBack - (1 - Math.cos(ang)) * wrap + Math.sin(u * Math.PI * 5) * 0.02 * t;
-      const fold = 0.5 + 0.5 * Math.sin(u * Math.PI * 6);
-      b.vertex(x, y, z, Math.sin(ang) * 0.4, 0.1, 0.9, u, t, 2, t, 0.0, fold * 0.4 + t * 0.2);
-    }
-  }
-  const cRow = cloakCols + 1;
-  for (let i = 0; i < cloakRows; i++)
-    for (let k = 0; k < cloakCols; k++) {
-      const a = cloakStart + i * cRow + k;
-      b.quad(a, a + cRow, a + cRow + 1, a + 1);
-    }
-  b.smoothFrom(cloakStart, cloakCols);
-
-  // ---- Head & chosen headgear (part 1) — deeply shadowed face / dark iron mask
-  loft(
-    b,
-    [
-      [[0, 1.53, -0.01], 0.068, 0.07],
-      [[0, 1.6, -0.025], 0.092, 0.104],
-      [[0, 1.69, -0.02], 0.098, 0.112],
-      [[0, 1.77, -0.01], 0.082, 0.095],
-      [[0, 1.81, 0.0], 0.032, 0.036],
-    ],
-    12,
-    (_, y, z) => {
-      // Dark shadowed cowl interior / iron face mask (no bright white egg heads!)
-      const mask = helmKind === 1 ? 0.5 : 0.25;
-      const eyeSlit = z < -0.08 && y > 1.62 && y < 1.71 ? 0.95 : 0.55;
-      return [1, 1, mask, eyeSlit];
-    },
-  );
-
-  if (helmKind === 0) {
-    // Deep pointed wanderer hood draped over head & shoulders
-    loft(
-      b,
-      [
-        [[0, 1.44, 0.01], 0.2, 0.175],
-        [[0, 1.56, 0.015], 0.165, 0.155],
-        [[0, 1.68, 0.005], 0.148, 0.158],
-        [[0, 1.79, 0.035], 0.12, 0.138],
-        [[0, 1.87, 0.1], 0.065, 0.072],
-        [[0, 1.89, 0.17], 0.016, 0.018],
-      ],
-      12,
-      (_, y, z) => [1, smooth(1.44, 1.64, y), 0.0, z < -0.05 ? 0.65 : 0.15],
-    );
-  } else if (helmKind === 1) {
-    // Gothic dark-iron sallet helm with sweeping neck tail & visor crest
-    loft(
-      b,
-      [
-        [[0, 1.54, 0.08], 0.135, 0.165],
-        [[0, 1.65, 0.02], 0.126, 0.152],
-        [[0, 1.74, -0.02], 0.118, 0.142],
-        [[0, 1.82, -0.01], 0.09, 0.11],
-        [[0, 1.88, 0.01], 0.026, 0.032],
-      ],
-      12,
-      () => [1, 1, 0.5, 0.2],
-    );
-    b.tube(
-      [
-        [0, 1.67, -0.158],
-        [0, 1.76, -0.128],
-        [0, 1.87, -0.02],
-        [0, 1.83, 0.095],
-      ],
-      (t) => 0.024 * (1 - Math.abs(t - 0.45) * 0.6),
-      6,
-      { data: [1, 1, 0.5, 0.45] },
-    );
-  } else if (helmKind === 2) {
-    // Dark iron helm & hood crowned with weathered dark stag antlers
-    loft(
-      b,
-      [
-        [[0, 1.54, 0.0], 0.112, 0.12],
-        [[0, 1.68, -0.015], 0.114, 0.128],
-        [[0, 1.79, 0.0], 0.092, 0.102],
-        [[0, 1.84, 0.01], 0.03, 0.032],
-      ],
-      12,
-      () => [1, 1, 0.5, 0.22],
-    );
-    for (const s of [-1, 1]) {
-      const beam: V[] = [
-        [s * 0.055, 1.77, -0.01],
-        [s * 0.14, 1.88, 0.01],
-        [s * 0.25, 1.99, 0.04],
-        [s * 0.32, 2.11, -0.01],
-        [s * 0.28, 2.21, -0.07],
-      ];
-      b.tube(beam, (t) => 0.02 * (1 - t * 0.65), 6, { data: [1, 1, 1.0, 0.15] });
-      b.tube(
-        [beam[1], [s * 0.16, 1.98, -0.12], [s * 0.15, 2.07, -0.17]],
-        (t) => 0.013 * (1 - t * 0.7),
-        5,
-        { data: [1, 1, 1.0, 0.2] },
-      );
-      b.tube(
-        [beam[2], [s * 0.34, 2.09, 0.09], [s * 0.39, 2.18, 0.11]],
-        (t) => 0.012 * (1 - t * 0.72),
-        5,
-        { data: [1, 1, 1.0, 0.2] },
+  for (const [name, own] of [
+    ["A", 0],
+    ["B", 1.9],
+  ] as const)
+    for (let j = 0; j < 3; j++) {
+      const flutter = Math.sin(time * (3.4 + speed * 1.5) - j * 1.35 + own + seed * 20) * (0.07 + 0.075 * gust + 0.03 * speed);
+      s.face(
+        b[`tail${name}${j}`],
+        -Math.min(1.45, 0.16 + 0.2 * gust + w.lift * 1.5 + j * 0.07) - flutter * (0.5 + j * 0.4) + 0.3,
+        flutter * 0.5 * j,
+        w.sway * 1.3 + flutter * 0.55 + (own ? -0.08 : 0.1),
       );
     }
-  } else {
-    // High wind-swept traveler cowl-scarf wrapping chin & collar with trailing tail
-    loft(
-      b,
-      [
-        [[0, 1.44, 0.0], 0.195, 0.175],
-        [[0, 1.54, -0.01], 0.155, 0.145],
-        [[0, 1.63, -0.02], 0.128, 0.128],
-        [[0, 1.69, -0.02], 0.106, 0.112],
-      ],
-      12,
-      () => [1, 0.75, 0.0, 0.2],
-    );
-    // Dark windswept cap/hair crown
-    loft(
-      b,
-      [
-        [[0, 1.69, -0.01], 0.102, 0.115],
-        [[0, 1.78, 0.0], 0.094, 0.106],
-        [[0, 1.83, 0.01], 0.036, 0.04],
-      ],
-      10,
-      () => [1, 1, 0.25, 0.65],
-    );
-    b.tube(
-      [
-        [0.09, 1.52, 0.07],
-        [0.14, 1.38, 0.21],
-        [0.17, 1.2, 0.34],
-        [0.19, 1.02, 0.45],
-      ],
-      (t) => 0.056 * (1 - t * 0.35),
-      6,
-      { data: [2, 0.85, 0.0, 0.2] },
-    );
-  }
-
-  // ---- Articulated Legs & Boots (part 3 = left, part 4 = right)
-  for (const [part, sx] of [
-    [3, -0.11],
-    [4, 0.11],
-  ]) {
-    loft(
-      b,
-      [
-        [[sx * 0.9, 0.92, 0.0], 0.096, 0.098], // hip
-        [[sx, 0.72, -0.01], 0.084, 0.088], // thigh
-        [[sx, 0.49, -0.02], 0.068, 0.072], // knee
-        [[sx, 0.3, 0.005], 0.06, 0.066], // calf
-        [[sx, 0.12, 0.0], 0.054, 0.06], // ankle
-        [[sx, 0.04, -0.045], 0.058, 0.09], // boot
-        [[sx, 0.0, -0.055], 0.058, 0.096], // sole
-      ],
-      10,
-      (_, y) => [part, clamp((0.92 - y) / 0.92), 0.25, y < 0.42 ? 0.55 : 0.25],
-    );
-  }
-
-  // ---- Left Arm + Burning Torch (part 5)
-  b.tube(
-    [
-      [-0.24, 1.38, -0.01],
-      [-0.3, 1.19, -0.12],
-      [-0.33, 1.11, -0.26],
-      [-0.34, 1.12, -0.36],
-    ],
-    (t) => 0.072 - t * 0.022,
-    8,
-    { data: [5, 0.55, 0.25, 0.35] },
-  );
-  // Wooden torch handle held in left hand, rising to (-0.34, 1.50, -0.40)
-  b.tube(
-    [
-      [-0.34, 0.92, -0.34],
-      [-0.34, 1.16, -0.37],
-      [-0.34, 1.44, -0.4],
-    ],
-    (t) => 0.02 + t * 0.013,
-    8,
-    { data: [5, 1.0, 0.75, 0.0] },
-  );
-  // Charred ember head at torch tip
-  b.tube(
-    [
-      [-0.34, 1.4, -0.396],
-      [-0.34, 1.47, -0.402],
-      [-0.34, 1.54, -0.408],
-      [-0.34, 1.57, -0.41],
-    ],
-    (t) => (t > 0.85 ? 0.012 : 0.036 + Math.sin(t * Math.PI) * 0.022),
-    10,
-    { data: [5, 1.0, 0.75, 1.0] },
-  );
-
-  // ---- Right Arm + Heavy Dark-Fantasy Broadsword (part 6)
-  b.tube(
-    [
-      [0.24, 1.38, -0.01],
-      [0.3, 1.17, -0.07],
-      [0.32, 1.0, -0.18],
-      [0.33, 0.98, -0.27],
-    ],
-    (t) => 0.072 - t * 0.022,
-    8,
-    { data: [6, 0.55, 0.25, 0.35] },
-  );
-  // Pommel & leather grip
-  b.tube(
-    [
-      [0.33, 0.92, -0.14],
-      [0.33, 0.98, -0.28],
-      [0.33, 1.03, -0.38],
-    ],
-    (t) => (t < 0.15 ? 0.03 : 0.018),
-    6,
-    { data: [6, 1.0, 0.25, 0.2] },
-  );
-  // Iron crossguard
-  b.tube(
-    [
-      [0.2, 1.02, -0.39],
-      [0.33, 1.03, -0.38],
-      [0.46, 1.04, -0.39],
-    ],
-    (t) => 0.014 + (1 - Math.abs(t - 0.5) * 2) * 0.012,
-    6,
-    { data: [6, 1.0, 0.5, 0.35] },
-  );
-  // Heavy broadsword blade (wide fuller steel tapering to point)
-  loft(
-    b,
-    [
-      [[0.33, 1.03, -0.39], 0.044, 0.012],
-      [[0.335, 1.16, -0.64], 0.048, 0.011],
-      [[0.34, 1.3, -0.92], 0.042, 0.01],
-      [[0.345, 1.42, -1.16], 0.028, 0.008],
-      [[0.35, 1.49, -1.3], 0.004, 0.003],
-    ],
-    6,
-    () => [6, 1.0, 0.5, 0.65],
-  );
-
-  return b.geometry();
 }
 
-// Where somebody's torch burns, from where they stand and look (matching left hand + hail raise).
+// Where somebody's torch burns, from where they stand and look.
 export function torchOf(o: { x: number; y: number; z: number; yaw: number }, low = false, hail = 0) {
   const s = Math.sin(o.yaw),
-    c = Math.cos(o.yaw);
+    c = Math.cos(o.yaw),
+    ahead = mix(0.44, 0.25, hail);
   return [
-    o.x - s * 0.4 - c * 0.34,
-    o.y + (low ? 0.68 : 1.54) + hail * 0.34,
-    o.z - c * 0.4 + s * 0.34,
+    o.x - s * ahead - c * 0.32,
+    o.y + (low ? 1.4 : 1.58) + hail * 0.72,
+    o.z - c * ahead + s * 0.32,
   ] as const;
 }
 
@@ -434,14 +274,6 @@ float visible(float depth, float soft) {
 }
 `;
 
-interface Bucket {
-  mesh: Mesh<InstancedBufferGeometry>;
-  place: InstancedBufferAttribute;
-  pose: InstancedBufferAttribute;
-  style: InstancedBufferAttribute;
-  count: number;
-}
-
 interface WalkAnim {
   far: number;
   side: number;
@@ -451,16 +283,211 @@ interface WalkAnim {
   strikeT: number;
   hail: number;
   swim: number;
+  seed: number;
+  // How far the cloak streams back, how it sways, and how fast they turn.
+  lift: number;
+  sway: number;
+  turning: number;
+  yaw: number;
 }
 
+// ---- what they are made of
+
+const armFrom = bones[b.armR].at,
+  armTo = bones[b.foreR].at;
+const vec = (v: readonly number[]) => `vec3(${v.map((x) => x.toFixed(4)).join(", ")})`;
+const garb = (shared: Uniforms, own: Uniforms) =>
+  surface(
+    shared,
+    /* glsl */ `
+${skinning}
+attribute vec4 aOwn; // cloak colour, how much an echo, seed
+varying vec3 vP; varying vec3 vN; varying vec3 vL; varying vec3 vM; varying vec4 vData; varying vec4 vFlow; varying vec4 vOwn;
+void main() {
+  vL = rested(); vM = normal; vData = data; vFlow = flow; vOwn = aOwn;
+  mat3x4 m = bones();
+  vP = vec4(vL, 1.) * m;
+  vN = normalize(vec4(normal, 0.) * m);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.);
+}`,
+    cloakPaletteGlsl +
+      grain +
+      /* glsl */ `
+varying vec3 vP; varying vec3 vN; varying vec3 vL; varying vec3 vM; varying vec4 vData; varying vec4 vFlow; varying vec4 vOwn;
+void cut() {
+  // Hems are worn to threads, and torn where they have caught on things.
+  if (vFlow.w > .01) {
+    vec3 p = vL + vOwn.z * 3.;
+    float torn = soft3(p * vec3(31., 9., 31.)) * .62 + soft3(p * vec3(150., 26., 150.)) * .38;
+    if (vFlow.w > .36 + .72 * torn) discard;
+  }
+  // An echo comes apart like mist before it reaches the ground.
+  if (vOwn.y > .5) {
+    float mist = soft3(vL * vec3(34., 11., 34.) + vec3(0., uTime * .22, 0.)) * .7 + soft3(vL * 120.) * .3;
+    if (mist < smoothstep(.95, .02, vL.y) * .78 + .12) discard;
+  }
+}
+#ifndef DEPTH
+// What a polished thing sees around it.
+vec3 around(vec3 r) {
+  vec3 low = uHorizon * .1 + uLightCol * max(uLightDir.y, 0.) * vec3(.075, .08, .045);
+  vec3 c = mix(low, uHorizon * .95, smoothstep(-.12, .1, r.y));
+  c = mix(c, uZenith * 1.25 + uHorizon * .2, smoothstep(.05, .75, r.y));
+  return c + uGlow * .5 * pow(max(dot(r, uSunDir), 0.), 4.);
+}
+vec3 paint(inout float a) {
+  vec3 n = normalize(vN), v = normalize(uEye - vP);
+  bool inside = !gl_FrontFacing;
+  if (inside) n = -n;
+  int kind = int(vData.x * 15. + .5);
+  float ao = vData.y, bulge = vData.z * 2. - 1., wear = vData.w, d = distance(uEye, vP);
+  float near = smoothstep(13., 4., d), mid = smoothstep(45., 14., d);
+  vec3 run = normalize(vFlow.xyz + 1e-4), side = normalize(cross(vM, run) + 1e-5);
+  float broad = soft3(vL * 6.3 + vOwn.z * 9.), patch_ = soft3(vL * 21. + 5.), fine = soft3(vL * 90.) - .5;
+  vec3 col; float rough = .9, metal = 0., wrap = .12, thin = 0.; vec3 glow = vec3(0.);
+  vec3 dye = cloakPalette(int(vOwn.x + .5));
+
+  if (kind <= 2) {
+    // Heavy wool: threads both ways, felted by weather, paler where it rubs.
+    float warp = combed(vL, run, 420.), weft = combed(vL + 7., side, 420.), nap = combed(vL, run, 110.);
+    float weave_ = (max(warp, weft) * .8 + warp * weft * 2.) * near + nap * .5 * mid;
+    float height = weave_ * .0016 + (patch_ - .5) * .0032 + (broad - .5) * .004;
+    vec3 earth = vec3(.052, .037, .024);
+    if (kind == 0) col = dye * mix(.72, 1.22, broad) * (1. + (patch_ - .5) * .3);
+    else if (kind == 1) {
+      // The coat is quilted in long channels down the chest, plain below the belt.
+      col = mix(vec3(.05, .042, .035), dye * .5, .42) * mix(.75, 1.2, broad);
+      float turn = atan(vL.x, -vL.z + .02) * 5.4, seam = abs(fract(turn) - .5) * 2.;
+      float quilt = smoothstep(1.03, 1.06, vL.y) * mid;
+      height += quilt * .009 * (1. - pow(seam, 4.));
+      ao *= 1. - quilt * .45 * smoothstep(.8, 1., seam);
+    } else col = mix(vec3(.062, .054, .046), vec3(.035, .031, .029), broad) * (vL.y > 1.58 && wear > .9 ? .05 : 1.);
+    // Sun and rubbing take the colour out of ridges.
+    float worn = smoothstep(.05, .5, bulge + (patch_ - .5) * .5) * .3 + smoothstep(.55, .85, broad) * .16;
+    col = mix(col, vec3(dot(col, vec3(.35, .5, .15))) * 1.55 + .006, worn);
+    col *= 1. + weave_ * .55;
+    // Mud climbs from the road.
+    float mud = kind == 0 && vL.y > 1.45 ? 0. : smoothstep(.62, .12, vL.y + (patch_ - .5) * .34 + (broad - .5) * .3);
+    col = mix(col, earth * mix(.7, 1.35, patch_), mud * .78);
+    if (kind == 0 && vL.y > 1.45) { col *= mix(1., .16, wear); ao *= mix(1., .35, wear); }
+    if (inside) { col *= .55; ao *= .62; }
+    n = raised(vP, n, height, .85);
+    rough = .93; wrap = .22; thin = inside ? 0. : .05;
+    // The nap catches light at the edges.
+    glow += (uHorizon * .3 + uLightCol * .1 * max(dot(-v, uLightDir) + .5, 0.)) * pow(1. - max(dot(n, v), 0.), 4.) * col * 1.5 * ao;
+  } else if (kind == 3) {
+    float cells = soft3(vL * 260.) * near, creases = abs(combed(vL, side, 75.)) * mid;
+    col = mix(vec3(.066, .037, .021), vec3(.03, .02, .015), broad * .75 + wear * .2);
+    float rubbed = smoothstep(.12, .7, bulge + (patch_ - .5) * .7);
+    col = mix(col, vec3(.17, .1, .055), rubbed * .55);
+    col *= .82 + .36 * patch_ - creases * .5;
+    float mud = smoothstep(.34, .02, vL.y + (patch_ - .5) * .22) * step(vL.y, .5);
+    col = mix(col, vec3(.06, .044, .029) * mix(.6, 1.3, patch_), mud * .8);
+    n = raised(vP, n, cells * .0007 - creases * .0016 + (patch_ - .5) * .0024, .85);
+    rough = mix(.56, .72, patch_) + mud * .25 - rubbed * .08;
+  } else if (kind == 4) {
+    // Old steel, beaten out by hand and cleaned less often than it should be.
+    float dents = soft3(vL * 62.) + .5 * soft3(vL * 130.), scratch = combed(vL * 1.3, run, 300.) * near;
+    float rust = smoothstep(.52, .82, broad * .55 + patch_ * .4 + (1. - ao) * .55 - bulge * .25) * wear;
+    // Only the blade is kept bright. Plates are rubbed pale here and there.
+    float bright = wear < .3 ? .4 + .4 * patch_ : smoothstep(.5, 1., bulge + (patch_ - .5) * .9 + (broad - .5) * .7) * .34;
+    col = mix(vec3(.15, .147, .143), vec3(.07, .07, .073), smoothstep(.25, .75, broad)) * (.7 + .6 * patch_);
+    col = mix(col, vec3(.36, .35, .335), bright * .75);
+    col = mix(col, vec3(.035, .029, .024), smoothstep(.8, .35, ao) * .7 * wear);
+    col = mix(col, vec3(.12, .055, .024), rust * .75);
+    col *= 1. + scratch * .5;
+    n = raised(vP, n, dents * .0016 * wear + scratch * .0004 + rust * fine * .0012, .7);
+    metal = mix(1., .3, rust); rough = clamp(mix(.4, .3, bright) + (patch_ - .5) * .22 + rust * .4 + scratch * .15, .2, .95);
+  } else if (kind == 5) {
+    // Rows of linked rings, each row leaning the other way.
+    vec3 axis = normalize(${vec(armTo)} - ${vec(armFrom)}), q = vL - ${vec(armFrom)};
+    vec3 e = normalize(cross(axis, vec3(0., 0., 1.))), f = cross(axis, e);
+    vec2 u = vec2(atan(dot(q, e), dot(q, f)) * 9.55, dot(q, axis) * 128.);
+    float row = floor(u.y); u.x += mod(row, 2.) * .5;
+    vec2 c = fract(u) - .5; c.y += c.x * (mod(row, 2.) * 2. - 1.) * .35;
+    float ring = 1. - smoothstep(.07, .16, abs(length(c * vec2(1., 1.15)) - .33));
+    float shown = mix(.45, ring, near);
+    col = mix(vec3(.02, .019, .019), mix(vec3(.3, .29, .28), vec3(.16, .1, .065), smoothstep(.55, .8, broad)), shown);
+    n = raised(vP, n, ring * near * .0018, 1.);
+    ao *= mix(.45, 1., shown); metal = .8; rough = .42;
+  } else if (kind == 6) {
+    vec3 bump; float hollow;
+    vec4 bark = tri(vL * 2.2 + 3., normalize(vM), 1., BARK, bump, hollow, 1.);
+    float line = combed(vL, run, 150.);
+    col = mix(bark.rgb * vec3(1.05, .82, .62), vec3(.09, .055, .032), .4) * (1. + line * .9);
+    col = mix(col, vec3(.012, .01, .009), wear);
+    n = raised(vP, n, line * .0028 + bark.a * .002, .9);
+    ao *= mix(.6, 1., hollow);
+  } else if (kind == 7) {
+    float strands = combed(vL, run, 230.);
+    col = mix(vec3(.25, .185, .115), vec3(.12, .08, .046), broad) * (1. + strands * 1.1);
+    col = mix(col, vec3(.011, .009, .008), smoothstep(.15, .7, wear + strands * .3));
+    n = raised(vP, n, strands * .0026, .9);
+    // Threads still glowing under the flame.
+    float hot = smoothstep(.66, .84, soft3(vL * vec3(240., 150., 240.) + vec3(0., -uTime * .25, 0.)) * .55 + soft3(vL * 60. - uTime * .1) * .5 + wear * .12 - .1) * smoothstep(.55, 1., wear);
+    glow = vec3(1., .3, .055) * hot * 1.5;
+  } else if (kind == 8) {
+    // Antler: dark and furrowed at the root, rubbed pale towards the points.
+    float furrow = combed(vL, run, 120.);
+    col = mix(vec3(.3, .225, .14), vec3(.105, .066, .038), clamp(wear * .85 + furrow * .9 + (patch_ - .5) * .5, 0., 1.));
+    n = raised(vP, n, furrow * .0036 + (patch_ - .5) * .0014, .9);
+    rough = .62;
+  } else if (kind == 9) {
+    col = mix(vec3(.23, .125, .083), vec3(.17, .085, .056), patch_) * mix(1., .12, wear) * mix(.05, 1., smoothstep(.35, .95, ao));
+    n = raised(vP, n, soft3(vL * 340.) * .0004 * near, .8);
+    rough = .56; wrap = .3;
+  } else if (kind == 10) {
+    float strands = combed(vL, run, 380.), locks = combed(vL + 2., run, 120.);
+    col = mix(vec3(.028, .019, .013), vec3(.075, .048, .029), clamp(.4 + strands * .9 + locks * .7, 0., 1.));
+    n = raised(vP, n, strands * .0015 + locks * .003, .9);
+    float along = dot(normalize(run), normalize(uLightDir + v));
+    glow = uLightCol * col * pow(max(1. - along * along, 0.), 30.) * .3 * ao * max(dot(n, uLightDir), 0.);
+    rough = .55; wrap = .25;
+  } else if (kind == 11) {
+    col = mix(vec3(.42, .27, .11), vec3(.15, .095, .05), smoothstep(.25, .8, broad * .5 + patch_ * .4 + (1. - ao) * .5));
+    metal = .88; rough = .4 + (patch_ - .5) * .25;
+  } else {
+    col = mix(vec3(.17, .14, .12), vec3(.04, .026, .016), smoothstep(.86, .89, wear));
+    col = mix(col, vec3(.004), smoothstep(.955, .968, wear));
+    col *= mix(.1, 1., smoothstep(.1, .5, ao)); ao *= .5; rough = .2;
+  }
+
+  // Quiet-land echoes are pale and cold, brightest at the edges.
+  if (vOwn.y > .5) {
+    float rim = pow(1. - max(dot(n, v), 0.), 2.2);
+    col = mix(vec3(dot(col, vec3(.3, .5, .2))) * .8, vec3(.17, .215, .29), .6); metal *= .3;
+    glow = vec3(.2, .28, .42) * (.1 + rim * 1.25);
+  }
+  ao = kind <= 2 ? mix(ao, 1., .34) : ao * mix(.6, 1., ao);
+  Skin s = Skin(max(col, 0.), rough, metal, ao, thin, 0., wrap);
+  vec3 lit = shade(vP, n, v, s, sunShadow(vP + normalize(vN) * (gl_FrontFacing ? .03 : -.03), n, 0.), 1.);
+  if (metal > .3) {
+    vec3 f = col + (1. - col) * pow(1. - max(dot(n, v), 0.), 5.) * .6;
+    lit += around(reflect(-v, n)) * f * metal * ao * (1. - rough * .55) * .62;
+  }
+  return lit + glow;
+}
+#endif`,
+    { side: DoubleSide, own },
+  );
+
+// Metres at which each level of detail takes over.
+const nearer = [7.5, 24];
+
 // 3-Tier GPU Crowd LOD renderer:
-//   Tier 1 (nearest 32, <130 m): articulated 3D animated wanderers (4 headgear variants, 6 cloak dyes,
-//     walk/run/swim/strike/hail GPU skeletal shader, flowing cloaks, shadow casting, torches & footprints).
+//   Tier 1 (nearest 32, <130 m): sculpted wanderers at three levels of detail (4 heads, 6 cloak dyes),
+//     moved by a skeleton posed here and skinned on the GPU, with shadows, torches & footprints.
 //   Tier 2 (up to 1,024, 110–1,350 m): 1 GPU instanced draw evaluating Wire v2 arc knots in the vertex shader.
 //   Tier 3 (10,000+ horizon): 256 GPU-synthesized rising embers sampled from the 32x32 ember field.
 export class Travellers {
   private readonly look: Surface;
-  private readonly buckets: Bucket[] = [];
+  private readonly poses = new Poses(bones, most);
+  private readonly skeleton = new Skeleton(bones);
+  private readonly meshes: Mesh[] = [];
+  // One list of copies for every level of detail, of the body and of each head.
+  private readonly bodies: Copies[];
+  private readonly heads: Copies[][];
+  private warm = false;
   private readonly crowdData = new Float32Array(tier2Max * 2 * 4);
   private readonly crowdTex: DataTexture;
   private readonly crowdMesh: Mesh<InstancedBufferGeometry>;
@@ -480,193 +507,23 @@ export class Travellers {
     fireUniforms: Uniforms,
     emberTex: DataTexture,
     emberOrigin: Vector4,
+    sculpted: Bodies,
   ) {
-    // ---- Tier 1: articulated 3D wanderer material shared across all 4 headgear meshes
-    this.look = surface(
-      shared,
-      /* glsl */ `
-attribute vec4 aPlace; // x, y, z, yaw
-attribute vec4 aPose;  // stridePhase, speedNorm (0..1), strikeT (0..1), hailRaise (0..1)
-attribute vec4 aStyle; // cloakIdx, swimAmt (0..1), echoAmt (0..1), seed
-varying vec3 vP; varying vec3 vN; varying vec2 vUv; varying vec4 vData; varying vec4 vStyle;
-mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
-void main() {
-  vec3 p = position, n = normal;
-  float part = data.x;
-  float phase = aPose.x * 6.2832;
-  float spd = aPose.y;
-  float run = smoothstep(.42, .95, spd);
-  float walkAmt = clamp(spd * 3.4, 0., 1.);
-  float strike = aPose.z;
-  float hail = aPose.w;
-  float swim = aStyle.y;
-  float seed = aStyle.w;
-
-  // Natural stride bob, lean, and subtle idle breathing
-  float bob = abs(sin(phase)) * mix(.032, .078, run) * walkAmt * (1. - swim);
-  float lean = mix(.04, .21, run) * walkAmt + swim * .45;
-  float twist = sin(phase) * mix(.055, .13, run) * walkAmt;
-  float breathe = sin(uTime * 1.85 + seed * 6.28) * .009 * (1. - walkAmt * .6);
-
-  if (part > 2.5 && part < 4.5) {
-    // Articulated legs: hip swing + natural knee bend on lift
-    bool rightLeg = part > 3.5;
-    float t = phase + (rightLeg ? 3.14159 : 0.);
-    float swing = sin(t) * mix(.44, .88, run) * walkAmt + swim * sin(t) * .45;
-    float lift = max(cos(t), 0.) * mix(.55, 1.15, run) * walkAmt + swim * max(cos(t), 0.) * .5;
-    vec2 hip = vec2(.91, 0.);
-    vec2 knee = vec2(.49, -.02);
-    float belowKnee = smoothstep(.05, -.05, p.y - knee.x);
-    mat2 rk = rot(-lift * belowKnee);
-    p.yz = rk * (p.yz - knee) + knee;
-    n.yz = rk * n.yz;
-    float legW = smoothstep(.04, .28, data.y);
-    mat2 rh = rot(swing * legW);
-    p.yz = rh * (p.yz - hip) + hip;
-    n.yz = rh * n.yz;
-    p.y += bob * .35;
-  } else if (part > 4.5 && part < 5.5) {
-    // Left arm + torch: steady counter-sway + dramatic overhead hail lift
-    vec2 sh = vec2(1.38, -.01);
-    float armSwing = -sin(phase) * mix(.09, .18, run) * walkAmt;
-    float raise = hail * .72 - swim * .42;
-    mat2 ra = rot((armSwing + raise) * smoothstep(.1, .7, data.y));
-    p.yz = ra * (p.yz - sh) + sh;
-    n.yz = ra * n.yz;
-    p.y += bob + breathe + hail * .06;
-  } else if (part > 5.5) {
-    // Right arm + broadsword: stride counter-swing + heavy sweeping slash
-    vec2 sh = vec2(1.38, -.01);
-    float armSwing = sin(phase) * mix(.26, .52, run) * walkAmt;
-    // Strike curve: quick windup back, powerful cleave forward-down, recover
-    float sPitch = strike > .001
-      ? (strike < .28 ? mix(0., 1.25, strike / .28) : mix(1.25, -1.05, smoothstep(.28, .72, strike)) * (1. - smoothstep(.78, 1., strike)))
-      : 0.;
-    float sYaw = strike > .001 ? sin(strike * 3.14159) * .58 : 0.;
-    float w = smoothstep(.08, .65, data.y);
-    mat2 rp = rot((armSwing + sPitch - swim * .35) * w);
-    p.yz = rp * (p.yz - sh) + sh;
-    n.yz = rp * n.yz;
-    if (abs(sYaw) > .001) {
-      mat2 ry = rot(sYaw * w);
-      p.xz = ry * (p.xz - vec2(.24, -.01)) + vec2(.24, -.01);
-      n.xz = ry * n.xz;
-    }
-    p.y += bob + breathe;
-  } else if (part > 1.5 && part < 2.5) {
-    // Flowing cloak: streams behind with movement + wind gusts + stride wave
-    float w = data.y;
-    float gust = sin(uTime * (2.6 + spd * 3.8) - w * 4.2 + p.x * 5. + seed * 11.) * (.03 + .065 * spd);
-    float billow = w * w * (.1 + .42 * spd + .18 * run);
-    p.z += billow + gust * w;
-    p.x += sin(uTime * 2.1 + w * 3.5 + seed * 7.) * .035 * w + twist * .12 * w;
-    p.y += w * w * (.05 + .18 * spd) + bob * (1. - w * .5);
-  } else {
-    // Torso (0) & Head/Headgear (1): breathing, torso twist, gentle forward lean
-    if (part < .5) p.xz *= 1. + breathe * 1.4;
-    vec2 waist = vec2(.92, 0.);
-    mat2 rl = rot(-lean * (part > .5 ? .55 : 1.));
-    p.yz = rl * (p.yz - waist) + waist;
-    n.yz = rl * n.yz;
-    mat2 rt = rot(twist * (part > .5 ? .35 : 1.));
-    p.xz = rt * p.xz;
-    n.xz = rt * n.xz;
-    p.y += bob + breathe;
-  }
-
-  // Lower body slightly when treading water
-  p.y -= swim * .55;
-
-  float c = cos(aPlace.w), s = sin(aPlace.w);
-  vec3 wp = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c) + aPlace.xyz;
-  vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
-  vP = wp;
-  vUv = uv;
-  vData = data;
-  vStyle = aStyle;
-  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.);
-}`,
-      cloakPaletteGlsl +
-        /* glsl */ `
-varying vec3 vP; varying vec3 vN; varying vec2 vUv; varying vec4 vData; varying vec4 vStyle;
-void cut() {}
-#ifndef DEPTH
-vec3 paint(inout float a) {
-  vec3 n = normalize(vN), v = normalize(uEye - vP);
-  if (!gl_FrontFacing) n = -n;
-  float weave = texture2D(tNoise, vUv * 7.5 + vP.xz * .3).a - .5;
-  int cloakIdx = int(vStyle.x + .5);
-  float echoAmt = vStyle.z;
-  float mat = vData.z;
-  float acc = vData.w;
-
-  vec3 col;
-  float rough = .88;
-  float metal = 0.;
-  vec3 emissive = vec3(0.);
-
-  if (mat < .15) {
-    // Rich weathered medieval woven cloth (linear HDR scale matching Emberwold)
-    float grain = texture2D(tNoise, vUv * 22. + vP.xz * 1.4).r - .5;
-    col = cloakPalette(cloakIdx) * (.72 + weave * .24 + grain * .18 - acc * .32);
-    rough = .94;
-  } else if (mat < .38) {
-    // Dark oiled leather / shadowed hood interior / boots / gauntlets
-    col = vec3(.065, .05, .042) * (.85 + weave * .28 - acc * .42);
-    rough = .82;
-  } else if (mat < .62) {
-    // Forged weathered dark iron & broadsword steel
-    col = mix(vec3(.095, .10, .115), vec3(.24, .25, .28), acc) * (.88 + weave * .22);
-    rough = mix(.54, .34, acc);
-    metal = .72;
-  } else if (mat < .88) {
-    // Wooden torch handle & glowing charred head
-    vec3 wood = skin(vUv, BARK).rgb;
-    col = mix(wood * vec3(.75, .6, .48), wood * vec3(.38, .3, .24) + vec3(.01, .006, .004), acc);
-    rough = .86;
-    emissive = vec3(1., .48, .18) * acc * acc * 2.2;
-  } else {
-    // Weathered organic bone / stag antlers (matching deer antlers in creatures.ts)
-    col = vec3(.28, .22, .15) * (.85 + weave * .24 - acc * .25);
-    rough = .86;
-  }
-
-  // Quiet-land echoes appear as pale silvery-blue phantom wanderers
-  if (echoAmt > .5) {
-    float rim = pow(1. - max(dot(n, v), 0.), 2.2);
-    col = mix(col, vec3(.68, .76, .92), .72);
-    emissive += vec3(.32, .44, .68) * (.35 + rim * 1.4);
-  }
-
-  Skin s = Skin(col, rough, metal, 1., 0., 0., .06);
-  vec3 lit = shade(vP, n, v, s, sunShadow(vP, n, 0.), 1.);
-  return lit + emissive;
-}
-#endif`,
-      { side: DoubleSide },
-    );
-
-    for (let h = 0; h < helms.length; h++) {
-      const flat = buildWanderer(h),
-        g = new InstancedBufferGeometry();
-      for (const [name, attribute] of Object.entries(flat.attributes)) g.setAttribute(name, attribute);
-      g.setIndex(flat.index);
-      const place = new InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage);
-      const pose = new InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage);
-      const style = new InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage);
-      g.setAttribute("aPlace", place);
-      g.setAttribute("aPose", pose);
-      g.setAttribute("aStyle", style);
-      g.boundingSphere = everywhere;
-      g.instanceCount = 0;
-      const mesh = new Mesh(g, this.look.look);
-      mesh.userData.caster = this.look.caster;
-      mesh.layers.enable(1);
-      mesh.frustumCulled = false;
-      mesh.visible = false;
-      scene.add(mesh);
-      this.buckets.push({ mesh, place, pose, style, count: 0 });
-    }
+    // ---- Tier 1: sculpted wanderers, all wearing the same material
+    this.look = garb(shared, { tBones: { value: this.poses.picture } });
+    const add = (part: string) =>
+      [0, 1, 2].map((level) => {
+        const copies = copiesOf(sculpted[part], level, most),
+          mesh = new Mesh(copies.shape, this.look.look);
+        mesh.userData.caster = this.look.caster;
+        mesh.layers.enable(1);
+        mesh.frustumCulled = false;
+        scene.add(mesh);
+        this.meshes.push(mesh);
+        return copies;
+      });
+    this.bodies = add("body");
+    this.heads = helms.map(add);
 
     // ---- Tier 2: 1,024 GPU-evaluated distant travellers (1 instanced draw call)
     this.crowdTex = new DataTexture(this.crowdData, tier2Max, 2, RGBAFormat, FloatType);
@@ -931,36 +788,40 @@ void main() {
     near.sort((a, b) => a.d - b.d);
     const close = near.filter(({ o, d }) => !o.echo && d < sparkling).length,
       thin = Math.min(1, strangers / keeps / Math.max(1, close));
-    for (const bucket of this.buckets) bucket.count = 0;
-    let totalBody = 0;
+    const all = [this.bodies, ...this.heads].flat();
+    for (const c of all) c.count = 0;
+    let row = 0;
 
     for (const { o, d } of near) {
       const w = this.stepAnim(o, dt, nowMs);
       const tint = o.echo ? echoColours[o.flame % echoColours.length] : colours[o.flame % colours.length],
         out = !o.echo && !!(o.state & bits.out),
         low = !!(o.state & bits.swim),
-        [x, y, z] = torchOf(o, low, w.hail),
         flicker = 0.88 + 0.12 * Math.sin(time * 11 + o.id * 2.7) * Math.sin(time * 7.3 + o.id),
         tier1Fade = o.echo ? 1 - smooth(80, 102, d) : 1 - smooth(110, 130, d),
-        level = o.lit * (out ? 0.16 : 1) * flicker * (o.echo ? 0.55 : 1) * tier1Fade,
-        bob = Math.abs(Math.sin(w.phase * Math.PI * 2)) * 0.04 * clamp(w.speed / 4) * (1 - w.swim);
+        level = o.lit * (out ? 0.16 : 1) * flicker * (o.echo ? 0.55 : 1) * tier1Fade;
+      let [x, y, z]: readonly number[] = torchOf(o, low, w.hail);
 
-      if (d < (o.echo ? 100 : 130) && totalBody < most && o.lit > 0.35 && tier1Fade > 0.12) {
-        const helmIdx = (o.look?.helm ?? 0) % helms.length;
-        const cloakIdx = (o.look?.cloak ?? 0) % cloaks.length;
-        const bucket = this.buckets[helmIdx];
-        if (bucket.count < most) {
-          const i = bucket.count++;
-          totalBody++;
-          bucket.place.setXYZW(i, o.x - ox, o.y, o.z - oz, o.yaw);
-          bucket.pose.setXYZW(i, w.phase, clamp(w.speed / 7.5), w.strikeT, w.hail);
-          bucket.style.setXYZW(i, cloakIdx, w.swim, o.echo ? 1 : 0, (o.id * 0.6180339887) % 1);
+      if (d < (o.echo ? 100 : 130) && row < most && o.lit > 0.35 && tier1Fade > 0.12) {
+        pose(this.skeleton, w, time);
+        this.poses.write(row, this.skeleton, o.x - ox, o.y, o.z - oz, o.yaw);
+        // The flame burns wherever the hand has carried it.
+        const [hx, hy, hz] = this.skeleton.carry(b.handL, torchHead),
+          c = Math.cos(o.yaw),
+          n = Math.sin(o.yaw);
+        [x, y, z] = [o.x + hx * c + hz * n, o.y + hy, o.z + hz * c - hx * n];
+        const detail = d < nearer[0] ? 0 : d < nearer[1] ? 1 : 2,
+          cloak = (o.look?.cloak ?? 0) % cloaks.length;
+        for (const copies of [this.bodies[detail], this.heads[(o.look?.helm ?? 0) % helms.length][detail]]) {
+          copies.row.setX(copies.count, row);
+          copies.own.setXYZW(copies.count++, cloak, o.echo ? 1 : 0, w.seed, 0);
         }
+        row++;
       }
       if (d < 130 && !o.echo) {
         fires.push({
           x,
-          y: y + bob,
+          y,
           z,
           size: 0.62,
           level,
@@ -973,7 +834,7 @@ void main() {
       if (d < 128) {
         glints.push({
           x,
-          y: y + 0.12 + bob,
+          y: y + 0.12,
           z,
           size: o.echo ? 0.28 : 0.34,
           colour: tint,
@@ -984,21 +845,35 @@ void main() {
     }
 
     for (const id of this.walked.keys()) if (!company?.others.has(id)) this.walked.delete(id);
-    for (const bucket of this.buckets) {
-      bucket.mesh.geometry.instanceCount = bucket.count;
-      bucket.mesh.visible = bucket.count > 0;
-      if (bucket.count > 0) {
-        bucket.place.needsUpdate = true;
-        bucket.pose.needsUpdate = true;
-        bucket.style.needsUpdate = true;
-      }
+    for (const c of all) {
+      c.shape.instanceCount = c.count;
+      if (c.count) c.row.needsUpdate = c.own.needsUpdate = true;
     }
+    // Draw nothing at all once, so that no shader is still being made when the
+    // first stranger walks into view.
+    for (const m of this.meshes) m.visible = !this.warm || (m.geometry as InstancedBufferGeometry).instanceCount > 0;
+    this.warm = true;
+    if (row) this.poses.picture.needsUpdate = true;
   }
 
   private stepAnim(o: Other, dt: number, nowMs: number): WalkAnim {
     let w = this.walked.get(o.id);
     if (!w) {
-      w = { far: 0, side: 1, struck: false, phase: (o.id * 0.37) % 1, speed: o.speed, strikeT: 0, hail: 0, swim: 0 };
+      w = {
+        far: 0,
+        side: 1,
+        struck: false,
+        phase: (o.id * 0.37) % 1,
+        speed: o.speed,
+        strikeT: 0,
+        hail: 0,
+        swim: 0,
+        seed: (o.id * 0.6180339887) % 1,
+        lift: 0,
+        sway: 0,
+        turning: 0,
+        yaw: o.yaw,
+      };
       this.walked.set(o.id, w);
     }
     if (dt > 0) {
@@ -1006,15 +881,22 @@ void main() {
       const swimming = !!(o.state & bits.swim);
       w.swim = ease(w.swim, swimming ? 1 : 0, 8, dt);
       if (swimming) w.phase += (0.85 + w.speed * 0.28) * dt;
-      else if (w.speed > 0.08) w.phase += (w.speed / (1.42 + 0.12 * w.speed)) * dt;
+      else if (w.speed > 0.05) w.phase = (w.phase + (w.speed / strideOf(w.speed)) * dt) % 1;
+      const turned = Math.atan2(Math.sin(o.yaw - w.yaw), Math.cos(o.yaw - w.yaw)) / dt;
+      w.yaw = o.yaw;
+      w.turning = ease(w.turning, clamp(turned / 3, -1, 1), 6, dt);
+      // Cloth is slow to rise and slower to settle.
+      const stream = 0.045 * w.speed + 0.0145 * w.speed * w.speed;
+      w.lift = ease(w.lift, mix(Math.min(1.05, stream), 0.95, w.swim), stream > w.lift ? 3.4 : 2.2, dt);
+      w.sway = ease(w.sway, w.turning * 0.22, 3, dt);
       const struck = !!(o.state & bits.strike);
       if (struck && !w.struck && w.strikeT <= 0.01) w.strikeT = 0.01;
       if (w.strikeT > 0) {
-        w.strikeT += dt / 0.48;
+        w.strikeT += dt / 0.78;
         if (w.strikeT >= 1) w.strikeT = 0;
       }
       const hailing = nowMs - (o.hailAt ?? -9e9) < 1600;
-      w.hail = ease(w.hail, hailing ? 1 : 0, 7, dt);
+      w.hail = ease(w.hail, hailing ? 1 : 0, hailing ? 6.5 : 4, dt);
     }
     return w;
   }
@@ -1086,10 +968,11 @@ void main() {
   }
 
   dispose() {
-    for (const bucket of this.buckets) {
-      this.scene.remove(bucket.mesh);
-      bucket.mesh.geometry.dispose();
+    for (const m of this.meshes) {
+      this.scene.remove(m);
+      m.geometry.dispose();
     }
+    this.poses.dispose();
     this.look.look.dispose();
     this.look.caster.dispose();
     this.over.remove(this.crowdMesh);
