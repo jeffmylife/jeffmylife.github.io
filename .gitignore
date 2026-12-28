@@ -18,6 +18,10 @@
 /out/
 /dist/
 /.wrangler/
+/live/.wrangler/
+/live/types.d.ts
+/live/.dev.vars
+/.convex/
 /public/ashen-vespers.html
 /public/nocturne.html
 

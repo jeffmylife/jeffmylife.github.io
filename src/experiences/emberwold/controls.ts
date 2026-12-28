@@ -8,6 +8,7 @@ export interface Commands {
   flame(x?: number, y?: number): void;
   recall(): void;
   sword(): void;
+  hail(): void;
   pause(): void;
   map(): void;
   sound(): void;
@@ -83,6 +84,7 @@ export class Controls {
           KeyE: () => on.flame(),
           KeyQ: () => on.recall(),
           KeyF: () => on.sword(),
+          KeyH: () => on.hail(),
           KeyN: () => on.sound(),
           KeyG: () => on.fullscreen(),
         };
@@ -266,7 +268,10 @@ export class Controls {
         rx * Math.abs(rx) * dt * 3.3 * this.sensitivity,
         ry * Math.abs(ry) * dt * 2.4 * this.sensitivity,
       );
-    const now = [0, 1, 2, 3, 5, 7, 8, 9, 10].reduce<boolean[]>((list, i) => ((list[i] = down(i)), list), []),
+    const now = [0, 1, 2, 3, 5, 7, 8, 9, 10, 12].reduce<boolean[]>(
+        (list, i) => ((list[i] = down(i)), list),
+        [],
+      ),
       hit = (i: number) => now[i] && !this.pad[i];
     if (Math.hypot(lx, ly) < 0.3) this.padRun = false;
     if (hit(10)) this.padRun = !this.padRun;
@@ -276,12 +281,14 @@ export class Controls {
     const casts = hit(7) || hit(5),
       strikes = hit(2),
       back = hit(1),
+      call = hit(12),
       map = hit(8) || hit(3),
       stop = hit(9);
     this.pad = now;
     if (casts) on.flame();
     if (strikes) on.sword();
     if (back) on.recall();
+    if (call) on.hail();
     if (map) this.free(() => on.map());
     else if (stop) this.pause();
   }

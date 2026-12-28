@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Expand,
+  Flame,
   Map as MapIcon,
   Minimize,
   Pause,
@@ -21,8 +22,9 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import type { Hand } from "./controls";
 import type { Game, Graphics } from "./game";
 import { kinds, type Site } from "./land";
-import { clean, invent, lastWorld, restore } from "./save";
-import { approach, type Lesson } from "./words";
+import { invent, invited, lastWorld, restore, type Invitation } from "./save";
+import { clean, type Traveller } from "./wire";
+import { approach, flameName, type Lesson } from "./words";
 import css from "./emberwold.module.css";
 
 type Screen = "title" | "walk" | "menu" | "map" | "error";
@@ -52,6 +54,7 @@ const keys: Record<Hand, [string, string][]> = {
     ["Q", "Call the flame back"],
     ["Right click or F", "Swing the sword"],
     ["T", "Hurry the hours, once learned"],
+    ["H", "Call to other travellers"],
     ["M", "Map"],
   ],
   touch: [
@@ -60,6 +63,7 @@ const keys: Record<Hand, [string, string][]> = {
     ["Tap", "Send the flame, then follow it"],
     ["Arrow button", "Jump and climb"],
     ["Sun button", "Hurry the hours, once learned"],
+    ["Flame button", "Call to other travellers"],
   ],
   pad: [
     ["Left stick", "Walk, press to run"],
@@ -98,8 +102,18 @@ function noticeKind(notice: Notice): "lesson" | "place" | "verse" {
 function lessonText(lesson: Lesson, hand: Hand): string {
   if (hand === "touch") return lesson.touch;
   if (hand === "pad")
-    return lesson.mouse.replace("click", "pull the trigger").replace("Hold T", "Hold the left trigger");
+    return lesson.mouse
+      .replace("click", "pull the trigger")
+      .replace("Hold T", "Hold the left trigger")
+      .replace("Press H", "Press up on the pad");
   return lesson.mouse;
+}
+// How many others are here, in words short enough for the menu.
+function companyText(people: number, sharing: boolean): string {
+  if (!sharing) return "You are walking alone.";
+  if (people === 0) return "Other travellers are out of reach just now.";
+  if (people === 1) return "Nobody else is here yet.";
+  return people === 2 ? "One other traveller is here." : `${people - 1} other travellers are here.`;
 }
 // A thumb button that stays down for as long as it is held.
 function Hold({
@@ -155,6 +169,12 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   const [expandable, setExpandable] = useState(false);
   const [sure, setSure] = useState(false);
   const [spot, setSpot] = useState<{ site: Site; known: boolean; awake: boolean } | null>(null);
+  const [people, setPeople] = useState(0);
+  const [sharing, setSharing] = useState(true);
+  const [link, setLink] = useState<{ url: string; copied: boolean } | null>(null);
+  const [who, setWho] = useState<Traveller | null>(null);
+  const invitation = useRef<Invitation | null>(null);
+  const greeted = useRef(false);
   const timers = useRef<number[]>([]);
   const walking = screen === "walk";
 
@@ -179,6 +199,11 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     setScreen("walk");
     game.enter();
     await game.travel(world);
+    // Somebody invited here arrives beside whoever sent the link.
+    const asked = invitation.current?.land.toLowerCase() === world.toLowerCase() ? invitation.current : null;
+    invitation.current = null;
+    if (asked) await game.land(asked.x, asked.z);
+    game.join(asked);
     setBusy(false);
     const { fresh, woken: count } = game.summary;
     setWoken(count);
@@ -190,6 +215,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   }
   function resume() {
     setSure(false);
+    setLink(null);
     setScreen("walk");
     engine.current?.enter();
   }
@@ -211,6 +237,24 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     resume();
     await engine.current?.visit(site);
   }
+  async function visitSomeone(them: Traveller) {
+    resume();
+    await engine.current?.land(them.x, them.z);
+  }
+  function share(on: boolean) {
+    setSharing(on);
+    setLink(null);
+    engine.current?.share(on);
+  }
+  async function copyInvitation() {
+    const url = engine.current?.invitation();
+    if (!url) return;
+    const copied = await navigator.clipboard.writeText(url).then(
+      () => true,
+      () => false,
+    );
+    setLink({ url, copied });
+  }
   async function again() {
     // Ask once more before a whole land is forgotten.
     if (!sure) return setSure(true);
@@ -230,6 +274,17 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     timers.current = [];
     later(2600, () => say("", line));
     if (lesson) later(10800, () => say("", "", lesson));
+  });
+  const onPeople = useEffectEvent((count: number) => {
+    setPeople(count);
+    if (count < 2 || greeted.current) return;
+    greeted.current = true;
+    say("", "Another light is moving through this land.");
+  });
+  const onSay = useEffectEvent((line: string, lesson: Lesson | null) => say("", line, lesson));
+  const onMeet = useEffectEvent((them: Traveller, going: boolean) => {
+    if (going) void visitSomeone(them);
+    else setWho(them);
   });
   const onSound = useEffectEvent(() => mute());
   const onFull = useEffectEvent(() => fullscreen());
@@ -262,12 +317,17 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     const map = game.chart(
       chart.current,
       (site) => onVisit(site),
-      (site, known) => setSpot(site ? { site, known, awake: awake.has(site.key) } : null),
+      (site, known) => {
+        setWho(null);
+        setSpot(site ? { site, known, awake: awake.has(site.key) } : null);
+      },
+      (them, going) => onMeet(them, going),
     );
     chart.current.focus({ preventScroll: true });
     return () => {
       map.dispose();
       setSpot(null);
+      setWho(null);
     };
   }, [screen]);
 
@@ -288,6 +348,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
       .then(async ({ load }) => {
         if (abort.signal.aborted) return;
         const world = lastWorld();
+        invitation.current = invited();
         rename(world);
         if (matchMedia("(pointer: coarse)").matches) setHand("touch");
         const game = await load(
@@ -305,12 +366,15 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
               setNear(s.near);
               setAway(s.stage === "out");
             },
+            people: (count) => onPeople(count),
+            say: (line, lesson) => onSay(line, lesson),
             error: fail,
           },
           abort.signal,
         );
         if (abort.signal.aborted) return game.dispose();
         engine.current = game;
+        setSharing(game.sharing);
         setExpandable(!!document.fullscreenEnabled && typeof host.current?.requestFullscreen === "function");
         setReady(true);
       })
@@ -384,7 +448,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             {ready && (
               <p className={css.small}>
                 {found === null
-                  ? "Every name is a different land. The same name is always the same one."
+                  ? "Every name is a different land. Whoever enters the same name walks in it with you."
                   : found === 0
                     ? "You have walked here before."
                     : `You have woken ${found} ${found === 1 ? "place" : "places"} here.`}
@@ -428,6 +492,15 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                   <Sun size={23} />
                 </Hold>
               )}
+              {people > 1 && (
+                <button
+                  type="button"
+                  aria-label="Call to other travellers"
+                  onClick={() => engine.current?.hail()}
+                >
+                  <Flame size={22} />
+                </button>
+              )}
               <button type="button" aria-label="Swing the sword" onClick={() => engine.current?.sword()}>
                 <Swords size={22} />
               </button>
@@ -446,7 +519,12 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             aria-label="Map of the land you have seen. Drag or use the arrow keys to move, plus and minus to zoom."
           />
           <p className={css.legend} aria-live="polite">
-            {spot?.known ? (
+            {who ? (
+              <>
+                <strong>{flameName(who.flame).replace(/^a/, "A")}</strong>
+                <span>Somebody is walking here. Press the light to go to them.</span>
+              </>
+            ) : spot?.known ? (
               <>
                 <strong>{spot.site.name}</strong>
                 <span>
@@ -460,6 +538,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                 <strong>{name}</strong>
                 <span>
                   {woken ? "Press a place that glows to go back to it." : "Places you wake will glow here."}
+                  {people > 1 && " Press another traveller to join them."}
                 </span>
               </>
             )}
@@ -473,7 +552,8 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             <p className={css.small}>
               {woken === 0
                 ? "Nothing has woken yet."
-                : `${woken} ${woken === 1 ? "place is" : "places are"} awake.`}
+                : `${woken} ${woken === 1 ? "place is" : "places are"} awake.`}{" "}
+              {companyText(people, sharing)}
             </p>
             <div className={css.row}>
               <Button ref={resumeButton} className={css.main} onClick={resume}>
@@ -493,6 +573,15 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
               ))}
             </dl>
             <div className={css.options}>
+              <div role="group" aria-label="Company">
+                <strong>Company</strong>
+                <Button aria-pressed={sharing} onClick={() => share(true)}>
+                  With others
+                </Button>
+                <Button aria-pressed={!sharing} onClick={() => share(false)}>
+                  Alone
+                </Button>
+              </div>
               <div role="group" aria-label="Picture">
                 <strong>Picture</strong>
                 {(Object.keys(graphics) as Graphics[]).map((q) => (
@@ -518,7 +607,13 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                 ))}
               </div>
             </div>
+            {link && !link.copied && <p className={css.link}>{link.url}</p>}
             <div className={css.row}>
+              {sharing && (
+                <Button className={css.quiet} onClick={() => void copyInvitation()}>
+                  {link?.copied ? "Link copied. Send it to someone" : "Invite someone to this spot"}
+                </Button>
+              )}
               <Button
                 className={css.quiet}
                 onClick={() => {

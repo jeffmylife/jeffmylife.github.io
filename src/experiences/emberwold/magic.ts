@@ -43,7 +43,8 @@ export class Magic {
   onWake: (p: Place) => void = () => {};
   onRide: () => void = () => {};
   onArrive: () => void = () => {};
-  onGrow: (kind: "roots" | "flowers") => void = () => {};
+  // What grew, and where: a middle, or two ends.
+  onGrow: (kind: "roots" | "flowers", at: number[]) => void = () => {};
   onHome: () => void = () => {};
 
   constructor(
@@ -54,10 +55,13 @@ export class Magic {
     private readonly player: Player,
     private readonly build: (span: Span) => boolean,
     private readonly woken: () => number,
+    // How many others are standing close by.
+    private readonly friends: () => number,
   ) {}
 
   get reach() {
-    return 27 + 6 * Math.min(this.woken(), 13);
+    // Flames reach further together.
+    return 27 + 6 * Math.min(this.woken(), 13) + 6 * Math.min(this.friends(), 3);
   }
 
   // Where the flame would go, leaning a little towards anything asleep.
@@ -196,7 +200,7 @@ export class Magic {
     if (!h.water) {
       if (h.ny < 0.6 || this.ground.hollow(h.x, h.y + 0.5, h.z)) return;
       this.flora.bloom({ x: h.x, y: h.y, z: h.z, r: 4.6, born: time });
-      this.onGrow("flowers");
+      this.onGrow("flowers", [h.x, h.y, h.z]);
       return;
     }
     if (p.swimming || p.y < -0.5) return;
@@ -223,7 +227,7 @@ export class Magic {
       a: [p.x + ux * start, y0, p.z + uz * start],
       b: [p.x + ux * end, y1, p.z + uz * end],
     };
-    if (this.build(span)) this.onGrow("roots");
+    if (this.build(span)) this.onGrow("roots", [...span.a, ...span.b]);
   }
 
   update(dt: number, time: number, head: V, fires: FireShow) {

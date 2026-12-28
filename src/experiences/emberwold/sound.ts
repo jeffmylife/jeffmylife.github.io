@@ -318,6 +318,15 @@ class Instrument {
     ])
       this.tone(hz(50) * ratio, t + 2.4, 8 / (1 + 0.5 * ratio), 0.045 * power, { attack: 0.02 });
   }
+  // Every flame calls with three notes of its own.
+  hail(flame: number, near: number, pan = 0) {
+    const t = this.c.currentTime + 0.01,
+      root = [62, 64, 66, 69, 71, 74][flame % 6];
+    [root, root + 7, root + 12].forEach((n, i) => {
+      this.glass(n + 12, t + i * 0.16, 0.026 * near, pan);
+      this.tone(hz(n), t + i * 0.16, 1.7, 0.03 * near, { attack: 0.03, pan });
+    });
+  }
   sword() {
     const r = this.random();
     this.tone(340 + r * 40, 0, 0.24, 0.02, { glide: 0.5, attack: 0.06, send: 0 });

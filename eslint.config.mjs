@@ -13,6 +13,9 @@ const eslintConfig = defineConfig([
     "dist/**",
     ".wrangler/**",
     "build/**",
+    "live/types.d.ts",
+    "live/.wrangler/**",
+    "convex/_generated/**",
     "next-env.d.ts",
   ]),
 ]);

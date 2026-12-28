@@ -5,6 +5,7 @@ import {
   Mesh,
   Vector3,
   type BufferGeometry,
+  type Color,
   type Scene,
 } from "three";
 import { ball, bronzeSurface, hoop, rod } from "./bronze";
@@ -22,6 +23,9 @@ export interface Fire {
   z: number;
   size: number;
   level: number;
+  // The light and the flame of somebody else's torch have their own colour.
+  tint?: Color;
+  dye?: number;
 }
 type Part = { mesh: Mesh | Group; move: (part: Mesh | Group, awake: number, time: number) => void };
 export interface Looks {

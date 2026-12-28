@@ -440,6 +440,12 @@
   background: var(--surface-raised);
   color: var(--ink);
 }
+.menu .link {
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
 .game .quiet {
   padding: 0.5rem 0;
   color: var(--muted);

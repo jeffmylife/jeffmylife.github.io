@@ -63,11 +63,12 @@ export class Roots {
   constructor(
     readonly span: Span,
     private readonly scene: Scene,
-    shared: Uniforms,
+    looks: Uniforms,
     land: Land,
     private readonly flora: Flora,
     grown: boolean,
     time: number,
+    readonly shared = false,
   ) {
     const { a, b } = span,
       flat = Math.hypot(b[0] - a[0], b[2] - a[2]),
@@ -181,7 +182,7 @@ export class Roots {
         y1: (p[1] + q[1]) / 2,
       });
     }
-    this.look = rootSurface(shared, this.grow);
+    this.look = rootSurface(looks, this.grow);
     this.mesh = new Mesh(m.geometry(), this.look.look);
     this.mesh.userData.caster = this.look.caster;
     this.mesh.layers.enable(1);

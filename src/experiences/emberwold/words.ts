@@ -1,4 +1,6 @@
 import type { Kind } from "./land";
+import type { Found } from "./traces";
+import { flames } from "./wire";
 
 // Lines cut into the stone, read one at a time as each place wakes.
 const story = [
@@ -58,6 +60,48 @@ export const lessons: Record<number, Lesson> = {
     touch: "Each place you wake lets it fly a little further.",
   },
 };
+// The first time two travellers meet.
+export const meeting: Lesson = {
+  title: "Somebody else is walking here",
+  mouse: "Press H and your flame calls to theirs. Side by side, flames fly further.",
+  touch: "Tap the flame button to call to them. Side by side, flames fly further.",
+};
+export const flameName = (flame: number) =>
+  `${flames[flame] === "amber" ? "an" : "a"} ${flames[flame]} flame`;
+const small = [
+  "",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+];
+const count = (n: number) => small[n] ?? n.toLocaleString("en");
+function ago(seconds: number) {
+  const nights = Math.round(seconds / 86400);
+  if (seconds < 3600) return "not an hour ago";
+  if (nights < 1) return "earlier today";
+  if (nights === 1) return "a night ago";
+  return `${count(nights)} nights ago`;
+}
+// What the stones remember of whoever came before.
+export function remembered(found: Found | undefined, mine: boolean) {
+  if (!found) return "";
+  const others = found.n - (mine ? 1 : 0),
+    when = ago(Date.now() / 1000 - found.first);
+  if (others < 1) return "";
+  if (!mine) return `Woken first by ${flameName(found.flame)}, ${when}.`;
+  return others === 1
+    ? "One other traveller has woken it."
+    : `${count(others)[0].toUpperCase()}${count(others).slice(1)} other travellers have woken it.`;
+}
 export const approach: Record<Kind, string> = {
   valley: "Something sleeps under the arches.",
   castle: "The hall is still waiting.",

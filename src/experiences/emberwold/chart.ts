@@ -1,5 +1,7 @@
 import { cell, type Kind, type Land, type Site } from "./land";
+import { tintOf, type Company } from "./company";
 import { chance, clamp, smooth } from "./noise";
+import type { Traveller } from "./wire";
 
 const chunk = 64; // map pixels in one painted square
 const metres = 4; // land covered by one map pixel
@@ -11,6 +13,7 @@ export interface ChartState {
   yaw: number;
   trail: number[];
   woken: Set<string>;
+  company: Company | null;
 }
 
 // The map in the menu. It is painted straight from the land, only where the
@@ -29,7 +32,8 @@ export class Chart {
   private zoom = 2.4; // screen pixels to one map pixel
   private cx: number;
   private cz: number;
-  private over: Site | null = null;
+  private over: Site | Traveller | null = null;
+  private readonly unwatch: (() => void) | undefined;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -37,6 +41,7 @@ export class Chart {
     private readonly state: ChartState,
     private readonly pick: (s: Site) => void,
     private readonly hover: (s: Site | null, known: boolean) => void,
+    private readonly meet: (who: Traveller, going: boolean) => void,
   ) {
     this.g = canvas.getContext("2d")!;
     this.cx = state.x;
@@ -63,6 +68,7 @@ export class Chart {
       this.ask();
     });
     this.size.observe(canvas);
+    this.unwatch = state.company?.watch(() => this.ask());
     this.listen();
   }
 
@@ -95,11 +101,13 @@ export class Chart {
       (e) => {
         const was = down.get(e.pointerId);
         if (!was) {
-          const s = this.find(...at(e), 26);
-          if (s !== this.over) {
-            this.over = s;
-            canvas.style.cursor = s && this.state.woken.has(s.key) ? "pointer" : "";
-            this.hover(s, !!s && this.known(s.x, s.z));
+          const who = this.someone(...at(e), 20),
+            s = who ? null : this.find(...at(e), 26);
+          if ((who ?? s) !== this.over) {
+            this.over = who ?? s;
+            canvas.style.cursor = who || (s && this.state.woken.has(s.key)) ? "pointer" : "";
+            if (who) this.meet(who, false);
+            else this.hover(s, !!s && this.known(s.x, s.z));
           }
           return;
         }
@@ -123,6 +131,8 @@ export class Chart {
         (e) => {
           down.delete(e.pointerId);
           if (name === "pointerup" && moved < 7) {
+            const who = this.someone(...at(e), 26);
+            if (who) return this.meet(who, true);
             const s = this.find(...at(e), 34);
             this.hover(s, !!s && this.known(s.x, s.z));
             if (s && this.state.woken.has(s.key)) this.pick(s);
@@ -170,9 +180,21 @@ export class Chart {
       if (Math.hypot(trail[i] - x, trail[i + 1] - z) < sight * 0.86) return true;
     return false;
   }
+  private someone(sx: number, sy: number, near: number) {
+    const [x, z] = this.under(sx, sy),
+      far = (p: Traveller) => Math.hypot(p.x - x, p.z - z);
+    let best: Traveller | null = null;
+    for (const p of this.state.company?.everyone ?? []) if (!best || far(p) < far(best)) best = p;
+    return best && far(best) < (near * metres) / this.zoom ? best : null;
+  }
+  private under(sx: number, sy: number) {
+    return [
+      this.cx + ((sx - this.w / 2) * metres) / this.zoom,
+      this.cz + ((sy - this.h / 2) * metres) / this.zoom,
+    ] as const;
+  }
   private find(sx: number, sy: number, near: number) {
-    const x = this.cx + ((sx - this.w / 2) * metres) / this.zoom,
-      z = this.cz + ((sy - this.h / 2) * metres) / this.zoom,
+    const [x, z] = this.under(sx, sy),
       r = (near * metres) / this.zoom;
     let best: Site | null = null,
       d = r;
@@ -328,6 +350,24 @@ export class Chart {
       g.fillStyle = lit ? "#c9f7e6" : "#f4ead8";
       g.fillText(site.name, x, y + 29);
     }
+    for (const o of s.company?.everyone ?? []) {
+      const x = ox + o.x * k,
+        y = oz + o.z * k,
+        colour = tintOf(o.flame);
+      if (x < -30 || y < -30 || x > w + 30 || y > h + 30) continue;
+      const halo = g.createRadialGradient(x, y, 0, x, y, 26);
+      halo.addColorStop(0, colour + "88");
+      halo.addColorStop(1, colour + "00");
+      g.fillStyle = halo;
+      g.fillRect(x - 26, y - 26, 52, 52);
+      g.beginPath();
+      g.arc(x, y, 4.6, 0, 7);
+      g.fillStyle = colour;
+      g.fill();
+      g.lineWidth = 1.6;
+      g.strokeStyle = "#fff8ea";
+      g.stroke();
+    }
     g.save();
     g.translate(px, pz);
     g.rotate(-s.yaw);
@@ -412,6 +452,7 @@ export class Chart {
     g.restore();
   }
   dispose() {
+    this.unwatch?.();
     this.events.abort();
     this.size.disconnect();
     cancelAnimationFrame(this.frame);

@@ -13,6 +13,7 @@ import {
   type Scene,
 } from "three";
 import { everywhere } from "./build";
+import { tints } from "./company";
 import { common } from "./glsl";
 import type { Uniforms } from "./surfaces";
 
@@ -47,7 +48,25 @@ float visible(float depth, float soft) {
 }
 `;
 
+// Give a flame the colour of the traveller who carries it, white at its heart.
+const dyeCode = /* glsl */ `
+vec3 dye(vec3 c, float who) {
+  if (who < .5) return c;
+  vec3 t;
+${Object.values(tints)
+  .map((hex, i) => {
+    const { r, g, b } = new Color(hex);
+    return `  if (int(who + .5) == ${i + 1}) t = vec3(${[r, g, b].map((v) => v.toFixed(3))});`;
+  })
+  .join("\n")}
+  float l = dot(c, vec3(.42, .45, .13));
+  t *= t;
+  vec3 own = mix(t * l * 2., l * (vec3(.45) + t * .7), smoothstep(1.8, 5.5, l));
+  return mix(c, own, .8);
+}
+`;
 const sparks = 900;
+const most = { flames: 64, glints: 150 };
 
 export class FireShow {
   readonly uniforms: Uniforms;
@@ -93,7 +112,7 @@ export class FireShow {
       const m = new ShaderMaterial({
         uniforms: this.uniforms,
         vertexShader: common + vertexShader,
-        fragmentShader: common + seen + flameCode + fragmentShader,
+        fragmentShader: common + seen + flameCode + dyeCode + fragmentShader,
         transparent: true,
         depthTest: false,
         depthWrite: false,
@@ -110,7 +129,7 @@ export class FireShow {
       over.add(mesh);
       return mesh;
     };
-    const f = quad(40, true);
+    const f = quad(most.flames, true);
     this.flamePlace = f.a;
     this.flameKind = f.b;
     this.flames = add(
@@ -132,7 +151,7 @@ varying vec2 vUv; varying float vD; varying vec4 vK;
 void main() {
   float body;
   vec3 c = burning(vUv, vK.x, vK.y, vK.z, body);
-  gl_FragColor = vec4(c * visible(vD, .25) * .8, 1.);
+  gl_FragColor = vec4(dye(c, vK.w) * visible(vD, .25) * .8, 1.);
 }`,
       ),
       2,
@@ -165,7 +184,7 @@ void main() {
       ),
       3,
     );
-    const g = quad(24, false);
+    const g = quad(most.glints, false);
     this.glintPlace = g.a;
     this.glintTint = g.b;
     this.glints = add(
@@ -325,7 +344,7 @@ void main() {
     time: number,
     ox: number,
     oz: number,
-    fires: { x: number; y: number; z: number; size: number; level: number; magic?: number }[],
+    fires: { x: number; y: number; z: number; size: number; level: number; magic?: number; dye?: number }[],
     glints: { x: number; y: number; z: number; size: number; colour: Color; level: number }[],
   ) {
     const { bits: b } = this,
@@ -368,20 +387,20 @@ void main() {
     finish(this.embers, n, this.emberPlace, this.emberTint);
     let m = 0;
     for (const f of fires) {
-      if (f.level < 0.02 || m >= 40) continue;
+      if (f.level < 0.02 || m >= most.flames) continue;
       this.flamePlace.setXYZW(m, f.x - ox, f.y, f.z - oz, f.size * (0.4 + 0.6 * f.level));
       this.flameKind.setXYZW(
         m++,
         (((f.x * 0.37 + f.z * 0.61 + f.size) % 1) + 1) % 1,
         f.magic ?? 0,
         Math.min(1, 0.35 + f.level * 0.65),
-        0,
+        f.dye ?? 0,
       );
     }
     finish(this.flames, m, this.flamePlace, this.flameKind);
     m = 0;
     for (const g of glints) {
-      if (g.level < 0.01 || m >= 24) continue;
+      if (g.level < 0.01 || m >= most.glints) continue;
       this.glintPlace.setXYZW(m, g.x - ox, g.y, g.z - oz, g.size);
       this.glintTint.setXYZW(m++, g.colour.r, g.colour.g, g.colour.b, g.level);
     }

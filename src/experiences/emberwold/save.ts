@@ -1,4 +1,5 @@
 import type { Span } from "./roots";
+import { clean } from "./wire";
 
 export interface Saved {
   x: number;
@@ -14,8 +15,6 @@ export interface Saved {
   played: number;
 }
 const prefix = "emberwold:";
-const tidy = (name: string) => name.trim().replace(/\s+/g, " ").slice(0, 24);
-export const clean = (name: string) => tidy(name) || "Hollowmere";
 
 export function restore(name: string): Saved | null {
   try {
@@ -48,6 +47,29 @@ export function lastWorld() {
   } catch {
     return clean("");
   }
+}
+// An invitation: a land, a place in it, and which copy of it a friend is in.
+export interface Invitation {
+  land: string;
+  copy: number;
+  x: number;
+  z: number;
+}
+export function invited(): Invitation | null {
+  const q = new URLSearchParams(location.search),
+    land = q.get("world"),
+    [x, z] = (q.get("at") ?? "").split(",").map(Number),
+    copy = Number(q.get("with") ?? -1);
+  if (!land || !Number.isFinite(x) || !Number.isFinite(z) || Math.max(Math.abs(x), Math.abs(z)) > 1e6)
+    return null;
+  return { land: clean(land), copy: Number.isInteger(copy) ? copy : -1, x, z };
+}
+export function invite({ land, copy, x, z }: Invitation) {
+  const url = new URL("/play/emberwold", location.origin);
+  url.searchParams.set("world", land);
+  url.searchParams.set("at", `${Math.round(x)},${Math.round(z)}`);
+  if (copy > 0) url.searchParams.set("with", String(copy));
+  return url.href;
 }
 const before = [
   "Hollow",

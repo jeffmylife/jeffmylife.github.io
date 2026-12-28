@@ -1,0 +1,27 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // Emberwold's live world. It is a separate Worker so that the site itself
+  // stays plain files, which are free however many people visit.
+  "name": "emberwold",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "jeffreylemoine.com/emberwold/live*", "zone_name": "jeffreylemoine.com" },
+    { "pattern": "www.jeffreylemoine.com/emberwold/live*", "zone_name": "jeffreylemoine.com" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "REGIONS", "class_name": "Region" },
+      { "name": "SCRIBES", "class_name": "Scribe" }
+    ]
+  },
+  "exports": {
+    "Room": { "type": "durable-object", "storage": "sqlite" },
+    "Region": { "type": "durable-object", "storage": "sqlite" },
+    "Scribe": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "ratelimits": [{ "name": "DOOR", "namespace_id": "4401", "simple": { "limit": 20, "period": 60 } }],
+  "observability": { "enabled": true, "head_sampling_rate": 0.05 }
+}

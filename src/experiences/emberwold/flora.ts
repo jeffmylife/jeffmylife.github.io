@@ -124,6 +124,8 @@ export interface Bloom {
   z: number;
   r: number;
   born: number;
+  // Grown by somebody else, so it is not part of this player's own walk.
+  shared?: boolean;
 }
 
 const lowKinds = ["grass", "fern", "flowers", "bluebells", "sprig"] as const;

@@ -3,6 +3,7 @@ import { FrameQueue, Resolution, type Graphics } from "../vespers/display";
 import { Arms } from "./arms";
 import { loadArtwork, type Artwork } from "./artwork";
 import { Chart } from "./chart";
+import { alone, Company, tintOf, type Other, type Stance } from "./company";
 import { Controls, type Hand } from "./controls";
 import { Creatures } from "./creatures";
 import { FireShow } from "./fire";
@@ -17,12 +18,15 @@ import { clamp, ease, mix, smooth } from "./noise";
 import { Places, type Fire, type Looks, type Place } from "./places";
 import { Player, type Step } from "./player";
 import { Roots, type Span } from "./roots";
-import { clean, forget, keep, restore, type Saved } from "./save";
+import { forget, invite, keep, restore, type Invitation, type Saved } from "./save";
 import { Sound } from "./sound";
 import { caveSurface, groundSurface, leafSurface, stoneSurface, type Surface } from "./surfaces";
 import { Terrain } from "./terrain";
 import { View } from "./view";
-import { lessons, reading, type Lesson } from "./words";
+import { middle, sameBloom, type Traces } from "./traces";
+import { torchOf, Travellers } from "./travellers";
+import { bits, clean, type Traveller } from "./wire";
+import { lessons, meeting, reading, remembered, type Lesson } from "./words";
 
 export type { Graphics } from "../vespers/display";
 export interface Callbacks {
@@ -34,6 +38,9 @@ export interface Callbacks {
   // A name and, sometimes, a line of verse below it.
   arrive(title: string, line: string): void;
   woke(count: number, line: string, lesson: Lesson | null): void;
+  // How many are in this land, the player among them. None when out of reach.
+  people(count: number): void;
+  say(line: string, lesson: Lesson | null): void;
   state(s: { stage: "held" | "out"; near: boolean; hour: number }): void;
   error(message: unknown): void;
 }
@@ -59,6 +66,8 @@ class World {
   readonly fresh: boolean;
   time: number;
   played: number;
+  // Others standing close enough to lend their flame.
+  friends = 0;
   ox = 0;
   oz = 0;
   private readonly soil: Surface;
@@ -110,6 +119,7 @@ class World {
       this.player,
       (span) => this.bridge(span, false),
       () => this.woken.size,
+      () => this.friends,
     );
     const b = this.land.beginning();
     this.player.x = saved?.x ?? b.x;
@@ -127,7 +137,27 @@ class World {
     if (p.garden.length) this.flora.extras.set(site.key, p.garden);
     this.flora.replant(site.x, site.z, site.pad + 12);
   }
-  bridge(span: Span, grown: boolean) {
+  // Flowers and roots that others have grown here.
+  plant(p: number[], born: number) {
+    const { blooms } = this.flora;
+    if (blooms.some((b) => sameBloom([b.x, b.y, b.z], p))) return;
+    if (blooms.length > 390) {
+      const far = blooms.filter((b) => b.shared).sort((a, b) => this.away(b.x, b.z) - this.away(a.x, a.z))[0];
+      if (far) blooms.splice(blooms.indexOf(far), 1);
+    }
+    this.flora.bloom({ x: p[0], y: p[1], z: p[2], r: 4.6, born, shared: true });
+  }
+  span(p: number[], grown: boolean) {
+    return this.bridge({ a: [p[0], p[1], p[2]], b: [p[3], p[4], p[5]] }, grown, true);
+  }
+  remember(t: Traces) {
+    for (const p of t.roots) this.span(p, true);
+    for (const p of t.blooms) this.plant(p, 0);
+  }
+  private away(x: number, z: number) {
+    return Math.hypot(x - this.player.x, z - this.player.z);
+  }
+  bridge(span: Span, grown: boolean, shared = false) {
     // One way across is enough.
     if (
       this.roots.some(
@@ -137,13 +167,28 @@ class World {
       )
     )
       return false;
-    const r = new Roots(span, this.view.scene, this.view.shared, this.land, this.flora, grown, this.clock());
+    const r = new Roots(
+      span,
+      this.view.scene,
+      this.view.shared,
+      this.land,
+      this.flora,
+      grown,
+      this.clock(),
+      shared,
+    );
     r.shift(this.ox, this.oz);
     this.roots.push(r);
     this.ground.bridges.push(...r.boxes);
     if (this.roots.length > 60) {
-      const old = this.roots.shift()!;
-      this.ground.bridges.splice(0, old.boxes.length);
+      // Let go of whichever bridge is furthest away, a stranger's before one's own.
+      const far = (o: Roots) => {
+        const { a, b } = o.span;
+        return this.away(...middle([...a, ...b])) + (o.shared ? 1e7 : 0);
+      };
+      const old = this.roots.reduce((a, b) => (far(b) > far(a) ? b : a));
+      this.roots.splice(this.roots.indexOf(old), 1);
+      this.ground.bridges.splice(this.ground.bridges.indexOf(old.boxes[0]), old.boxes.length);
       old.dispose();
     }
     return true;
@@ -177,8 +222,11 @@ class World {
       yaw: round(p.yaw),
       time: this.time,
       woken: [...this.woken],
-      blooms: this.flora.blooms.slice(-140).map((b) => [b.x, b.y, b.z, b.r].map(round)),
-      roots: this.roots.map((r) => r.span),
+      blooms: this.flora.blooms
+        .filter((b) => !b.shared)
+        .slice(-140)
+        .map((b) => [b.x, b.y, b.z, b.r].map(round)),
+      roots: this.roots.filter((r) => !r.shared).map((r) => r.span),
       trail: this.trail.slice(-3000),
       played: Math.round(this.played),
     };
@@ -225,6 +273,10 @@ export class Game {
   private readonly controls;
   private readonly sound = new Sound();
   private readonly fires;
+  private readonly travellers;
+  private company: Company | null = null;
+  private met = false;
+  private called = -9;
   private readonly arms;
   private readonly jobs = new Jobs();
   private readonly frames;
@@ -267,6 +319,7 @@ export class Game {
     private readonly on: Callbacks,
   ) {
     this.fires = new FireShow(view.over, view.shared);
+    this.travellers = new Travellers(view.scene, view.shared);
     this.arms = new Arms(view.over, view.shared, art.torch, art.sword);
     this.frames = new FrameQueue(view.renderer.getContext() as WebGL2RenderingContext);
     this.raise(name);
@@ -280,6 +333,7 @@ export class Game {
       flame: (x, y) => this.flame(x, y),
       recall: () => this.world.magic.recall(),
       sword: () => this.sword(),
+      hail: () => this.hail(),
       pause: () => this.open("menu"),
       map: () => this.open("map"),
       sound: on.sound,
@@ -316,6 +370,7 @@ export class Game {
   }
 
   private raise(name: string) {
+    this.part();
     this.world?.dispose();
     const w = (this.world = new World(name, this.view, this.jobs, this.light, () => this.age));
     const { magic: m, player, creatures } = w;
@@ -326,8 +381,14 @@ export class Game {
     m.onHome = () => this.sound.now?.home();
     m.onLand = (x, z) => creatures.startle(x, z);
     m.onRide = () => this.sound.now?.ride();
-    m.onGrow = (kind) => this.sound.now?.grow(kind === "roots");
-    m.onWake = (p) => this.wake(p);
+    m.onGrow = (kind, at) => {
+      this.sound.now?.grow(kind === "roots");
+      this.company?.grow(kind === "roots" ? "root" : "bloom", at);
+    };
+    m.onWake = (p) => {
+      this.company?.wake(p.site.key);
+      this.wake(p);
+    };
     player.onStep = (kind, weight) => {
       const s = this.sound.now;
       if (!s) return;
@@ -338,6 +399,107 @@ export class Game {
     creatures.onCall = (kind) => kind === "stag" && this.sound.now?.stag();
     this.place = "";
     this.bright = 0;
+  }
+
+  // ---- other people
+
+  // Let others in, and be seen by them.
+  join(invitation: Invitation | null = null) {
+    this.part();
+    if (alone()) return;
+    const w = this.world;
+    this.company = new Company(w.name, invitation?.copy ?? -1, () => this.stance(), {
+      people: (n) => this.on.people(n),
+      hail: (o) => this.hailed(o),
+      traces: (t) => w.remember(t),
+      bloom: (p) => w.plant(p, this.age),
+      root: (p) => {
+        if (w.span(p, false)) this.sound.now?.grow(true);
+      },
+      wake: (key, flame) => this.witness(key, flame),
+    });
+  }
+  private part() {
+    this.company?.dispose();
+    this.company = null;
+    this.on.people(0);
+  }
+  get sharing() {
+    return !alone();
+  }
+  share(on: boolean) {
+    alone(!on);
+    if (on) this.join();
+    else this.part();
+  }
+  private stance(): Stance {
+    const { player: p, magic, time } = this.world,
+      out = magic.stage !== "held",
+      [fx, fy, fz] = out ? [magic.x, magic.y, magic.z] : torchOf(p, p.swimming);
+    return {
+      x: p.x,
+      y: Math.max(p.y, p.swimming ? -1.2 : -1e9),
+      z: p.z,
+      yaw: p.yaw,
+      fx,
+      fy,
+      fz,
+      hour: time % 24,
+      state:
+        (out ? bits.out : 0) |
+        (p.swimming ? bits.swim : 0) |
+        (this.arms.striking ? bits.strike : 0) |
+        (this.hurry > 0.02 ? bits.hurry : 0),
+    };
+  }
+  // Somebody else has woken a place. Stand close enough and it wakes for you too.
+  private witness(key: string, flame: number) {
+    const w = this.world,
+      p = w.places.list.get(key);
+    if (!p?.ready || p.awake) return;
+    if (Math.hypot(p.site.x - w.player.x, p.site.z - w.player.z) > Math.max(90, p.site.pad + 60)) return;
+    p.wake();
+    this.fires.burst(p.heart.x, p.heart.y, p.heart.z, 90, 3.4, new Color(tintOf(flame)));
+    this.wake(p);
+  }
+  hail() {
+    if (this.age - this.called < 1.2) return;
+    this.called = this.age;
+    this.arms.throwing();
+    const [x, y, z] = this.head;
+    this.flare(x, y, z, warm);
+    this.sound.now?.hail(this.company?.flame ?? 0, 1);
+    this.company?.hail();
+  }
+  private hailed(o: Other) {
+    const { player: p } = this.world,
+      [x, y, z] = torchOf(o),
+      d = Math.hypot(x - p.x, z - p.z),
+      side = ((x - p.x) * Math.cos(p.yaw) - (z - p.z) * Math.sin(p.yaw)) / Math.max(d, 1);
+    this.flare(x, y, z, new Color(tintOf(o.flame)));
+    this.sound.now?.hail(o.flame, 0.25 + 0.75 * smooth(500, 10, d), side * 0.8);
+  }
+  // A call is a handful of light thrown straight up, to be seen over the trees.
+  private flare(x: number, y: number, z: number, colour: Color) {
+    this.fires.burst(x, y, z, 24, 1.6, colour, 6);
+    for (let i = 0; i < 46; i++)
+      this.fires.spark(
+        x,
+        y + i * 0.05,
+        z,
+        (Math.random() - 0.5) * 1.6,
+        7 + Math.random() * 26,
+        (Math.random() - 0.5) * 1.6,
+        1.4 + Math.random() * 1.7,
+        0.05 + Math.random() * 0.05,
+        colour,
+        7,
+        0.4,
+      );
+  }
+  invitation() {
+    const { name, player: p } = this.world;
+    return invite({ land: name, copy: this.company?.copy ?? -1, x: p.x, z: p.z });
   }
   // Make the ground you will stand on before showing it.
   async prepare(cancel?: AbortSignal) {
@@ -468,6 +630,24 @@ export class Game {
     this.raise(name);
     await this.prepare();
     this.veil = 1;
+    this.join();
+  }
+  // Arrive beside somebody, wherever in the land they are.
+  async land(x: number, z: number) {
+    const { player, magic, ground, land } = this.world;
+    this.veil = 1;
+    magic.reset();
+    const a = Math.random() * Math.PI * 2,
+      px = x + Math.sin(a) * 5,
+      pz = z + Math.cos(a) * 5,
+      y = Math.max(land.height(px, pz), -1.2);
+    player.put(px, pz, y);
+    player.yaw = a;
+    player.pitch = 0;
+    this.world.centre();
+    await this.prepare();
+    player.put(px, pz, ground.floor(px, pz, y + 1));
+    this.veil = 1;
   }
   // Step out of the map beside a place that is awake.
   async visit(site: Site) {
@@ -497,9 +677,15 @@ export class Game {
     player.put(best[0], best[2], ground.floor(best[0], best[2], best[1] + 3));
     this.veil = 1;
   }
-  chart(canvas: HTMLCanvasElement, pick: (s: Site) => void, hover: (s: Site | null, known: boolean) => void) {
+  chart(
+    canvas: HTMLCanvasElement,
+    pick: (s: Site) => void,
+    hover: (s: Site | null, known: boolean) => void,
+    meet: (who: Traveller, going: boolean) => void,
+  ) {
     const { land, player, trail, woken } = this.world;
-    return new Chart(canvas, land, { x: player.x, z: player.z, yaw: player.yaw, trail, woken }, pick, hover);
+    const state = { x: player.x, z: player.z, yaw: player.yaw, trail, woken, company: this.company };
+    return new Chart(canvas, land, state, pick, hover, meet);
   }
   get summary() {
     const { trail, woken, name } = this.world;
@@ -555,7 +741,11 @@ export class Game {
     const wish = this.controls.read(dt);
     const hours = wish.hours && w.woken.size >= 3;
     this.hurry = ease(this.hurry, hours ? 1 : 0, hours ? 2.2 : 4, dt);
-    w.time += dt * hoursPerSecond * (1 + 480 * this.hurry * this.hurry);
+    // The sky is shared: it turns as fast as the share of people asking it to.
+    const share =
+      this.company && this.company.people > 1 ? Math.max(1, this.company.hurriers) / this.company.people : 1;
+    w.time += dt * hoursPerSecond * (1 + 480 * share * this.hurry * this.hurry);
+    if (this.company && this.hurry < 0.02) w.time = this.company.turn(w.time, dt);
     w.played += dt;
     if (!magic.ride) p.update(dt, wish);
     // Nobody should ever fall out of the world.
@@ -568,6 +758,7 @@ export class Game {
     for (const r of w.roots) r.update(dt);
     if (this.swinging > 0 && (this.swinging -= dt) <= 0) this.struck();
 
+    this.keepCompany();
     // Close beside a sleeping heart, the flame goes by itself.
     let near = false;
     for (const q of w.places.list.values()) {
@@ -585,7 +776,12 @@ export class Game {
       ring = site.kind === "cave" ? 92 : site.pad + 26;
     if (d < ring && this.place !== site.key) {
       this.place = site.key;
-      this.on.arrive(site.name, w.woken.has(site.key) ? "" : kinds[site.kind].label);
+      const mine = w.woken.has(site.key),
+        before = remembered(this.company?.places.get(site.key), mine);
+      this.on.arrive(
+        site.name,
+        [mine ? "" : `${kinds[site.kind].label}${before && "."}`, before].join(" ").trim(),
+      );
     } else if (d > ring + 60 && this.place === site.key) this.place = "";
 
     creatures.update(
@@ -631,6 +827,23 @@ export class Game {
       });
     }
     if (this.age - this.saved > 12) this.keep();
+  }
+
+  private keepCompany() {
+    const w = this.world,
+      { player: p } = w;
+    let near = Infinity;
+    w.friends = 0;
+    for (const o of this.company?.others.values() ?? []) {
+      const d = Math.hypot(o.x - p.x, o.y - p.y, o.z - p.z);
+      if (d < 25) w.friends++;
+      near = Math.min(near, d);
+    }
+    // On a first walk, the lessons about walking come first.
+    if (near < 140 && !this.met && (!w.fresh || w.played > 32)) {
+      this.met = true;
+      this.on.say("", meeting);
+    }
   }
 
   private paint(dt: number) {
@@ -726,6 +939,9 @@ export class Game {
         colour: cool,
         level: clamp(magic.strength / 15) * 0.95,
       });
+    this.company?.update(dt);
+    const eye = { x: this.eye[0], y: this.eye[1], z: this.eye[2] };
+    this.travellers.update(dt, age, this.company, eye, hours.night, ox, oz, this.fires, fires, glints);
     fires.sort((a, b) => a.d - b.d);
     for (let i = 0; i < 6; i++) {
       const f = fires[i],
@@ -739,7 +955,9 @@ export class Game {
         asleep = f.level < 0,
         power = Math.abs(f.level);
       at.set(f.x - ox, f.y + f.size * 0.4, f.z - oz, asleep ? 8 : 18 + f.size * 14);
-      col.setRGB(1, 0.5, 0.18).multiplyScalar(power * f.size * (asleep ? 13 : 21) * flick);
+      if (f.tint) col.copy(f.tint);
+      else col.setRGB(1, 0.5, 0.18);
+      col.multiplyScalar(power * f.size * (asleep ? 13 : 21) * flick);
     }
     if (dt && Math.random() < dt * 14)
       for (const f of fires.slice(0, 3))
@@ -758,7 +976,7 @@ export class Game {
           );
     this.fires.uniforms.tDepth.value = view.depth;
     this.fires.uniforms.uPixels.value.copy(view.pixels);
-    this.fires.trail(magic.trail, { x: this.eye[0], y: this.eye[1], z: this.eye[2] }, ox, oz, 0.26);
+    this.fires.trail(magic.trail, eye, ox, oz, 0.26);
     this.fires.update(dt, age, ox, oz, fires, glints);
 
     // Light the arms with whatever reaches the player.
@@ -833,7 +1051,9 @@ export class Game {
     this.controls.dispose();
     this.sound.dispose();
     this.frames.clear();
+    this.company?.dispose();
     this.world.dispose();
+    this.travellers.dispose();
     this.fires.dispose();
     this.arms.dispose();
     this.view.dispose();
