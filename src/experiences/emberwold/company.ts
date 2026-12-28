@@ -8,12 +8,16 @@ import {
   hoursBetween,
   packFrameV2,
   predictKnotV2,
+  readHeaderV2,
   sinceV2,
   tileOfV2,
+  unpackFieldFrameV2,
   unpackFrameV2,
   view,
   wireV2,
   type Down,
+  type EchoTrail,
+  type EmberFieldFrame,
   type FlameEvent,
   type Knot,
   type SkyEvent,
@@ -56,6 +60,8 @@ export interface Other extends Traveller {
   lit: number;
   speed: number;
   leaving: boolean;
+  version: number;
+  echo?: boolean;
   flight: Flight | null;
   // Set for one frame when they have ridden their flame somewhere else.
   from: [number, number, number] | null;
@@ -73,10 +79,64 @@ export interface Meeting {
   traces(traces: Traces): void;
   bloom(p: number[]): void;
   root(p: number[]): void;
+  field?(field: EmberFieldFrame): void;
 }
 
 const prefix = "emberwold:";
+const echoSlotBase = 960;
+const echoSlotCap = 60;
 const shortAngle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+// Lightweight IndexedDB cache for region traces so returning visits show
+// nearby blooms, roots and discoveries immediately.
+let regionDb: Promise<IDBDatabase | null> | null = null;
+function openRegionDb(): Promise<IDBDatabase | null> {
+  if (regionDb) return regionDb;
+  if (typeof indexedDB === "undefined") return (regionDb = Promise.resolve(null));
+  regionDb = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open("emberwold-regions-v1", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("regions")) req.result.createObjectStore("regions");
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return regionDb;
+}
+async function cachedRegion(key: string): Promise<Traces | null> {
+  const db = await openRegionDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("regions", "readonly");
+      const req = tx.objectStore("regions").get(key);
+      req.onsuccess = () => resolve((req.result as Traces) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+async function cacheRegion(key: string, traces: Traces) {
+  const db = await openRegionDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction("regions", "readwrite");
+    tx.objectStore("regions").put(traces, key);
+  } catch {}
+}
+
+interface ActiveEcho {
+  id: number;
+  trail: EchoTrail;
+  startedAt: number;
+  cursor: number;
+  nextAt: number;
+}
 
 function myFlame() {
   let flame = NaN;
@@ -110,8 +170,10 @@ export class Company {
   readonly flame = myFlame();
   everyone: Traveller[] = [];
   people = 0;
+  landPeople = 0;
   hurriers = 0;
   copy = -1;
+  emberField: EmberFieldFrame | null = null;
   private slot = -1;
   private socket: WebSocket | null = null;
   private tries = 0;
@@ -123,6 +185,8 @@ export class Company {
   private skyState: SkyEvent | null = null;
   private readonly flameBySlot = new Map<number, number>();
   private readonly pendingHails: { slot: number; when: number }[] = [];
+  private readonly echoes = new Map<number, ActiveEcho>();
+  private nextEchoSlot = 0;
   private sentKnot: Knot | null = null;
   private sentAt = 0;
   private lastSampleAt = 0;
@@ -203,6 +267,8 @@ export class Company {
     this.asked.clear();
     this.flameBySlot.clear();
     this.pendingHails.length = 0;
+    this.echoes.clear();
+    this.emberField = null;
     this.everyone = [];
     for (const o of this.others.values()) o.leaving = true;
     this.count(0);
@@ -285,7 +351,47 @@ export class Company {
     else if (m.t === "region") {
       for (const [key, found] of Object.entries(m.traces.places)) this.places.set(key, found);
       this.on.traces(m.traces);
+      void cacheRegion(`${this.landName.toLowerCase()}@${m.r}`, m.traces);
+      if (m.echoes?.length) for (const tr of m.echoes) this.spawnEcho(tr, now);
     }
+  }
+  private spawnEcho(trail: EchoTrail, now: number) {
+    if (!trail.knots.length || this.echoes.size >= 4) return;
+    // Do not spawn duplicates starting at the exact same spot.
+    const k0 = trail.knots[0].k;
+    for (const existing of this.echoes.values()) {
+      const e0 = existing.trail.knots[0].k;
+      if (Math.hypot(e0.x - k0.x, e0.z - k0.z) < 6) return;
+    }
+    const id = echoSlotBase + (this.nextEchoSlot++ % echoSlotCap);
+    const y = this.knotY(k0);
+    this.echoes.set(id, { id, trail, startedAt: now, cursor: 1, nextAt: now + (trail.knots[1]?.dt ?? 1500) });
+    this.others.set(id, {
+      id,
+      flame: trail.flame % flames.length,
+      state: k0.state,
+      x: k0.x,
+      y,
+      z: k0.z,
+      yaw: k0.yaw,
+      fx: k0.x,
+      fy: y + 1.5,
+      fz: k0.z,
+      knots: [{ knot: { ...k0, slot: id }, when: now }],
+      delay: 240,
+      lateness: 0,
+      jitter: 0,
+      ex: 0,
+      ey: 0,
+      ez: 0,
+      lit: 0,
+      speed: k0.speed,
+      leaving: false,
+      version: 1,
+      echo: true,
+      flight: null,
+      from: null,
+    });
   }
   private acceptFlight(m: FlameEvent, now: number) {
     const o = this.others.get(m.slot);
@@ -313,10 +419,22 @@ export class Company {
   }
 
   private frame(data: ArrayBuffer) {
-    const f = unpackFrameV2(new DataView(data));
-    if (!f) return;
+    const viewData = new DataView(data),
+      head = readHeaderV2(viewData);
+    if (!head) return;
     const now = performance.now();
-    this.syncClock(f.time, now);
+    this.syncClock(head.time, now);
+    if (head.kind === framesV2.field) {
+      const field = unpackFieldFrameV2(viewData);
+      if (field) {
+        this.emberField = field;
+        this.landPeople = Math.max(this.people, field.people);
+        this.on.field?.(field);
+      }
+      return;
+    }
+    const f = unpackFrameV2(viewData);
+    if (!f) return;
     this.count(f.people);
     if (f.kind === framesV2.far) {
       const list: Traveller[] = [];
@@ -371,6 +489,7 @@ export class Company {
             lit: 0,
             speed: k.speed,
             leaving: false,
+            version: 1,
             flight: null,
             from: null,
           });
@@ -386,6 +505,7 @@ export class Company {
         known.lateness = mix(known.lateness, lateness, 0.15);
         known.delay = mix(known.delay, clamp(known.lateness + known.jitter * 2 + 70, 150, 900), 0.15);
         known.knots.push({ knot: k, when });
+        known.version++;
         if (known.knots.length > 8) known.knots.shift();
         const after = this.sample(known, at);
         // Absorb any jump from the new knot into a residual error that fades out in ~150 ms.
@@ -429,7 +549,7 @@ export class Company {
     let best = Infinity;
     if (s)
       for (const o of this.others.values())
-        if (!o.leaving) best = Math.min(best, Math.hypot(o.x - s.x, o.z - s.z));
+        if (!o.leaving && !o.echo) best = Math.min(best, Math.hypot(o.x - s.x, o.z - s.z));
     return best;
   }
 
@@ -515,6 +635,13 @@ export class Company {
         if (now - (this.asked.get(r) ?? -1e9) < 6 * 60_000) continue;
         this.looked = now;
         this.asked.set(r, now);
+        // Immediately hydrate from IndexedDB if cached while server refresh is in flight.
+        void cachedRegion(`${this.landName.toLowerCase()}@${r}`).then((cached) => {
+          if (!cached || this.over) return;
+          for (const [key, found] of Object.entries(cached.places))
+            if (!this.places.has(key)) this.places.set(key, found);
+          this.on.traces(cached);
+        });
         this.say({ t: "look", r });
         return;
       }
@@ -540,6 +667,11 @@ export class Company {
 
   // ---- every frame
 
+  // Continuous shared room time in seconds (for synchronized shrine pulse).
+  get sharedTime(): number | null {
+    if (!this.clockReady || this.people < 2) return null;
+    return this.localToServer(performance.now()) / 1000;
+  }
   // The hour everybody here shares, or null when there is no one to share it.
   get sky() {
     if (this.people < 2 || !this.skyState || !this.clockReady) return null;
@@ -647,9 +779,36 @@ export class Company {
       s = this.stance(),
       fade = dt > 0 ? Math.exp(-dt / 0.15) : 1;
 
+    // Advance asynchronous Echo replays; gently fade them out when live company is nearby.
+    const liveNear = this.nearest < 80;
+    for (const [id, echo] of this.echoes) {
+      const o = this.others.get(id);
+      if (!o) {
+        this.echoes.delete(id);
+        continue;
+      }
+      if (liveNear) {
+        o.leaving = true;
+        this.echoes.delete(id);
+        continue;
+      }
+      while (echo.cursor < echo.trail.knots.length && now >= echo.nextAt) {
+        const entry = echo.trail.knots[echo.cursor++];
+        o.knots.push({ knot: { ...entry.k, slot: id }, when: echo.nextAt });
+        o.version++;
+        if (o.knots.length > 8) o.knots.shift();
+        const next = echo.trail.knots[echo.cursor];
+        echo.nextAt += next ? Math.max(250, next.dt) : 3000;
+      }
+      if (echo.cursor >= echo.trail.knots.length && now >= echo.nextAt) {
+        o.leaving = true;
+        this.echoes.delete(id);
+      }
+    }
+
     for (const [id, o] of this.others) {
       const last = o.knots[o.knots.length - 1];
-      if (now - last.when > 28_000 || Math.hypot(last.knot.x - s.x, last.knot.z - s.z) > view + 250)
+      if (!o.echo && (now - last.when > 28_000 || Math.hypot(last.knot.x - s.x, last.knot.z - s.z) > view + 250))
         o.leaving = true;
       o.lit = ease(o.lit, o.leaving ? 0 : 1, o.leaving ? 3 : 2, dt);
       if (o.leaving && o.lit < 0.02) {

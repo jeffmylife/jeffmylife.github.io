@@ -1,0 +1,54 @@
+namespace emberwold_core
+
+test "ember_level is monotonic and covers 0 to 16000+" {
+    assert ember_level(0) == 0
+    assert ember_level(1) == 1
+    assert ember_level(2) == 2
+    assert ember_level(3) == 3 && ember_level(4) == 3
+    assert ember_level(5) == 4 && ember_level(8) == 4
+    assert ember_level(100) == 8
+    assert ember_level(1000) == 11
+    assert ember_level(10000) == 15
+    let prev: u8 = 0
+    for c in 0..10000u32 {
+        let lvl = ember_level(c)
+        assert lvl >= prev && lvl <= 15
+        prev = lvl
+    }
+}
+
+test "sparse ember field round-trips any occupancy pattern" {
+    verify.property(seed: 912, trials: 500) { mut t =>
+        let grid = Vec.filled<u8>(FIELD_CELLS, 0)
+        let lit = t.pick(80)
+        for _ in 0..lit {
+            let idx = t.pick(FIELD_CELLS)
+            let count = t.draw<u32>() % 12000 + 1
+            let flame = t.pick(7).to_u8()
+            grid[idx] = pack_cell(count, flame)
+        }
+        let buf = Vec.filled<u8>(FIELD_CELLS * FIELD_ENTRY_BYTES, 0)
+        let written = pack_field(mut buf.items.slice_mut(0, buf.len()), grid.view_of())
+        let back = Vec.filled<u8>(FIELD_CELLS, 99)
+        let ok = unpack_field(buf.view_of()[0..written], mut back.items.slice_mut(0, FIELD_CELLS))
+        if ok != 1 { return false }
+        for i in 0..FIELD_CELLS { if grid[i] != back[i] { return false } }
+        true
+    }
+}
+
+test "malformed ember fields are refused" {
+    let out = Vec.filled<u8>(FIELD_CELLS, 0)
+    let bad_len: Vec<u8> = [0, 0]
+    assert unpack_field(bad_len.view_of(), mut out.items.slice_mut(0, FIELD_CELLS)) == 0
+    // Index 1024 (0x0400) is out of bounds.
+    let bad_idx: Vec<u8> = [0, 4, 1]
+    assert unpack_field(bad_idx.view_of(), mut out.items.slice_mut(0, FIELD_CELLS)) == 0
+}
+
+test "fnv1a matches standard test vectors" {
+    let empty: Vec<u8> = []
+    assert fnv1a(empty.view_of()) == 2166136261
+    let hi: Vec<u8> = [104, 105] // "hi"
+    assert fnv1a(hi.view_of()) == 1748694682
+}

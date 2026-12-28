@@ -10,6 +10,7 @@ const source = "../../src/experiences/emberwold/";
 const { Land } = await tsImport(source + "land.ts", here);
 const { dice } = await tsImport(source + "noise.ts", here);
 const wire = await tsImport(source + "wire.ts", here);
+const snapshot = await tsImport(source + "snapshot.ts", here);
 
 const code = new WebAssembly.Module(readFileSync(new URL("../../public/wasm/emberwold-core.wasm", here)));
 const core = new WebAssembly.Instance(code).exports;
@@ -234,4 +235,60 @@ test("a whole frame comes back, and a damaged one is refused", () => {
     assert.equal(wire.unpackFrameV2(new DataView(d.buffer, 0, cut)), null);
   assert.equal(wire.unpackFrameV2(new DataView(new ArrayBuffer(32))), null, "a v1 frame is not v2");
   assert.equal(wire.sinceV2(0xfffffff0, 0x10), 0x20);
+});
+
+test("ember field codec and fnv1a snapshot checksum match Blood byte-for-byte", () => {
+  const random = dice(314);
+  for (const c of [0, 1, 2, 3, 4, 5, 8, 9, 64, 100, 512, 1000, 4096, 8192, 10000, 99999]) {
+    for (let flame = 0; flame < 7; flame++) {
+      assert.equal(core.pack_cell(c, flame), wire.packEmberCellV2(c, flame));
+    }
+  }
+  const cells = new Uint8Array(1024);
+  for (let n = 0; n < 90; n++) {
+    const idx = Math.floor(random() * 1024);
+    cells[idx] = wire.packEmberCellV2(Math.floor(random() * 12000) + 1, Math.floor(random() * 7));
+  }
+  const inPtr = room(1024),
+    outPtr = room(1024 * 3),
+    backPtr = room(1024);
+  new Uint8Array(core.memory.buffer, inPtr, 1024).set(cells);
+  const written = core.pack_field(outPtr, 1024 * 3, inPtr, 1024);
+  assert.ok(written > 0 && written % 3 === 0);
+  assert.equal(core.unpack_field(outPtr, written, backPtr, 1024), 1);
+  assert.deepEqual(new Uint8Array(core.memory.buffer.slice(backPtr, backPtr + 1024)), cells);
+
+  const frame = wire.packFieldFrameV2({ people: 10000, time: 123456, originX: -16, originZ: 8, cells });
+  assert.equal(frame.byteLength, 18 + written);
+  assert.deepEqual(
+    Buffer.from(frame.buffer, 18, written),
+    Buffer.from(core.memory.buffer.slice(outPtr, outPtr + written)),
+  );
+  const decoded = wire.unpackFieldFrameV2(frame);
+  assert.ok(decoded);
+  assert.equal(decoded.people, 10000);
+  assert.deepEqual(decoded.cells, cells);
+  core.blood_free(inPtr, 1024);
+  core.blood_free(outPtr, 1024 * 3);
+  core.blood_free(backPtr, 1024);
+
+  // Snapshot binary encode/decode + Blood fnv1a checksum parity.
+  const snap = {
+    revision: 42,
+    traces: {
+      places: { "1,-2": { n: 7, first: 1700000000, flame: 3 }, "0,0": { n: 1, first: 1700000100, flame: 0 } },
+      blooms: [[12.25, 34.5, -56.75, 1700000200]],
+      roots: [[1, 2, 3, 10, 2, 15, 1700000300]],
+    },
+  };
+  const encoded = snapshot.encodeSnapshot(snap);
+  const payloadPtr = room(encoded.byteLength);
+  new Uint8Array(core.memory.buffer, payloadPtr, encoded.byteLength).set(encoded);
+  const bloodHash = core.fnv1a(payloadPtr + 18, encoded.byteLength - 18) >>> 0;
+  assert.equal(bloodHash, snapshot.fnv1a(encoded.subarray(18)));
+  core.blood_free(payloadPtr, encoded.byteLength);
+  assert.deepEqual(snapshot.decodeSnapshot(encoded), snap);
+  // Corrupting any byte fails checksum verification.
+  encoded[encoded.byteLength - 1] ^= 1;
+  assert.equal(snapshot.decodeSnapshot(encoded), null);
 });

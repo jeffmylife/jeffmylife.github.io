@@ -3,5 +3,17 @@ Package {
     version: "0.1.0"
     caps: []
     test_deps: [Dep { name: "verify", source: .Blood }]
-    ffi: Ffi { symbols: ["raw_height", "fill_raw_grid", "pack_knot", "unpack_knot", "predict_knot"] }
+    ffi: Ffi {
+        symbols: [
+            "raw_height",
+            "fill_raw_grid",
+            "pack_knot",
+            "unpack_knot",
+            "predict_knot",
+            "pack_cell",
+            "pack_field",
+            "unpack_field",
+            "fnv1a",
+        ]
+    }
 }

@@ -25,7 +25,7 @@ import { Terrain } from "./terrain";
 import { View } from "./view";
 import { middle, sameBloom, type Traces } from "./traces";
 import { torchOf, Travellers } from "./travellers";
-import { bits, clean, type Traveller } from "./wire";
+import { bits, clean, flames, packEmberCellV2, type Traveller } from "./wire";
 import { lessons, meeting, reading, remembered, type Lesson } from "./words";
 
 export type { Graphics } from "../vespers/display";
@@ -49,6 +49,7 @@ const hoursPerSecond = 24 / (16 * 60);
 const start = 16.6;
 const warm = new Color(1, 0.52, 0.18);
 const cool = new Color(0.36, 1, 0.72);
+const flamePalette = flames.map((_, i) => new Color(tintOf(i)));
 
 // One named land and everything standing on it.
 class World {
@@ -319,7 +320,14 @@ export class Game {
     private readonly on: Callbacks,
   ) {
     this.fires = new FireShow(view.over, view.shared);
-    this.travellers = new Travellers(view.scene, view.shared);
+    this.travellers = new Travellers(
+      view.scene,
+      view.over,
+      view.shared,
+      this.fires.uniforms,
+      view.emberTex,
+      view.emberOrigin,
+    );
     this.arms = new Arms(view.over, view.shared, art.torch, art.sword);
     this.frames = new FrameQueue(view.renderer.getContext() as WebGL2RenderingContext);
     this.raise(name);
@@ -418,7 +426,86 @@ export class Game {
         if (w.span(p, false)) this.sound.now?.grow(true);
       },
       wake: (key, flame) => this.witness(key, flame),
+      field: (f) => this.view.setEmberField(f.originX, f.originZ, w.ox, w.oz, f.cells, flamePalette),
     });
+    if (typeof window !== "undefined" && new URLSearchParams(location.search).get("bench") === "1") {
+      // Synthetic crowd harness for local/headless GPU LOD benchmarking (never active for normal visitors).
+      (window as unknown as Record<string, unknown>).__emberwoldBench = (count = 1000, fieldCrowd = 10_000) => {
+        const c = this.company;
+        if (!c) return 0;
+        const { player: p } = this.world,
+          now = performance.now();
+        for (let i = 0; i < Math.min(count, 950); i++) {
+          const a = (i / Math.min(count, 950)) * Math.PI * 2,
+            dist = 35 + ((i * 19.7) % 920),
+            x = p.x + Math.cos(a) * dist,
+            z = p.z + Math.sin(a) * dist,
+            y = this.world.land.height(x, z),
+            slot = 10 + i;
+          c.others.set(slot, {
+            id: slot,
+            flame: i % flames.length,
+            state: 0,
+            x,
+            y,
+            z,
+            yaw: a + Math.PI,
+            fx: x,
+            fy: y + 1.5,
+            fz: z,
+            knots: [
+              {
+                knot: {
+                  slot,
+                  age: 0,
+                  x,
+                  z,
+                  speed: 3.5,
+                  heading: a + Math.PI * 0.5,
+                  yaw: a + Math.PI,
+                  turn: 0.25,
+                  state: 0,
+                  onGround: true,
+                  y: null,
+                },
+                when: now,
+              },
+            ],
+            delay: 250,
+            lateness: 50,
+            jitter: 10,
+            ex: 0,
+            ey: 0,
+            ez: 0,
+            lit: 1,
+            speed: 3.5,
+            leaving: false,
+            version: 1,
+            flight: null,
+            from: null,
+          });
+        }
+        const cells = new Uint8Array(1024),
+          ox = Math.floor(p.x / 512) * 4 - 16,
+          oz = Math.floor(p.z / 512) * 4 - 16;
+        // Put a glowing 10,000-player bonfire gathering 600 m ahead of the player's gaze!
+        const fx = -Math.sin(p.yaw),
+          fz = -Math.cos(p.yaw);
+        for (let k = 0; k < 28; k++) {
+          const d = 320 + k * 55,
+            spread = (k % 5) - 2;
+          const wx = p.x + fx * d + -fz * spread * 128,
+            wz = p.z + fz * d + fx * spread * 128;
+          const rx = Math.floor(wx / 128) - ox,
+            rz = Math.floor(wz / 128) - oz;
+          if (rx >= 0 && rx < 32 && rz >= 0 && rz < 32)
+            cells[rz * 32 + rx] = packEmberCellV2(Math.max(10, Math.round(fieldCrowd / (1 + k * 2))), k % 7);
+        }
+        this.view.setEmberField(ox, oz, this.world.ox, this.world.oz, cells, flamePalette);
+        c.emberField = { people: fieldCrowd, time: 0, originX: ox, originZ: oz, cells };
+        return c.others.size;
+      };
+    }
   }
   private part() {
     this.company?.dispose();
@@ -756,6 +843,10 @@ export class Game {
     if (p.y < w.land.height(p.x, p.z) - 2.5 && !w.ground.hollow(p.x, p.y + 0.5, p.z))
       p.put(p.x, p.z, w.land.height(p.x, p.z) + 0.1);
     w.centre();
+    if (this.company?.emberField) {
+      const f = this.company.emberField;
+      this.view.shiftEmberField(f.originX, f.originZ, w.ox, w.oz);
+    }
     this.look();
     magic.update(dt, this.age, this.head, this.fires);
     if (magic.ride || magic.rush > 0.5) this.look();
@@ -839,6 +930,7 @@ export class Game {
     let near = Infinity;
     w.friends = 0;
     for (const o of this.company?.others.values() ?? []) {
+      if (o.echo) continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y, o.z - p.z);
       if (d < 25) w.friends++;
       near = Math.min(near, d);
@@ -945,7 +1037,19 @@ export class Game {
       });
     this.company?.update(dt);
     const eye = { x: this.eye[0], y: this.eye[1], z: this.eye[2] };
-    this.travellers.update(dt, age, this.company, eye, hours.night, ox, oz, this.fires, fires, glints);
+    this.travellers.update(
+      dt,
+      age,
+      this.company,
+      eye,
+      hours.night,
+      ox,
+      oz,
+      this.fires,
+      fires,
+      glints,
+      !!this.company?.emberField,
+    );
     fires.sort((a, b) => a.d - b.d);
     for (let i = 0; i < 6; i++) {
       const f = fires[i],
@@ -1039,7 +1143,7 @@ export class Game {
       if (this.resolution.sample(elapsed)) this.view.scale(this.resolution.scale);
       this.advance(dt);
     } else this.look();
-    this.world.settle(dt, this.age);
+    this.world.settle(dt, this.company?.sharedTime ?? this.age);
     this.jobs.run(this.light ? 2.4 : 3.2);
     this.paint(dt);
     this.frames.submitted();

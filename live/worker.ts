@@ -3,16 +3,21 @@ import { clean, flames, wireV2 } from "../src/experiences/emberwold/wire";
 import type { Room } from "./room";
 import type { Region } from "./region";
 import type { Scribe } from "./scribe";
+import type { Beacon } from "./beacon";
 
 export { Room } from "./room";
 export { Region } from "./region";
 export { Scribe } from "./scribe";
+export { Beacon } from "./beacon";
 
 export interface Bindings {
   DOOR: RateLimit;
   ROOMS: DurableObjectNamespace<Room>;
   REGIONS: DurableObjectNamespace<Region>;
   SCRIBES: DurableObjectNamespace<Scribe>;
+  BEACONS: DurableObjectNamespace<Beacon>;
+  // Optional R2 bucket for CDN-cached immutable binary region snapshots (Phase 5).
+  SNAPSHOTS?: R2Bucket;
   // Without these two nobody can say what a square held before, so what is left
   // waits in the rooms where it happened.
   CONVEX_URL?: string;
@@ -102,6 +107,22 @@ async function admit(request: Request, env: Bindings, ctx: ExecutionContext, lan
 
 export default {
   async fetch(request, env, ctx) {
+    const parsed = new URL(request.url);
+    // Optional CDN-cached immutable binary region snapshot endpoint (R2 Phase 5).
+    if (request.method === "GET" && parsed.pathname.endsWith("/snapshot")) {
+      if (!env.SNAPSHOTS) return new Response(null, { status: 404 });
+      const land = clean(parsed.searchParams.get("land") ?? "").toLowerCase(),
+        r = parsed.searchParams.get("r") ?? "";
+      if (!/^-?\d{1,5},-?\d{1,5}$/.test(r)) return new Response("Bad region", { status: 400 });
+      const obj = await env.SNAPSHOTS.get(`world/v2/${land}/${r}.bin`);
+      if (!obj) return new Response(null, { status: 404 });
+      return new Response(obj.body, {
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Cache-Control": "public, max-age=30, stale-while-revalidate=300",
+        },
+      });
+    }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("Emberwold", { status: 426, headers: { Upgrade: "websocket" } });
     if (!home.test(request.headers.get("Origin") ?? ""))

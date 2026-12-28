@@ -23,7 +23,7 @@ const bundle = await build({
   ],
 });
 const url = "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64");
-const { Room, Region, Scribe, copyOf, default: worker } = await import(url);
+const { Room, Region, Scribe, Beacon, copyOf, default: worker } = await import(url);
 
 // Storage that outlives the object in front of it, as a real one does.
 class Storage {
@@ -86,6 +86,7 @@ beforeEach(() => {
   env.REGIONS = new Namespace(Region, env);
   env.SCRIBES = new Namespace(Scribe, env);
   env.ROOMS = new Namespace(Room, env);
+  env.BEACONS = new Namespace(Beacon, env);
 });
 const region = () => env.REGIONS.getByName("land@0,0");
 const kept = () => env.REGIONS.store("land@0,0").rows;
@@ -302,7 +303,7 @@ test("each part of the world has its own rooms, and a friend finds yours from an
   ])
     assert.equal((await knock("mere", from)).room, `mere#v2#${part}#0`);
   for (const from of ["NA", "EU", "AS"]) {
-    full = (name) => !/#(5|6)$/.test(name) && !name.endsWith("#4");
+    full = (name) => !/#(3|4|5|6)$/.test(name);
     const mine = await knock(`busy ${from}`, from);
     assert.equal(mine.status, 200);
     for (const friend of ["NA", "EU", "AS", undefined])
@@ -330,4 +331,74 @@ test("a room in trouble turns nobody away, and other doors learn where there is 
   assert.equal(opened.length, 1);
   full = () => "broken";
   assert.equal((await knock("fair", "NA")).status, 503);
+});
+
+test("Beacon merges crowd cells across copies and drops departed copies", async () => {
+  const b = env.BEACONS.getByName("hollowmere");
+  const r1 = await b.report(0, 80, [
+    [1, 2, 50, 1],
+    [3, 4, 30, 2],
+  ]);
+  assert.equal(r1.landPeople, 80);
+  assert.equal(r1.copies, 1);
+  const r2 = await b.report(8, 120, [
+    [1, 2, 70, 3], // same cell, different flame -> mixed gold (6)
+    [5, 6, 50, 4],
+  ]);
+  assert.equal(r2.landPeople, 200);
+  assert.equal(r2.copies, 2);
+  const byKey = new Map(r2.cells.map(([x, z, n, f]) => [`${x},${z}`, { n, f }]));
+  assert.deepEqual(byKey.get("1,2"), { n: 120, f: 6 });
+  assert.deepEqual(byKey.get("3,4"), { n: 30, f: 2 });
+  assert.deepEqual(byKey.get("5,6"), { n: 50, f: 4 });
+  const r3 = await b.report(8, 0, []);
+  assert.equal(r3.landPeople, 80);
+  assert.equal(r3.copies, 1);
+});
+
+test("Region echoes stay strictly in SQLite, never call Convex, and cap at 8 trails", async () => {
+  const makeTrail = (flame, x0) => ({
+    flame,
+    knots: Array.from({ length: 5 }, (_, i) => ({
+      dt: 1500,
+      k: {
+        slot: 0,
+        age: 0,
+        x: x0 + i * 5,
+        z: 0,
+        speed: 3.5,
+        heading: 0,
+        yaw: 0,
+        turn: 0,
+        state: 0,
+        onGround: true,
+        y: null,
+      },
+    })),
+  });
+  assert.deepEqual(await region().readEchoes(), []);
+  assert.equal(env.REGIONS.store("land@0,0").writes, 0);
+  for (let i = 0; i < 12; i++) await region().recordEcho(makeTrail(i % 6, i * 10));
+  const saved = await region().readEchoes();
+  assert.equal(saved.length, 8);
+  assert.equal(saved[0].knots[0].k.x, 40);
+  assert.equal(asked, 0, "echoes never touch Convex");
+  assert.equal(env.REGIONS.store("land@0,0").due, null, "echoes never arm the Convex scribe alarm");
+});
+
+test("optional R2 snapshot binding publishes verifiable binary snapshots on alarm", async () => {
+  const bucket = new Map();
+  env.SNAPSHOTS = {
+    put: async (k, v) => void bucket.set(k, v),
+    get: async (k) => (bucket.has(k) ? { body: bucket.get(k) } : null),
+  };
+  await region().add("land", "0,0", [wake("snap-1")]);
+  await env.REGIONS.ring("land@0,0");
+  const raw = bucket.get("world/v2/land/0,0.bin");
+  assert.ok(raw instanceof Uint8Array && raw.byteLength > 18);
+  const req = new Request("http://localhost:8787/emberwold/live/snapshot?land=land&r=0,0");
+  const res = await worker.fetch(req, env, { waitUntil: () => {} });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Content-Type"), "application/octet-stream");
+  assert.match(res.headers.get("Cache-Control") ?? "", /max-age=30/);
 });

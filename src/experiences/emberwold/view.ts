@@ -3,6 +3,7 @@ import {
   Camera,
   ClampToEdgeWrapping,
   Color,
+  DataTexture,
   DepthTexture,
   FloatType,
   HalfFloatType,
@@ -14,8 +15,10 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
+  RGBAFormat,
   Scene,
   ShaderMaterial,
+  UnsignedByteType,
   UnsignedIntType,
   Vector2,
   Vector3,
@@ -159,6 +162,9 @@ export class View {
   private readonly farDir = new Vector3();
   private readonly size = new Vector2(1, 1);
   private readonly bias = new Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+  readonly emberData = new Uint8Array(32 * 32 * 4);
+  readonly emberTex: DataTexture;
+  readonly emberOrigin = new Vector4(0, 0, 32 * 128, 0);
   torchLit = true;
   brightness = 1;
 
@@ -240,10 +246,17 @@ export class View {
         depthTest: false,
         depthWrite: false,
       });
+    this.emberTex = new DataTexture(this.emberData, 32, 32, RGBAFormat, UnsignedByteType);
+    this.emberTex.minFilter = LinearFilter;
+    this.emberTex.magFilter = LinearFilter;
+    this.emberTex.wrapS = ClampToEdgeWrapping;
+    this.emberTex.wrapT = ClampToEdgeWrapping;
+    this.emberTex.needsUpdate = true;
+
     this.shaftPass = pass(
-      { ...air },
+      { ...air, tEmber: v(this.emberTex), uFieldOrigin: v(this.emberOrigin) },
       common +
-        "precision highp sampler2DShadow; uniform sampler2DShadow tNear; uniform mat4 mNear; uniform sampler2DShadow tFar; uniform mat4 mFar; uniform vec4 uWell[2];" +
+        "precision highp sampler2DShadow; uniform sampler2DShadow tNear; uniform mat4 mNear; uniform sampler2DShadow tFar; uniform mat4 mFar; uniform vec4 uWell[2]; uniform sampler2D tEmber; uniform vec4 uFieldOrigin;" +
         heavens +
         /* glsl */ `
 void main() {
@@ -266,7 +279,30 @@ void main() {
       if (z.w > 0. && q.y < z.y + 6.) well += w * drift * smoothstep(z.w * (1.1 + max(z.y - q.y, 0.) * .035), z.w * .5, length(q.xz - z.xz)) * step(z.y - 24., q.y);
     }
   }
-  gl_FragColor = vec4(lit / n * reach, well / n * reach, 0., 1.);
+  // Tier 3 volumetric crowd glow marched into the two spare channels of this pass.
+  float emberGlow = 0., emberWarm = 0.;
+  if (uFieldOrigin.w > .5 && dist > 130.) {
+    float farReach = min(dist, 2400.);
+    for (float i = 0.; i < 7.; i++) {
+      float u = (i + jitter) / 7.;
+      float r = mix(140., farReach, u * u);
+      vec3 q = uEye + d * r;
+      vec2 fuv = (q.xz - uFieldOrigin.xy) / uFieldOrigin.z;
+      if (fuv.x >= 0. && fuv.x <= 1. && fuv.y >= 0. && fuv.y <= 1.) {
+        vec4 ef = texture2D(tEmber, fuv);
+        if (ef.a > .01) {
+          float dens = ef.a * ef.a;
+          float hFade = exp(-max(q.y - 22., 0.) / 120.) * smoothstep(-45., 5., q.y);
+          float shimmer = .72 + .45 * texture2D(tNoise, q.xz * .0025 - vec2(0., uTime * .012)).r;
+          float g = dens * hFade * shimmer * (.25 + .75 * u);
+          emberGlow += g;
+          emberWarm += g * ef.r;
+        }
+      }
+    }
+    emberGlow *= .55;
+  }
+  gl_FragColor = vec4(lit / n * reach, well / n * reach, emberGlow, clamp(emberWarm / max(emberGlow * 1.82, 1e-4), 0., 1.));
 }`,
     );
     this.hushPass = pass(
@@ -362,11 +398,11 @@ void main() {
   vec3 c;
   vec4 raw = texture2D(tWorld, vUv);
   // Soften the shafts with their neighbours at the same depth.
-  vec2 shaft = vec2(0.); float weight = 0.;
+  vec4 shaft = vec4(0.); float weight = 0.;
   for (int i = 0; i < 4; i++) {
     vec2 o = (vec2(float(i & 1), float(i >> 1)) - .5) * uTexel * 5.;
     float w = 1. / (1. + abs(distance(point(vUv + o, texture2D(tDepth, vUv + o).r), uEye) - dist) * .4);
-    shaft += texture2D(tShafts, vUv + o).rg * w; weight += w;
+    shaft += texture2D(tShafts, vUv + o) * w; weight += w;
   }
   shaft /= weight;
   bool sky = z > .99999;
@@ -407,6 +443,10 @@ void main() {
   }
   c = sky && dist > 4500. ? c + uLightCol * shaft.x * .0005 * (.35 + 1.9 * pow(max(dot(d, uLightDir), 0.), 6.)) * (.5 + uCover) : fogged(c, uEye, d, dist, shaft.x);
   c += (uZenith * 2.4 + uHorizon * 1.5 + uLightCol * .2) * shaft.y * .009;
+  if (shaft.z > 1e-4) {
+    vec3 eCol = mix(vec3(.55, .72, 1.), vec3(1., .46, .14), clamp(shaft.w, .22, 1.));
+    c += eCol * shaft.z * (.38 + 1.65 * uNight) * (1. - uInside);
+  }
   float damp = (.004 + .009 * uFlood + .008 * uCover + .008 * uInside) * (.6 + .4 * uMist);
   if (uTorch.w > .01) c += uTorchCol * uTorch.w * halo(uEye, d, dist, uTorch.xyz) * damp * .03;
   if (uFlame.w > .01) c += uFlameCol * uFlame.w * halo(uEye, d, dist, uFlame.xyz) * damp * .16;
@@ -727,7 +767,48 @@ void main() {
   get pixels() {
     return this.size;
   }
+  // Update the Tier 3 32x32 logarithmic crowd ember texture.
+  setEmberField(
+    originX: number,
+    originZ: number,
+    ox: number,
+    oz: number,
+    cells: Uint8Array | null,
+    palette: readonly Color[],
+  ) {
+    if (!cells) {
+      this.emberOrigin.w = 0;
+      return;
+    }
+    const d = this.emberData;
+    let lit = 0;
+    for (let i = 0; i < 1024; i++) {
+      const v = cells[i],
+        lvl = v & 15,
+        o = i * 4;
+      if (!lvl) {
+        d[o] = d[o + 1] = d[o + 2] = d[o + 3] = 0;
+        continue;
+      }
+      lit++;
+      const f = (v >> 4) & 7;
+      const col = f < palette.length ? palette[f] : null;
+      d[o] = col ? Math.round(col.r * 255) : 255;
+      d[o + 1] = col ? Math.round(col.g * 255) : 148;
+      d[o + 2] = col ? Math.round(col.b * 255) : 52;
+      d[o + 3] = Math.round((lvl / 15) * 255);
+    }
+    this.emberTex.needsUpdate = true;
+    this.emberOrigin.set(originX * 128 - ox, originZ * 128 - oz, 32 * 128, lit > 0 ? 1 : 0);
+  }
+  shiftEmberField(originX: number, originZ: number, ox: number, oz: number) {
+    if (this.emberOrigin.w > 0.5) {
+      this.emberOrigin.x = originX * 128 - ox;
+      this.emberOrigin.y = originZ * 128 - oz;
+    }
+  }
   dispose() {
+    this.emberTex.dispose();
     for (const t of [
       this.near,
       this.far,

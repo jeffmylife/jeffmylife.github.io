@@ -100,6 +100,11 @@ export type Up =
       curl: 1 | -1;
       duration: number;
     };
+export interface EchoTrail {
+  flame: number;
+  // Compact Wire v2 knots sampled ~1.2 s apart (dtMs + knot).
+  knots: { dt: number; k: Knot }[];
+}
 export type Down =
   | {
       t: "hi";
@@ -115,7 +120,7 @@ export type Down =
   | { t: "hail"; slot: number; t0: number }
   | { t: "wake"; k: string; slot: number; flame: number }
   | { t: "bloom" | "root"; p: number[]; slot: number }
-  | { t: "region"; r: string; traces: import("./traces").Traces }
+  | { t: "region"; r: string; traces: import("./traces").Traces; echoes?: EchoTrail[] }
   | SkyEvent
   | FlameEvent;
 
@@ -163,7 +168,11 @@ export const tallKnotSizeV2 = 12;
 export const oldestV2 = 127 * 8; // ms, the greatest age a knot can have
 export const reachV2 = 1.5; // seconds a knot is carried forward before it stands still
 // `step` goes up to the server with a single knot in it. The others come down.
-export const framesV2 = { near: 1, far: 2, step: 3 } as const;
+// `field` carries the Tier-3 32x32 logarithmic ember-density grid.
+export const framesV2 = { near: 1, far: 2, step: 3, field: 4 } as const;
+export const fieldSideV2 = 32;
+export const fieldCellsV2 = 1024;
+export const fieldCellMetresV2 = 128;
 
 export interface Knot {
   slot: number;
@@ -380,4 +389,69 @@ export function unpackFrameV2(d: DataView): FrameV2 | null {
     tiles.push({ i, j, knots });
   }
   return o === d.byteLength ? { ...head, tiles } : null;
+}
+
+// ---- Tier 3 ember-field codec (matches blood/emberwold-core/field.blood)
+
+export interface EmberFieldFrame {
+  people: number; // total travellers across all copies of this land
+  time: number;
+  originX: number; // west cell index (128 m cells)
+  originZ: number; // north cell index (128 m cells)
+  cells: Uint8Array; // 1024 bytes: low 4 bits = log density (0..15), bits 4..6 = flame (0..6)
+}
+
+export function emberLevelV2(count: number): number {
+  if (count <= 0) return 0;
+  if (count === 1) return 1;
+  let n = (count - 1) >>> 0,
+    level = 2;
+  while (n > 1 && level < 15) {
+    n >>>= 1;
+    level++;
+  }
+  return level;
+}
+
+export function packEmberCellV2(count: number, flame: number): number {
+  const lvl = emberLevelV2(count);
+  return lvl === 0 ? 0 : (lvl & 15) | ((flame & 7) << 4);
+}
+
+export function packFieldFrameV2(f: EmberFieldFrame): DataView {
+  let lit = 0;
+  for (let i = 0; i < fieldCellsV2; i++) if (f.cells[i]) lit++;
+  const size = headerSizeV2 + 10 + lit * 3;
+  const d = new DataView(new ArrayBuffer(size));
+  writeHeaderV2(d, { kind: framesV2.field, tiles: 0, people: Math.min(65535, f.people), time: f.time });
+  d.setInt32(headerSizeV2, f.originX, true);
+  d.setInt32(headerSizeV2 + 4, f.originZ, true);
+  d.setUint16(headerSizeV2 + 8, lit, true);
+  let o = headerSizeV2 + 10;
+  for (let i = 0; i < fieldCellsV2; i++) {
+    const v = f.cells[i];
+    if (!v) continue;
+    d.setUint16(o, i, true);
+    d.setUint8(o + 2, v);
+    o += 3;
+  }
+  return d;
+}
+
+export function unpackFieldFrameV2(d: DataView): EmberFieldFrame | null {
+  const head = readHeaderV2(d);
+  if (!head || head.kind !== framesV2.field || d.byteLength < headerSizeV2 + 10) return null;
+  const originX = d.getInt32(headerSizeV2, true),
+    originZ = d.getInt32(headerSizeV2 + 4, true),
+    lit = d.getUint16(headerSizeV2 + 8, true);
+  if (lit > fieldCellsV2 || d.byteLength !== headerSizeV2 + 10 + lit * 3) return null;
+  const cells = new Uint8Array(fieldCellsV2);
+  let o = headerSizeV2 + 10;
+  for (let n = 0; n < lit; n++) {
+    const idx = d.getUint16(o, true);
+    if (idx >= fieldCellsV2) return null;
+    cells[idx] = d.getUint8(o + 2);
+    o += 3;
+  }
+  return { people: head.people, time: head.time, originX, originZ, cells };
 }

@@ -1,15 +1,27 @@
 import { DurableObject } from "cloudflare:workers";
 import { Land } from "../src/experiences/emberwold/land";
-import { check, leave, regionOfChange, type Change, type Traces } from "../src/experiences/emberwold/traces";
+import {
+  check,
+  leave,
+  regionOf,
+  regionOfChange,
+  type Change,
+  type Traces,
+} from "../src/experiences/emberwold/traces";
 import {
   bits,
   crowd,
+  fieldCellMetresV2,
+  fieldCellsV2,
+  fieldSideV2,
   framesV2,
   headerSizeV2,
   hourRateV2,
   hurryBoostV2,
   knotSizeOfV2,
   oldestV2,
+  packEmberCellV2,
+  packFieldFrameV2,
   packKnotV2,
   predictKnotV2,
   reachV2,
@@ -23,14 +35,19 @@ import {
   writeHeaderV2,
   writeTileV2,
   type Down,
+  type EchoTrail,
   type FlameEvent,
   type Knot,
   type SkyEvent,
 } from "../src/experiences/emberwold/wire";
+import type { CellSample } from "./beacon";
 import { copyOf, type Bindings } from "./worker";
 
 const beat = 200; // ms between near frames
 const farEvery = 5; // send far tiles every 5th beat (1 s)
+const fieldEvery = 12; // send Tier 3 ember-field every 2.4 s while busy
+const beaconGap = 5000; // ms between Beacon cross-copy exchanges
+const echoStepMs = 1800; // ms between recorded echo knots
 const nearReach = 160; // metres for beat-rate updates
 const gone = 75_000; // ms of silence before someone is let go
 const edge = 5_000_000;
@@ -58,6 +75,10 @@ interface Player {
   moves: number;
   acts: number;
   refused: number;
+  // Compact walk history kept in RAM to leave a quiet echo in this region.
+  echoRegion: string;
+  echoAt: number;
+  echoTrail: { dt: number; k: Knot }[];
 }
 interface TileBucket {
   i: number;
@@ -148,6 +169,10 @@ export class Room extends DurableObject<Bindings> {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private last = 0;
   private ticks = 0;
+  private beaconAt = 0;
+  private landPeople = 0;
+  private landCopies = 1;
+  private beaconCells: CellSample[] = [];
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
@@ -210,6 +235,9 @@ export class Room extends DurableObject<Bindings> {
       moves: 20,
       acts: 8,
       refused: 0,
+      echoRegion: "",
+      echoAt: 0,
+      echoTrail: [],
     };
   }
 
@@ -341,7 +369,37 @@ export class Room extends DurableObject<Bindings> {
       if (this.skySet) this.tell(this.skyEvent(now));
     }
     if (!wasPlaced || now - p.kept > 5000) this.keep(ws, p, now);
+    this.sampleEcho(p, now);
     if (this.players.size > 1) this.wind(Math.max(0, this.last + beat - now));
+    else if (this.landCopies > 1 || copyOf(this.copy).copy > 0) this.wind(Math.max(0, this.last + beat - now));
+  }
+
+  private sampleEcho(p: Player, now: number) {
+    const r = regionOf(p.knot.x, p.knot.z);
+    if (p.echoRegion && p.echoRegion !== r) this.flushEcho(p);
+    p.echoRegion = r;
+    if (p.echoAt && now - p.echoAt < echoStepMs) return;
+    if (p.echoTrail.length >= 24) this.flushEcho(p);
+    const dt = p.echoAt ? Math.min(5000, now - p.echoAt) : 0;
+    p.echoAt = now;
+    p.echoTrail.push({ dt, k: { ...p.knot, slot: 0, age: 0 } });
+  }
+
+  private flushEcho(p: Player) {
+    const list = p.echoTrail,
+      r = p.echoRegion;
+    p.echoTrail = [];
+    p.echoAt = 0;
+    if (!r || list.length < 5) return;
+    const first = list[0].k,
+      last = list[list.length - 1].k;
+    if (Math.hypot(last.x - first.x, last.z - first.z) < 18) return;
+    const trail: EchoTrail = { flame: p.flame, knots: list };
+    this.ctx.waitUntil(
+      this.env.REGIONS.getByName(`${this.name}@${r}`)
+        .recordEcho(trail)
+        .catch(() => {}),
+    );
   }
 
   private refuse(ws: WebSocket, p: Player) {
@@ -428,7 +486,16 @@ export class Room extends DurableObject<Bindings> {
     if (m.t === "look") {
       if (typeof m.r !== "string" || !/^-?\d{1,5},-?\d{1,5}$/.test(m.r)) return this.refuse(ws, p);
       try {
-        this.say(ws, { t: "region", r: m.r, traces: await this.region(m.r, now) });
+        const traces = await this.region(m.r, now);
+        // On quiet lands, also return up to 2 recent asynchronous echoes stored in Region SQLite.
+        let echoes: EchoTrail[] | undefined;
+        if (this.players.size <= 3) {
+          const raw = await this.env.REGIONS.getByName(`${this.name}@${m.r}`)
+            .readEchoes()
+            .catch(() => [] as EchoTrail[]);
+          if (raw.length) echoes = raw.slice(-2);
+        }
+        this.say(ws, { t: "region", r: m.r, traces, ...(echoes && { echoes }) });
       } catch (e) {
         console.warn("region did not answer", String(e));
       }
@@ -661,6 +728,7 @@ export class Room extends DurableObject<Bindings> {
 
     for (const b of this.dirtyNearTiles) b.dirtyNear.clear();
     this.dirtyNearTiles.clear();
+    if (this.ticks % fieldEvery === 0) this.sendFields(now, tNow);
     if (farTick) {
       for (const b of this.dirtyFarTiles) b.dirtyFar.clear();
       this.dirtyFarTiles.clear();
@@ -670,6 +738,76 @@ export class Room extends DurableObject<Bindings> {
     } else if (!pendingFar) {
       for (const b of this.dirtyFarTiles) b.dirtyFar.clear();
       this.dirtyFarTiles.clear();
+    }
+  }
+
+  private collectLocalCells(): CellSample[] {
+    const map = new Map<string, { x: number; z: number; count: number; flame: number; mixed: boolean }>();
+    for (const p of this.players.values()) {
+      if (!p.placed) continue;
+      const cx = Math.floor(p.knot.x / fieldCellMetresV2),
+        cz = Math.floor(p.knot.z / fieldCellMetresV2),
+        key = `${cx},${cz}`,
+        known = map.get(key);
+      if (!known) map.set(key, { x: cx, z: cz, count: 1, flame: p.flame, mixed: false });
+      else {
+        if (known.flame !== p.flame) known.mixed = true;
+        known.count++;
+      }
+    }
+    const out: CellSample[] = [];
+    for (const c of map.values()) out.push([c.x, c.z, c.count, c.mixed ? 6 : c.flame]);
+    return out;
+  }
+
+  private sendFields(now: number, tNow: number) {
+    const local = this.collectLocalCells();
+    const shouldBeacon =
+      this.env.BEACONS &&
+      now - this.beaconAt >= beaconGap &&
+      (copyOf(this.copy).copy > 0 || this.landCopies > 1 || this.players.size >= 2);
+    if (shouldBeacon) {
+      this.beaconAt = now;
+      this.ctx.waitUntil(
+        this.env.BEACONS.getByName(this.name)
+          .report(this.copy, this.players.size, local)
+          .then((res) => {
+            this.landPeople = res.landPeople;
+            this.landCopies = res.copies;
+            this.beaconCells = res.cells;
+          })
+          .catch(() => {}),
+      );
+    }
+    // Use merged cross-copy cells when Beacon has multiple copies; otherwise local cells only if wide.
+    const source = this.landCopies > 1 && this.beaconCells.length ? this.beaconCells : local;
+    const totalPeople = Math.max(this.players.size, this.landPeople);
+    if (!source.length || (this.landCopies <= 1 && this.players.size <= 4)) return;
+
+    // Group recipients by 512 m quantized field origin so nearby players share one packed binary frame.
+    const cache = new Map<string, Uint8Array>();
+    for (const p of [...this.players.values()]) {
+      if (!p.placed) continue;
+      const ox = Math.floor(p.knot.x / 512) * 4 - 16,
+        oz = Math.floor(p.knot.z / 512) * 4 - 16,
+        key = `${ox},${oz}`;
+      let bytes = cache.get(key);
+      if (!bytes) {
+        const grid = new Uint8Array(fieldCellsV2);
+        let lit = 0;
+        for (const [cx, cz, count, flame] of source) {
+          const rx = cx - ox,
+            rz = cz - oz;
+          if (rx < 0 || rx >= fieldSideV2 || rz < 0 || rz >= fieldSideV2) continue;
+          grid[rz * fieldSideV2 + rx] = packEmberCellV2(count, flame);
+          lit++;
+        }
+        if (!lit) continue;
+        const d = packFieldFrameV2({ people: totalPeople, time: tNow, originX: ox, originZ: oz, cells: grid });
+        bytes = new Uint8Array(d.buffer);
+        cache.set(key, bytes);
+      }
+      this.send(p.ws, bytes);
     }
   }
 
@@ -730,6 +868,7 @@ export class Room extends DurableObject<Bindings> {
   private drop(ws: WebSocket) {
     const p = this.players.get(ws);
     if (!p) return;
+    if (p.placed) this.flushEcho(p);
     const now = Date.now(),
       hadHurry = this.hurriers > 0;
     if (this.skySet && hadHurry) this.anchorSky(now);
@@ -744,6 +883,13 @@ export class Room extends DurableObject<Bindings> {
       if (this.timer) {
         clearTimeout(this.timer);
         this.timer = null;
+      }
+      if (this.env.BEACONS && (this.landCopies > 1 || copyOf(this.copy).copy > 0)) {
+        this.ctx.waitUntil(
+          this.env.BEACONS.getByName(this.name)
+            .report(this.copy, 0, [])
+            .catch(() => {}),
+        );
       }
     }
     this.tell({ t: "gone", slot: p.slot, people });

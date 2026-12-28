@@ -1,0 +1,89 @@
+// Tier 3 ember-field codec (32x32 logarithmic crowd grid, 128 m cells) and
+// FNV-1a checksum for immutable binary region snapshots.
+namespace emberwold_core
+
+pub const FIELD_SIDE: u64 = 32
+pub const FIELD_CELLS: u64 = 1024
+pub const FIELD_CELL_METRES: u32 = 128
+pub const FIELD_ENTRY_BYTES: u64 = 3
+
+/// Maps a player count to a 4-bit logarithmic level (0..15).
+/// Level 0 is empty, 1 is 1 player, 2 is 2, 3 is 3..4, ..., 15 is >8192.
+pub fn ember_level(count: u32) -> u8 {
+    if count == 0 { return 0 }
+    if count == 1 { return 1 }
+    let n = count - 1
+    let level: u8 = 2
+    while n > 1 && level < 15 {
+        n = n >> 1
+        level += 1
+    }
+    level
+}
+
+/// Representative player count for a 4-bit level (0..15).
+pub fn ember_count(level: u8) -> u32 {
+    if level == 0 { return 0 }
+    if level == 1 { return 1 }
+    let shift = (if level > 15 { 15u8 } else { level }) - 2
+    1u32 << (shift + 1)
+}
+
+/// Pack density level (low 4 bits) and dominant flame (bits 4..6; 6 = mixed gold).
+pub fn pack_cell(count: u32, flame: u8) -> u8 {
+    let lvl = ember_level(count)
+    if lvl == 0 { return 0 }
+    (lvl & 15) | ((flame & 7) << 4)
+}
+
+/// Sparse-pack a 1024-byte grid into 3-byte (idx_lo, idx_hi, val) entries.
+/// Returns bytes written, or 0 if `cells` is short or `out` cannot hold them.
+/// Note: returns 0 when all 1024 cells are empty too (distinguish via `count_lit`).
+pub fn count_lit(cells: [u8]) -> u32 {
+    if cells.len() < FIELD_CELLS { return 0 }
+    let n: u32 = 0
+    for i in 0..FIELD_CELLS { if cells[i] != 0 { n += 1 } }
+    n
+}
+
+pub fn pack_field(mut out: [u8], cells: [u8]) -> u64 {
+    if cells.len() < FIELD_CELLS { return 0 }
+    let need = count_lit(cells).to_u64() * FIELD_ENTRY_BYTES
+    if out.len() < need { return 0 }
+    let at: u64 = 0
+    for i in 0..FIELD_CELLS {
+        let v = cells[i]
+        if v != 0 {
+            out[at] = (i & 255).to_u8()
+            out[at + 1] = ((i >> 8) & 255).to_u8()
+            out[at + 2] = v
+            at += 3
+        }
+    }
+    at
+}
+
+/// Unpack sparse 3-byte entries into a 1024-byte grid.
+/// Returns 1 on success, 0 on malformed length or out-of-range cell index.
+pub fn unpack_field(from: [u8], mut out: [u8]) -> u32 {
+    if out.len() < FIELD_CELLS || from.len() % FIELD_ENTRY_BYTES != 0 { return 0 }
+    for i in 0..FIELD_CELLS { out[i] = 0 }
+    let at: u64 = 0
+    while at < from.len() {
+        let idx = from[at].to_u64() | (from[at + 1].to_u64() << 8)
+        if idx >= FIELD_CELLS { return 0 }
+        out[idx] = from[at + 2]
+        at += 3
+    }
+    1
+}
+
+/// 32-bit FNV-1a checksum for immutable region snapshots.
+@overflow(wrap)
+pub fn fnv1a(bytes: [u8]) -> u32 {
+    let h: u32 = 2166136261
+    for i in 0..bytes.len() {
+        h = (h ^ bytes[i].to_u32()) * 16777619
+    }
+    h
+}

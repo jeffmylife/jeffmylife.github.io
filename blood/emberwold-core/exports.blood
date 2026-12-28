@@ -78,3 +78,15 @@ pub fn export_predict_knot(
     out[5] = p.vz
     6
 }
+
+@export("pack_cell")
+pub fn export_pack_cell(count: u32, flame: u32) -> u32 { pack_cell(count, (flame & 7).to_u8()).to_u32() }
+
+@export("pack_field")
+pub fn export_pack_field(mut out: [u8], cells: [u8]) -> u32 { pack_field(mut out, cells).to_u32() }
+
+@export("unpack_field")
+pub fn export_unpack_field(from: [u8], mut out: [u8]) -> u32 { unpack_field(from, mut out) }
+
+@export("fnv1a")
+pub fn export_fnv1a(bytes: [u8]) -> u32 { fnv1a(bytes) }
