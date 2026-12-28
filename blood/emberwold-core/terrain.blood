@@ -1,0 +1,115 @@
+// The shape of the land, the same to the last bit as `Land.raw` in
+// src/experiences/emberwold/land.ts. Every sum is written in the same order as
+// it is there, because floating point rounds differently in any other order.
+namespace emberwold_core
+
+priv fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+priv fn smooth(a: f64, b: f64, v: f64) -> f64 {
+    let t = (v - a) / (b - a)
+    if t < 0.0 { t = 0.0 }
+    if t > 1.0 { t = 1.0 }
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Whole numbers wrap at 32 bits here, as `Math.imul` does.
+@overflow(wrap)
+priv fn hash(x: u32, y: u32, k: u32) -> u32 {
+    let h: u32 = (x * 374761393) ^ (y * 668265263) ^ ((k + 1) * 1274126177)
+    h = (h ^ (h >> 13)) * 1103515245
+    h = (h ^ (h >> 16)) * 2246822519
+    h ^ (h >> 13)
+}
+
+priv fn slope(h: u32, x: f64, y: f64) -> f64 {
+    match h & 7 {
+        0 => x + 0.414 * y,
+        1 => x - 0.414 * y,
+        2 => -x + 0.414 * y,
+        3 => -x - 0.414 * y,
+        4 => y + 0.414 * x,
+        5 => y - 0.414 * x,
+        6 => -y + 0.414 * x,
+        _ => -y - 0.414 * x,
+    }
+}
+
+/// Gradient noise, roughly -1 to 1, with no repeat distance.
+@overflow(wrap)
+priv fn noise(x: f64, y: f64, k: u32) -> f64 {
+    let fx = x.floor()
+    let fy = y.floor()
+    let i = fx.to_i64().to_u32()
+    let j = fy.to_i64().to_u32()
+    let u = x - fx
+    let v = y - fy
+    let a = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+    let b = v * v * v * (v * (v * 6.0 - 15.0) + 10.0)
+    let n00 = slope(hash(i, j, k), u, v)
+    let n10 = slope(hash(i + 1, j, k), u - 1.0, v)
+    let n01 = slope(hash(i, j + 1, k), u, v - 1.0)
+    let n11 = slope(hash(i + 1, j + 1, k), u - 1.0, v - 1.0)
+    ((n00 + (n10 - n00) * a) * (1.0 - b) + (n01 + (n11 - n01) * a) * b) * 1.5
+}
+
+@overflow(wrap)
+priv fn fbm(x: f64, y: f64, k: u32, octaves: u32) -> f64 {
+    let px = x
+    let py = y
+    let sum: f64 = 0.0
+    let size: f64 = 0.5
+    for o in 0..octaves {
+        sum += noise(px, py, k + o) * size
+        let was = px
+        px = px * 1.62 + py * 1.18 + 3.1
+        py = py * 1.62 - was * 1.18 + 7.7
+        size *= 0.5
+    }
+    sum
+}
+
+/// The bare land at one point, before any place is levelled into it.
+@overflow(wrap)
+pub fn land_raw(x: f64, z: f64, s: u32) -> f64 {
+    let wx = x + 170.0 * noise(x / 760.0, z / 760.0, s + 1)
+    let wz = z + 170.0 * noise(x / 760.0, z / 760.0, s + 2)
+    let broad = fbm(wx / 1500.0, wz / 1500.0, s + 3, 3)
+    let high = smooth(-0.02, 0.34, fbm(wx / 2300.0, wz / 2300.0, s + 9, 2))
+    let ridge = 1.0 - noise(wx / 620.0, wz / 620.0, s + 12).abs()
+    ridge = ridge * ridge * (0.72 + 0.4 * noise(wx / 210.0, wz / 210.0, s + 13))
+    let rolling = fbm(x / 250.0, z / 250.0, s + 15, 4)
+    let h = 19.0 + broad * 74.0 + high * ridge * 118.0 + rolling * (17.0 + high * 24.0)
+    // Some uplands break into shelves and cliffs.
+    let shelf = high * smooth(0.02, 0.3, noise(x / 420.0, z / 420.0, s + 21))
+    if shelf > 0.0 {
+        let t = h / 17.0
+        let whole = t.floor()
+        h = mix(h, (whole + smooth(0.62, 0.98, t - whole)) * 17.0, shelf * 0.8)
+    }
+    // Low ground settles into wide, shallow basins that water can lie in.
+    if h < 9.0 { h = 9.0 - (9.0 - h) * mix(0.42, 1.0, smooth(9.0, 2.0, h) * 0.24) }
+    let least = -8.0 + noise(x / 60.0, z / 60.0, s + 22)
+    if h < least { h = least }
+    let river = (noise(wx / 1050.0, wz / 1050.0, s + 24) + 0.16 * noise(x / 170.0, z / 170.0, s + 25)).abs()
+    let bed = if h < 34.0 { -2.1 } else { h * 0.5 - 18.0 }
+    let width = mix(0.05, 0.085, smooth(60.0, 4.0, h))
+    h = mix(h, if h < bed { h } else { bed }, 1.0 - smooth(width * 0.24, width, river))
+    h + fbm(x / 21.0, z / 21.0, s + 30, 3) * 0.95 * smooth(-3.0, 3.0, h)
+}
+
+/// A whole tile, row by row from (x0, z0), and how many points were filled:
+/// none if they would not fit.
+pub fn land_grid(mut out: [f64], count_x: u32, count_z: u32, x0: f64, z0: f64, step: f64, seed: u32) -> u32 {
+    let across = count_x.to_u64()
+    let points = across * count_z.to_u64()
+    if points > out.len() || points > 4294967295 { return 0 }
+    let at: u64 = 0
+    for j in 0..count_z {
+        let z = z0 + j.to_f64() * step
+        for i in 0..count_x {
+            out[at] = land_raw(x0 + i.to_f64() * step, z, seed)
+            at += 1
+        }
+    }
+    points.to_u32()
+}

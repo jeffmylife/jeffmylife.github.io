@@ -1,0 +1,146 @@
+// The rules by which live/region.ts and live/scribe.ts keep what travellers
+// leave, as a small machine that is walked through every state it can reach.
+// This proves the rules, and live/region.test.mjs that the code follows them.
+namespace emberwold_core.recall
+
+const DEEDS: u8 = 3
+/// How many had already woken the place, when the record has anything on it.
+const BEFORE: u8 = 5
+
+@derive(Copy, Eq, Hash)
+priv struct Square {
+    /// How many woke it before this story starts. Nothing was ever done here if none.
+    history: u8
+    /// In Convex, in the region's storage, and in its memory while it is awake.
+    record: Option<u8>
+    stored: Option<u8>
+    memory: Option<u8>
+    /// Deeds the region says it has taken, and those it remembers by name.
+    taken: u8
+    known: u8
+}
+
+@derive(Copy, Eq)
+priv enum Event {
+    /// Somebody looks, with Convex answering or not.
+    Look { answers: bool }
+    /// A room hands on a deed, for the first time or again.
+    Tell { deed: u8, answers: bool }
+    /// The region hands the square to the scribe, who writes it down.
+    Save
+    Sleep
+}
+
+@derive(Copy)
+priv struct Rules {
+    /// Knowing "nothing was here" from "nobody could say".
+    careful: bool = true
+    /// Remembering deeds by name.
+    named: bool = true
+    /// Keeping nothing for a square nobody changed.
+    bare: bool = true
+}
+
+@derive(Copy)
+priv struct Opened { s: Square, sure: bool }
+
+priv fn opened(r: Rules, s: Square, answers: bool) -> Opened {
+    if s.memory.is_some() { return Opened { s, sure: true } }
+    if s.stored.is_some() { return Opened { s: Square { memory: s.stored, ..s }, sure: true } }
+    if !answers && r.careful { return Opened { s, sure: false } }
+    let found: Option<u8> = if answers { s.record } else { .None }
+    let memory: Option<u8> = .Some(found ?? 0)
+    let stored: Option<u8> = if found.is_some() || !r.bare { memory } else { .None }
+    Opened { s: Square { memory, stored, ..s }, sure: true }
+}
+
+priv fn count(bits: u8) -> u8 { (bits & 1) + (bits >> 1 & 1) + (bits >> 2 & 1) }
+
+impl verify.Model<Square, Event> for Rules {
+    fn init(_m: Self, mut out: Vec<Square>) {
+        out.push(Square { history: 0, record: .None, stored: .None, memory: .None, taken: 0, known: 0 })
+        out.push(Square { history: BEFORE, record: .Some(BEFORE), stored: .None, memory: .None, taken: 0, known: 0 })
+    }
+    fn actions(_m: Self, _s: Square, mut out: Vec<Event>) {
+        for answers in [true, false] {
+            out.push(Event.Look { answers })
+            for deed in 0..DEEDS { out.push(Event.Tell { deed, answers }) }
+        }
+        out.push(Event.Save)
+        out.push(Event.Sleep)
+    }
+    fn step(m: Self, s: Square, a: Event) -> Option<Square> {
+        match a {
+            .Look { answers } => .Some(opened(m, s, answers).s),
+            .Tell { deed, answers } => {
+                let o = opened(m, s, answers)
+                if !o.sure { return .Some(o.s) }
+                let bit = 1u8 << deed
+                if m.named && o.s.known & bit != 0 { return .Some(o.s) }
+                // Enough to see that something was counted twice, and no more.
+                let n = std.num.min((o.s.memory ?? 0) + 1, BEFORE + DEEDS + 1)
+                .Some(Square { memory: .Some(n), stored: .Some(n), taken: o.s.taken | bit, known: o.s.known | bit, ..o.s })
+            },
+            .Save => if s.stored.is_some() { .Some(Square { record: s.stored, ..s }) } else { .None },
+            .Sleep => .Some(Square { memory: .None, ..s }),
+        }
+    }
+    fn check(_m: Self, s: Square, mut broken: Vec<verify.FailureId>) {
+        let all = s.history + count(s.taken)
+        if (s.record ?? 0) < s.history {
+            broken.push(verify.FailureId.invariant("history", verify.FailureKind.Custom("wiped")))
+        }
+        if s.stored.is_some() && (s.stored ?? 0) != all {
+            broken.push(verify.FailureId.invariant("deeds", verify.FailureKind.Custom("miscounted")))
+        }
+        if s.history == 0 && s.taken == 0 && (s.stored.is_some() || s.record.is_some()) {
+            broken.push(verify.FailureId.invariant("untouched", verify.FailureKind.Custom("stored")))
+        }
+        // Once taken, a deed is in storage, so sleeping cannot lose it.
+        if s.taken != 0 && s.stored.is_none() {
+            broken.push(verify.FailureId.invariant("deeds", verify.FailureKind.Custom("lost")))
+        }
+    }
+}
+
+impl verify.Named<Event> for Rules {
+    fn action_name(_m: Self, a: Event) -> str {
+        match a {
+            .Look { answers } => if answers { "look" } else { "look while Convex is silent" },
+            .Tell { deed, answers } => if answers { "tell $deed" } else { "tell $deed while Convex is silent" },
+            .Save => "save",
+            .Sleep => "sleep",
+        }
+    }
+}
+
+priv fn walked(r: Rules) -> verify.Proof<Event> {
+    let spec = verify.spec<Rules, Square, Event>(r)
+    let found = spec.try_explore(.{ name: "recall" })
+    found.verdict
+}
+
+test "no order of events wipes the record, counts a deed twice, or stores an untouched square" {
+    walked(Rules {}).assert_proved()
+}
+
+test "the same walk finds the mistakes it is there to find" {
+    let miscounted = verify.BreakOptions { op: .Some("deeds"), kind: .Some(verify.FailureKind.Custom("miscounted")) }
+    let kept = verify.BreakOptions { op: .Some("untouched"), kind: .Some(verify.FailureKind.Custom("stored")) }
+    verify.breaks("silence taken for an empty square", walked(Rules { careful: false }), miscounted).assert_caught()
+    verify.breaks("deeds without names", walked(Rules { named: false }), miscounted).assert_caught()
+    verify.breaks("empty squares kept", walked(Rules { bare: false }), kept).assert_caught()
+}
+
+// What used to happen: Convex was silent once, and the next change wrote over
+// everything it had.
+test "taking silence for an empty square wipes the record, and these rules do not" {
+    for careful in [false, true] {
+        let r = Rules { careful, ..Rules {} }
+        let s = Square { history: BEFORE, record: .Some(BEFORE), stored: .None, memory: .None, taken: 0, known: 0 }
+        for e in [Event.Tell { deed: 0, answers: false }, Event.Save] {
+            s = verify.Model.step(r, s, e) ?? s
+        }
+        assert (s.record ?? 0) == (if careful { BEFORE } else { 1 })
+    }
+}

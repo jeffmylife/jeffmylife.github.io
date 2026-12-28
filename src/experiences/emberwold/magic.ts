@@ -38,7 +38,7 @@ export class Magic {
   ride: { from: V; to: V; t: number; long: number } | null = null;
   rush = 0;
 
-  onThrow: () => void = () => {};
+  onThrow: (flight: { from: V; to: V; curl: 1 | -1; duration: number }) => void = () => {};
   onLand: (x: number, z: number) => void = () => {};
   onWake: (p: Place) => void = () => {};
   onRide: () => void = () => {};
@@ -112,14 +112,15 @@ export class Magic {
     this.heart = heart;
     this.t = 0;
     this.grew = false;
-    this.curl = Math.random() < 0.5 ? -1 : 1;
+    const curl: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
+    this.curl = curl;
     const dx = to[0] - head[0],
       dz = to[2] - head[2],
       l = Math.hypot(dx, dz) || 1;
     this.side = [-dz / l, 0, dx / l];
     this.long = clamp(Math.hypot(dx, to[1] - head[1], dz) / speed, 0.24, 3.4);
     [this.x, this.y, this.z] = head;
-    this.onThrow();
+    this.onThrow({ from: [...head], to: [...to], curl, duration: Math.round(this.long * 1000) });
   }
 
   // A second click goes to the flame, once it has learned how.

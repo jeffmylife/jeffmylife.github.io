@@ -96,6 +96,8 @@ export class Land {
     this.seed = hashName(name || "nowhere") % 100_000_007;
   }
 
+  // blood/emberwold-core/terrain.blood does the same sums in the same order, so
+  // change them together: `pnpm test:wasm` compares every bit.
   private raw(x: number, z: number) {
     const s = this.seed;
     const wx = x + 170 * noise(x / 760, z / 760, s + 1),
@@ -196,9 +198,9 @@ export class Land {
     return found;
   }
 
-  height(x: number, z: number) {
-    const h = this.raw(x, z),
-      site = this.siteAt(x, z);
+  // `h` is the bare land here, for anyone who has it already.
+  height(x: number, z: number, h = this.raw(x, z)) {
+    const site = this.siteAt(x, z);
     const dx = x - site.x,
       dz = z - site.z,
       d = Math.hypot(dx, dz);

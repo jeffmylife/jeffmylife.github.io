@@ -20,9 +20,12 @@
     "wasm:fps": "zig build-exe wasm/jello-fps/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 262144 --initial-memory=2097152 --max-memory=2097152 -femit-bin=public/wasm/jello-fps.wasm",
     "wasm:vespers": "zig build-exe wasm/vespers/src/main.zig -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 131072 --initial-memory=1048576 --max-memory=1048576 -femit-bin=public/wasm/vespers.wasm",
     "wasm:nocturne": "zig build-exe -O ReleaseFast -target wasm32-freestanding -fno-entry -rdynamic -fstrip --stack 131072 --initial-memory=1048576 --max-memory=1048576 -femit-bin=public/wasm/nocturne.wasm wasm/nocturne/main.zig",
+    "wasm:emberwold": "cd blood/emberwold-core && BLOOD_WASM_LD=${BLOOD_WASM_LD:-/opt/homebrew/opt/lld@20/bin/wasm-ld} ${BLOOD:-$HOME/.blood/bin/blood} build . --release --opt z --target wasm32-unknown-unknown --emit cdylib -o ../../public/wasm/emberwold-core.wasm",
     "nocturne:standalone": "node scripts/build-vespers.mjs --nocturne",
     "vespers:standalone": "node scripts/build-vespers.mjs",
-    "test:wasm": "node --test wasm/*/engine.test.mjs"
+    "test:wasm": "node --test wasm/*/engine.test.mjs blood/*/parity.test.mjs",
+    "test:blood": "cd blood/emberwold-core && ${BLOOD:-$HOME/.blood/bin/blood} test . && ${BLOOD:-$HOME/.blood/bin/blood} lint",
+    "test:live": "node --test live/*.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

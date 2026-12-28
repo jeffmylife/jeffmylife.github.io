@@ -1,0 +1,183 @@
+namespace emberwold_core
+
+priv const REST: Knot = Knot {
+    slot: 0, age: 0.0, x: 0.0, z: 0.0, speed: 0.0, heading: 0.0,
+    yaw: 0.0, turn: 0.0, state: 0, on_ground: true, y: .None,
+}
+
+priv fn sent(k: Knot) -> Knot {
+    let out = Vec.filled<u8>(12, 0)
+    let i = tile_of(k.x)
+    let j = tile_of(k.z)
+    let size = pack(mut out.items.slice_mut(0, 12), k, i, j)
+    let .Some(read) = unpack(out.view_of(), i, j) else { return Knot { slot: 9999, ..REST } }
+    if read.1 != size { return Knot { slot: 9998, ..REST } }
+    read.0
+}
+
+/// How far apart two angles are, whichever way round is shorter.
+priv fn apart(a: f64, b: f64) -> f64 {
+    let d = ((a - b) / TURN + 0.5).fract()
+    let on = if d < 0.0 { d + 1.0 } else { d }
+    ((on - 0.5) * TURN).abs()
+}
+
+priv fn close(a: f64, b: f64, off: f64) -> bool { (a - b).abs() <= off }
+
+// Every field is rounded by itself, so going through every code of each one
+// covers everything a knot can say.
+test "every value a knot can carry comes back exactly" {
+    for n in 0..1024u32 { assert sent(Knot { slot: n, ..REST }).slot == n }
+    for n in 0..128u32 {
+        let v = n.to_f64()
+        assert sent(Knot { age: v * 8.0, ..REST }).age == v * 8.0
+        assert sent(Knot { speed: v / 16.0, ..REST }).speed == v / 16.0
+    }
+    for n in 0..256u32 {
+        let a = n.to_f64() * (TURN / 256.0)
+        let k = sent(Knot { heading: a, yaw: TURN - a, ..REST })
+        assert k.heading == a
+        assert k.yaw == (if n == 0 { 0.0 } else { (256 - n).to_f64() * (TURN / 256.0) })
+    }
+    for n in 0..31u32 {
+        let w = turn_of(n.to_f64() - 15.0)
+        assert sent(Knot { turn: w, ..REST }).turn == w
+    }
+    for n in 0..16u32 { assert sent(Knot { state: n, ..REST }).state == n }
+    for n in 0..16384u32 {
+        let v = n.to_f64() / FINE
+        let k = sent(Knot { x: v, z: v - TILE * 3.0, ..REST })
+        assert k.x == v && k.z == v - TILE * 3.0
+    }
+    for n in 0..65536u32 {
+        let y = (n.to_f64() - 32768.0) / FINE
+        assert (sent(Knot { on_ground: false, y: .Some(y), ..REST }).y ?? 9999.0) == y
+    }
+}
+
+test "one field never spills into another" {
+    let full = Knot {
+        slot: 1023, age: 1016.0, x: 255.984375, z: 255.984375, speed: 7.9375, heading: TURN * 255.0 / 256.0,
+        yaw: TURN * 255.0 / 256.0, turn: 4.0, state: 15, on_ground: true, y: .None,
+    }
+    for skip in 0..9u32 {
+        let k = Knot {
+            slot: if skip == 0 { 0 } else { full.slot }
+            age: if skip == 1 { 0.0 } else { full.age }
+            x: if skip == 2 { 0.0 } else { full.x }
+            z: if skip == 3 { 0.0 } else { full.z }
+            speed: if skip == 4 { 0.0 } else { full.speed }
+            heading: if skip == 5 { 0.0 } else { full.heading }
+            yaw: if skip == 6 { 0.0 } else { full.yaw }
+            turn: if skip == 7 { 0.0 } else { full.turn }
+            state: if skip == 8 { 0 } else { full.state }
+            on_ground: true
+            y: .None
+        }
+        let r = sent(k)
+        assert r.slot == k.slot && r.age == k.age && r.x == k.x && r.z == k.z && r.speed == k.speed
+        assert apart(r.heading, k.heading) < 0.000001 && apart(r.yaw, k.yaw) < 0.000001
+        assert r.turn == k.turn && r.state == k.state && r.on_ground && r.y.is_none()
+    }
+}
+
+test "rounding is never worse than half a step" {
+    verify.property(seed: 494, trials: 4000) { mut t =>
+        let real = (t.draw<u32>().to_f64() / 4294967296.0 - 0.5) * 1000000.0
+        let more = (t.draw<u32>().to_f64() / 4294967296.0 - 0.5) * 1000000.0
+        let angle = (t.draw<u32>().to_f64() / 4294967296.0 - 0.5) * 60.0
+        let part = t.draw<u32>().to_f64() / 4294967296.0
+        let k = Knot {
+            slot: 1, age: part * 1016.0, x: real, z: more, speed: part * 7.9375, heading: angle,
+            yaw: -angle, turn: part * 8.0 - 4.0, state: 0, on_ground: false, y: .Some(part * 1000.0 - 500.0),
+        }
+        let r = sent(k)
+        close(r.x, k.x, 0.0078126) && close(r.z, k.z, 0.0078126)
+            && close(r.age, k.age, 4.0) && close(r.speed, k.speed, 0.03125)
+            && apart(r.heading, k.heading) <= TURN / 512.0 + 0.0000001
+            && apart(r.yaw, k.yaw) <= TURN / 512.0 + 0.0000001
+            && close(r.turn, k.turn, 0.262)
+            && close(r.y ?? 9999.0, k.y ?? 0.0, 0.0078126)
+    }
+}
+
+test "the last millimetres of a tile belong to the next one" {
+    assert tile_of(255.99) == 0.0
+    assert tile_of(255.995) == 1.0
+    assert tile_of(-0.001) == 0.0
+    assert tile_of(-0.01) == -1.0
+    for x in [255.98f64, 255.99, 255.995, 256.0, -0.001, -0.01, -256.0, -256.004, 4999999.999] {
+        assert close(sent(Knot { x, z: -x, ..REST }).x, x, 0.0078126)
+        assert close(sent(Knot { x, z: -x, ..REST }).z, -x, 0.0078126)
+    }
+}
+
+test "angles go round, and what is out of range is held at the edge" {
+    assert angle_code(TURN) == 0 && angle_code(-TURN) == 0 && angle_code(TURN * 5.0) == 0
+    assert angle_code(TURN * 0.999) == 0
+    assert angle_code(-TURN / 256.0) == 255
+    assert angle_code(TURN * 1.25) == 64
+    let k = sent(Knot { age: 5000.0, speed: 40.0, turn: -9.0, on_ground: false, y: .Some(9999.0), ..REST })
+    assert k.age == 1016.0 && k.speed == 7.9375 && k.turn == -4.0 && (k.y ?? 0.0) == 32767.0 / 64.0
+    let bad = sent(Knot { age: std.f64.NAN, speed: std.f64.NAN, heading: std.f64.INFINITY, yaw: std.f64.NAN, turn: std.f64.NAN, ..REST })
+    assert bad.age == 0.0 && bad.speed == 0.0 && bad.heading == 0.0 && bad.yaw == 0.0 && bad.turn == 0.0
+}
+
+test "height is only sent off the ground, and a short buffer is refused" {
+    let out = Vec.filled<u8>(12, 0)
+    let low = Knot { on_ground: true, y: .Some(5.0), ..REST }
+    let tall = Knot { on_ground: false, y: .Some(5.0), ..REST }
+    assert pack(mut out.items.slice_mut(0, 12), low, 0.0, 0.0) == 10
+    assert pack(mut out.items.slice_mut(0, 9), low, 0.0, 0.0) == 0
+    assert pack(mut out.items.slice_mut(0, 11), tall, 0.0, 0.0) == 0
+    assert pack(mut out.items.slice_mut(0, 12), tall, 0.0, 0.0) == 12
+    assert unpack(out.view_of()[0..11], 0.0, 0.0).is_none()
+    assert unpack(out.view_of()[0..9], 0.0, 0.0).is_none()
+    assert unpack(out.view_of(), 0.0, 0.0).is_some()
+}
+
+test "without turning a knot goes straight, and nearly not turning is nearly straight" {
+    let k = Knot { speed: 4.0, heading: 0.0, ..REST }
+    let p = predict(k, 1.0)
+    assert p.x == 0.0 && close(p.z, -4.0, 0.000000001) && close(p.vz, -4.0, 0.000000001)
+    let quarter = predict(Knot { heading: TURN / 4.0, ..k }, 1.0)
+    assert close(quarter.x, -4.0, 0.000000001) && close(quarter.z, 0.0, 0.000000001)
+    // Coming down to nothing the arc closes in on the line, without a jump
+    // where the series takes over.
+    let w: f64 = 0.1
+    for n in 0..60u32 {
+        for way in [1.0f64, -1.0] {
+            let a = predict(Knot { turn: w * way, ..k }, 1.0)
+            assert close(a.x, p.x, 2.0 * w + 0.000000001) && close(a.z, p.z, 2.0 * w * w + 0.000000001)
+        }
+        w *= 0.7
+    }
+    let under = predict(Knot { turn: 0.0000999999, ..k }, 1.0)
+    let over = predict(Knot { turn: 0.0001000001, ..k }, 1.0)
+    assert close(under.x, over.x, 0.00000001) && close(under.z, over.z, 0.00000001)
+}
+
+test "an arc keeps its speed, and going on from the middle ends in the same place" {
+    verify.property(seed: 77, trials: 4000) { mut t =>
+        let part = t.draw<u32>().to_f64() / 4294967296.0
+        let turn = turn_of(t.pick(31).to_f64() - 15.0)
+        let k = Knot { speed: 0.5 + part * 7.0, heading: part * 20.0, yaw: 1.0, turn, ..REST }
+        let half = 0.05 + t.draw<u32>().to_f64() / 4294967296.0 * 0.65
+        let mid = predict(k, half)
+        let end = predict(k, half * 2.0)
+        let on = predict(Knot { x: mid.x, z: mid.z, heading: mid.heading, yaw: mid.yaw, ..k }, half)
+        let pace = (end.vx * end.vx + end.vz * end.vz).sqrt()
+        close(on.x, end.x, 0.000000001) && close(on.z, end.z, 0.000000001)
+            && close(on.yaw, end.yaw, 0.000000001) && close(pace, k.speed, 0.000000001)
+    }
+}
+
+test "a knot is not carried backwards, or past its reach" {
+    let k = Knot { speed: 6.0, heading: 0.7, turn: 1.0, ..REST }
+    let before = predict(k, -3.0)
+    let last = predict(k, REACH)
+    let later = predict(k, 60.0)
+    assert before.x == 0.0 && before.z == 0.0
+    assert last.x == later.x && last.z == later.z && last.yaw == later.yaw
+    assert later.vx == 0.0 && later.vz == 0.0
+}

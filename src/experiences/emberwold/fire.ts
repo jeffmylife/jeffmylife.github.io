@@ -65,7 +65,11 @@ ${Object.values(tints)
   return mix(c, own, .8);
 }
 `;
-const sparks = 900;
+// Sparks are two rings, and each only ever overwrites itself: however many
+// travellers stand close by, they cannot put out your own.
+const own = 900;
+export const strangers = 600;
+const sparks = own + strangers;
 const most = { flames: 64, glints: 150 };
 
 export class FireShow {
@@ -83,6 +87,7 @@ export class FireShow {
   // x y z, velocity, life, span, size, colour, drift
   private readonly bits = new Float32Array(sparks * 13);
   private next = 0;
+  private nextStranger = 0;
   private readonly materials: ShaderMaterial[] = [];
 
   constructor(
@@ -262,16 +267,28 @@ void main() {
     colour: Color,
     bright: number,
     drift = 1,
+    // Thrown by somebody else.
+    others = false,
   ) {
     const b = this.bits,
-      k = this.next * 13;
-    this.next = (this.next + 1) % sparks;
+      k = (others ? own + this.nextStranger : this.next) * 13;
+    if (others) this.nextStranger = (this.nextStranger + 1) % strangers;
+    else this.next = (this.next + 1) % own;
     b.set(
       [x, y, z, vx, vy, vz, 0, span, size, colour.r * bright, colour.g * bright, colour.b * bright, drift],
       k,
     );
   }
-  burst(x: number, y: number, z: number, count: number, speed: number, colour: Color, bright = 5) {
+  burst(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    speed: number,
+    colour: Color,
+    bright = 5,
+    others = false,
+  ) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * 6.283,
         e = Math.random() * 2 - 1,
@@ -288,6 +305,8 @@ void main() {
         0.02 + Math.random() * 0.03,
         colour,
         bright,
+        1,
+        others,
       );
     }
   }
@@ -344,7 +363,7 @@ void main() {
     time: number,
     ox: number,
     oz: number,
-    fires: { x: number; y: number; z: number; size: number; level: number; magic?: number; dye?: number }[],
+    fires: { x: number; y: number; z: number; size: number; level: number; magic?: number; dye?: number; seed?: number }[],
     glints: { x: number; y: number; z: number; size: number; colour: Color; level: number }[],
   ) {
     const { bits: b } = this,
@@ -391,7 +410,7 @@ void main() {
       this.flamePlace.setXYZW(m, f.x - ox, f.y, f.z - oz, f.size * (0.4 + 0.6 * f.level));
       this.flameKind.setXYZW(
         m++,
-        (((f.x * 0.37 + f.z * 0.61 + f.size) % 1) + 1) % 1,
+        f.seed ?? (((f.x * 0.37 + f.z * 0.61 + f.size) % 1) + 1) % 1,
         f.magic ?? 0,
         Math.min(1, 0.35 + f.level * 0.65),
         f.dye ?? 0,

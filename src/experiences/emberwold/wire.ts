@@ -6,7 +6,7 @@
 // Lands with the same name are the same land, so names are tidied the same way.
 export const clean = (name: string) => name.trim().replace(/\s+/g, " ").slice(0, 24) || "Hollowmere";
 
-export const crowd = 100; // travellers in one copy of a land
+export const crowd = 200; // travellers in one copy of a land
 export const view = 1300; // metres at which another torch can be seen
 export const headerSize = 8;
 export const recordSize = 24;
@@ -91,11 +91,293 @@ export type Up =
   | { t: "root"; p: number[] }
   | { t: "look"; r: string }
   | { t: "hail" }
-  | { t: "all" };
+  | { t: "all" }
+  | { t: "hour"; hour: number }
+  | {
+      t: "flame";
+      from: [number, number, number];
+      to: [number, number, number];
+      curl: 1 | -1;
+      duration: number;
+    };
 export type Down =
-  | { t: "hi"; id: number; copy: number; people: number; hour: number | null }
-  | { t: "came" | "gone"; id: number; people: number }
-  | { t: "hail"; id: number }
-  | { t: "wake"; k: string; id: number; flame: number }
-  | { t: "bloom" | "root"; p: number[]; id: number }
-  | { t: "region"; r: string; traces: import("./traces").Traces };
+  | {
+      t: "hi";
+      slot: number;
+      copy: number;
+      people: number;
+      time: number;
+      sky: SkyEvent | null;
+      flames: Record<number, number>;
+    }
+  | { t: "came"; slot: number; flame: number; people: number }
+  | { t: "gone"; slot: number; people: number }
+  | { t: "hail"; slot: number; t0: number }
+  | { t: "wake"; k: string; slot: number; flame: number }
+  | { t: "bloom" | "root"; p: number[]; slot: number }
+  | { t: "region"; r: string; traces: import("./traces").Traces }
+  | SkyEvent
+  | FlameEvent;
+
+// Sixteen real minutes to a day (hours per millisecond), and how much faster
+// the sky turns when everybody in the land hurries it together.
+export const hourRateV2 = 24 / (16 * 60_000);
+export const hurryBoostV2 = 480;
+
+// ---- Wire v2
+//
+// Nothing speaks this yet. It is the agreement that live/room.ts and company.ts
+// move to together: old and new cannot share a room, so the room's name has to
+// say which it is. blood/emberwold-core/wire.blood writes the same bytes, and
+// blood/emberwold-core/parity.test.mjs holds the two to each other.
+//
+// A knot says "at this moment I was here, moving like this". Everybody runs the
+// same `predictKnotV2` from it, so a traveller only speaks when the prediction
+// has gone wrong. Whoever sends must predict from their own knot as it was
+// *read back*, not as it was meant, or the two sides slowly disagree.
+//
+// A knot is 10 bytes, bits counted from the lowest of the first byte:
+//
+//    0  slot      10  which traveller in this room
+//   10  age        7  8 ms steps before the frame's time
+//   17  x         14  1/64 m steps from the west side of a 256 m tile
+//   31  z         14  the same from its north side
+//   45  speed      7  1/16 m/s steps
+//   52  heading    8  the way they are moving, 256 steps to a turn
+//   60  yaw        8  the way they are looking
+//   68  turn       5  sixteen more than n, where n|n| / 56.25 is radians a second
+//   73  state      4  `bits`, as in v1
+//   77  on ground  1  their height is the land's, so nobody has to send it
+//   78  has y      1  two more bytes follow: y in 1/64 m steps, signed
+//   79  spare      1  zero
+//
+// A frame is an 8 byte header and then tiles, each 6 bytes and its knots.
+
+export const wireV2 = 2;
+export const tileV2 = 256; // metres
+export const slotsV2 = 1024;
+export const headerSizeV2 = 8;
+export const tileSizeV2 = 6;
+export const knotSizeV2 = 10;
+export const tallKnotSizeV2 = 12;
+export const oldestV2 = 127 * 8; // ms, the greatest age a knot can have
+export const reachV2 = 1.5; // seconds a knot is carried forward before it stands still
+// `step` goes up to the server with a single knot in it. The others come down.
+export const framesV2 = { near: 1, far: 2, step: 3 } as const;
+
+export interface Knot {
+  slot: number;
+  // Milliseconds from this moment to the time of the frame that carries it. A
+  // knot too old to say so must be moved on with `predictKnotV2` first.
+  age: number;
+  x: number;
+  z: number;
+  speed: number;
+  // Radians, turning the way yaw does: 0 moves towards -z, and a quarter turn
+  // towards -x.
+  heading: number;
+  yaw: number;
+  // Radians a second, for the heading and the yaw alike.
+  turn: number;
+  state: number;
+  onGround: boolean;
+  // Their own height, which is only sent while off the ground: on a bridge, a
+  // floor, or in the air. Null when off the ground means it was not told.
+  y: number | null;
+}
+export interface Ahead {
+  x: number;
+  z: number;
+  heading: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+}
+export interface FrameV2 {
+  kind: number;
+  people: number;
+  // Milliseconds on the room's clock. It wraps every 49 days: see `sinceV2`.
+  time: number;
+  tiles: { i: number; j: number; knots: Knot[] }[];
+}
+// Sent only when the pace of the sky changes, and to whoever arrives. The hour
+// at any later time follows from it. Both are JSON text, on the room's clock.
+export interface SkyEvent {
+  t: "sky";
+  t0: number;
+  hour0: number;
+  rate: number; // hours a millisecond
+  hurriers: number;
+}
+// One flight of a flame, enough to fly it again exactly as magic.ts does.
+export interface FlameEvent {
+  t: "flame";
+  slot: number;
+  t0: number;
+  from: [number, number, number];
+  to: [number, number, number];
+  curl: 1 | -1;
+  duration: number; // ms
+}
+
+const fineV2 = 64;
+const stepsV2 = tileV2 * fineV2;
+// The nearest whole number, halves upwards, kept between two limits. What is
+// not a number becomes the lower one.
+const whole = (v: number, lo: number, hi: number) => {
+  const n = Math.floor(v + 0.5);
+  return n >= lo ? (n <= hi ? n : hi) : lo;
+};
+const angleCode = (a: number) => {
+  const n = Math.floor(a * (256 / turn) + 0.5);
+  return whole(n - Math.floor(n / 256) * 256, 0, 255);
+};
+const turnCode = (w: number) => {
+  const n = whole(Math.sqrt(Math.abs(w) * 56.25), 0, 15);
+  return (w < 0 ? -n : n) + 16;
+};
+
+// The tile a coordinate belongs to. Not simply floor(x / 256): the last few
+// millimetres of a tile round up into the next one.
+export const tileOfV2 = (v: number) => Math.floor(Math.floor(v * fineV2 + 0.5) / stepsV2);
+export const knotSizeOfV2 = (k: Knot) => (!k.onGround && k.y !== null ? tallKnotSizeV2 : knotSizeV2);
+
+// Write a knot at `o`, measured from tile (i, j), and say how long it was.
+export function packKnotV2(d: DataView, o: number, k: Knot, i = tileOfV2(k.x), j = tileOfV2(k.z)) {
+  const x = whole(k.x * fineV2 - i * stepsV2, 0, stepsV2 - 1),
+    z = whole(k.z * fineV2 - j * stepsV2, 0, stepsV2 - 1),
+    yaw = angleCode(k.yaw),
+    tall = !k.onGround && k.y !== null;
+  d.setUint32(o, (k.slot & 1023) | (whole(k.age / 8, 0, 127) << 10) | (x << 17) | (z << 31), true);
+  d.setUint32(
+    o + 4,
+    (z >> 1) | (whole(k.speed * 16, 0, 127) << 13) | (angleCode(k.heading) << 20) | (yaw << 28),
+    true,
+  );
+  d.setUint16(
+    o + 8,
+    (yaw >> 4) |
+      (turnCode(k.turn) << 4) |
+      ((k.state & 15) << 9) |
+      (Number(k.onGround) << 13) |
+      (Number(tall) << 14),
+    true,
+  );
+  if (!tall) return knotSizeV2;
+  d.setInt16(o + 10, whole(k.y! * fineV2 + 32768, 0, 65535) - 32768, true);
+  return tallKnotSizeV2;
+}
+export function unpackKnotV2(d: DataView, o: number, i: number, j: number): Knot {
+  const a = d.getUint32(o, true),
+    b = d.getUint32(o + 4, true),
+    c = d.getUint16(o + 8, true),
+    n = ((c >> 4) & 31) - 16;
+  return {
+    slot: a & 1023,
+    age: ((a >> 10) & 127) * 8,
+    x: i * tileV2 + ((a >> 17) & 16383) / fineV2,
+    z: j * tileV2 + ((a >>> 31) | ((b & 8191) << 1)) / fineV2,
+    speed: ((b >> 13) & 127) / 16,
+    heading: ((b >> 20) & 255) * (turn / 256),
+    yaw: ((b >>> 28) | ((c & 15) << 4)) * (turn / 256),
+    turn: (n * Math.abs(n)) / 56.25,
+    state: (c >> 9) & 15,
+    onGround: !!((c >> 13) & 1),
+    y: (c >> 14) & 1 ? d.getInt16(o + 10, true) / fineV2 : null,
+  };
+}
+
+// Where a knot has got to after some seconds: along an arc, or a straight line
+// when it is not turning.
+export function predictKnotV2(
+  k: Pick<Knot, "x" | "z" | "speed" | "heading" | "yaw" | "turn">,
+  seconds: number,
+): Ahead {
+  const t = seconds > 0 ? Math.min(seconds, reachV2) : 0,
+    a = k.turn * t,
+    // sin(a)/a and (1 - cos(a))/a lose their digits near nothing, so use their series.
+    straight = Math.abs(a) < 1e-4,
+    along = straight ? t * (1 - (a * a) / 6) : Math.sin(a) / k.turn,
+    aside = straight ? t * a * 0.5 : (1 - Math.cos(a)) / k.turn,
+    vx = -Math.sin(k.heading) * k.speed,
+    vz = -Math.cos(k.heading) * k.speed,
+    heading = k.heading + a,
+    pace = seconds < reachV2 ? k.speed : 0;
+  return {
+    x: k.x + vx * along + vz * aside,
+    z: k.z + vz * along - vx * aside,
+    heading,
+    yaw: k.yaw + a,
+    vx: -Math.sin(heading) * pace,
+    vz: -Math.cos(heading) * pace,
+  };
+}
+
+// Milliseconds from one time on the room's clock to another, however it wrapped.
+export const sinceV2 = (from: number, to: number) => (to - from) | 0;
+
+export function writeHeaderV2(d: DataView, h: Omit<FrameV2, "tiles"> & { tiles: number }) {
+  d.setUint8(0, (wireV2 << 4) | h.kind);
+  d.setUint8(1, h.tiles);
+  d.setUint16(2, h.people, true);
+  d.setUint32(4, h.time, true);
+}
+// Null for anything that is not a v2 frame.
+export function readHeaderV2(d: DataView) {
+  if (d.byteLength < headerSizeV2 || d.getUint8(0) >> 4 !== wireV2) return null;
+  return {
+    kind: d.getUint8(0) & 15,
+    tiles: d.getUint8(1),
+    people: d.getUint16(2, true),
+    time: d.getUint32(4, true),
+  };
+}
+// A tile's knots are measured from its corner, so once written it can be copied
+// as it is to everybody who should see it.
+export function writeTileV2(d: DataView, o: number, i: number, j: number, knots: number) {
+  d.setInt16(o, i, true);
+  d.setInt16(o + 2, j, true);
+  d.setUint16(o + 4, knots, true);
+}
+export const readTileV2 = (d: DataView, o: number) => ({
+  i: d.getInt16(o, true),
+  j: d.getInt16(o + 2, true),
+  knots: d.getUint16(o + 4, true),
+});
+
+export function packFrameV2(f: FrameV2) {
+  let size = headerSizeV2;
+  for (const t of f.tiles) size += t.knots.reduce((n, k) => n + knotSizeOfV2(k), tileSizeV2);
+  const d = new DataView(new ArrayBuffer(size));
+  writeHeaderV2(d, { ...f, tiles: f.tiles.length });
+  let o = headerSizeV2;
+  for (const { i, j, knots } of f.tiles) {
+    writeTileV2(d, o, i, j, knots.length);
+    o += tileSizeV2;
+    for (const k of knots) o += packKnotV2(d, o, k, i, j);
+  }
+  return d;
+}
+// Null for anything cut short, too long, or not a v2 frame. Frames come from
+// strangers, so nothing about them is taken on trust.
+export function unpackFrameV2(d: DataView): FrameV2 | null {
+  const head = readHeaderV2(d);
+  if (!head) return null;
+  const tiles: FrameV2["tiles"] = [];
+  let o = headerSizeV2;
+  for (let n = 0; n < head.tiles; n++) {
+    if (o + tileSizeV2 > d.byteLength) return null;
+    const { i, j, knots: count } = readTileV2(d, o),
+      knots: Knot[] = [];
+    o += tileSizeV2;
+    for (let q = 0; q < count; q++) {
+      if (o + knotSizeV2 > d.byteLength) return null;
+      const size = d.getUint8(o + 9) & 64 ? tallKnotSizeV2 : knotSizeV2;
+      if (o + size > d.byteLength) return null;
+      knots.push(unpackKnotV2(d, o, i, j));
+      o += size;
+    }
+    tiles.push({ i, j, knots });
+  }
+  return o === d.byteLength ? { ...head, tiles } : null;
+}

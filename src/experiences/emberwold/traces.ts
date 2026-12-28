@@ -19,8 +19,11 @@ export interface Traces {
   // One end x, y, z, the other end x, y, z, grown.
   roots: number[][];
 }
-export type Change =
-  { t: "wake"; k: string; flame: number } | { t: "bloom"; p: number[] } | { t: "root"; p: number[] };
+// `op` names this one deed, so that telling a region twice changes it once. The
+// server gives it: `check` never passes on one that a traveller sent.
+export type Change = { op?: string } & (
+  { t: "wake"; k: string; flame: number } | { t: "bloom"; p: number[] } | { t: "root"; p: number[] }
+);
 
 const day = 86400;
 const limits = { blooms: 160, roots: 40 };

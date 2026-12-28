@@ -7,6 +7,10 @@ interface Page {
   region: string;
   traces: Traces;
 }
+// "absent" is only ever said when the record itself says so. Anything less sure
+// is "unavailable", and whoever asked must not write as if the square were empty.
+export type RecallResult = { status: "found"; traces: Traces } | { status: "absent" } | { status: "unavailable" };
+
 const often = 60_000;
 const batch = 100;
 const recalls = 2000; // a day
@@ -16,26 +20,38 @@ const recalls = 2000; // a day
 // many people play, that is never more than 44,640 calls in a month, plus at
 // most 62,000 to look up squares that have not been opened before.
 export class Scribe extends DurableObject<Bindings> {
+  // Squares known to be empty, for as long as this is awake. Nobody else writes
+  // to the record, so it stays true until a page for one arrives, and a region
+  // that keeps nothing about being empty does not cost a call each time it wakes.
+  private readonly empty = new Set<string>();
+
   async record(page: Page) {
+    this.empty.delete(`${page.land}@${page.region}`);
     this.ctx.storage.kv.put(`page ${page.land}@${page.region}`, page);
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + often);
   }
 
-  async recall(land: string, region: string): Promise<Traces | null> {
+  async recall(land: string, region: string): Promise<RecallResult> {
     const { kv } = this.ctx.storage,
-      waiting = kv.get<Page>(`page ${land}@${region}`);
-    if (waiting) return waiting.traces;
+      key = `${land}@${region}`,
+      waiting = kv.get<Page>(`page ${key}`);
+    if (waiting) return { status: "found", traces: waiting.traces };
+    if (this.empty.has(key)) return { status: "absent" };
     const today = Math.floor(Date.now() / 86_400_000),
       asked = kv.get<{ today: number; n: number }>("asked"),
       n = asked?.today === today ? asked.n : 0;
-    if (!this.env.CONVEX_URL || n >= recalls) return null;
+    if (!this.env.CONVEX_URL || n >= recalls) return { status: "unavailable" };
     kv.put("asked", { today, n: n + 1 });
     try {
       const found = await this.convex("query", "lands:recall", { land, region });
-      return isTraces(found) ? found : null;
+      if (isTraces(found)) return { status: "found", traces: found };
+      if (found !== null) throw Error("Not traces");
+      this.empty.add(key);
+      if (this.empty.size > 5000) this.empty.delete(this.empty.values().next().value!);
+      return { status: "absent" };
     } catch (e) {
       console.warn("recall failed", String(e));
-      return null;
+      return { status: "unavailable" };
     }
   }
 

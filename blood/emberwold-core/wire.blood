@@ -1,0 +1,153 @@
+// Wire v2. A knot says "at this moment I was here, moving like this", and
+// everybody runs the same prediction from it. The bytes match
+// src/experiences/emberwold/wire.ts exactly; the layout is described there.
+namespace emberwold_core
+
+pub const KNOT_BYTES: u64 = 10
+pub const KNOT_BYTES_WITH_Y: u64 = 12
+/// Metres along the side of the square that positions are measured in.
+pub const TILE: f64 = 256.0
+/// Steps to a metre, for x, y and z.
+pub const FINE: f64 = 64.0
+/// Seconds a knot can be carried forward before the walker is taken to have stopped.
+pub const REACH: f64 = 1.5
+const STEPS: f64 = 16384.0
+const TURN: f64 = 6.283185307179586
+
+pub struct Knot {
+    pub slot: u32
+    /// Milliseconds between this moment and the frame that carries it.
+    pub age: f64
+    pub x: f64
+    pub z: f64
+    pub speed: f64
+    pub heading: f64
+    pub yaw: f64
+    pub turn: f64
+    pub state: u32
+    pub on_ground: bool
+    /// Only told while off the ground.
+    pub y: Option<f64>
+}
+
+@derive(Copy)
+pub struct Ahead {
+    pub x: f64
+    pub z: f64
+    pub heading: f64
+    pub yaw: f64
+    pub vx: f64
+    pub vz: f64
+}
+
+/// The nearest whole number, halves upwards, kept between two limits. What is
+/// not a number becomes the lower one.
+priv fn whole(v: f64, lo: f64, hi: f64) -> f64 {
+    let n = (v + 0.5).floor()
+    if n >= lo { if n <= hi { n } else { hi } } else { lo }
+}
+
+/// The tile a coordinate belongs to once it has been rounded to a step, which
+/// at the very edge of a tile can be the next one along.
+pub fn tile_of(v: f64) -> f64 { ((v * FINE + 0.5).floor() / STEPS).floor() }
+
+priv fn within(v: f64, tile: f64) -> u64 {
+    whole(v * FINE - tile * STEPS, 0.0, STEPS - 1.0).to_u64()
+}
+
+/// An angle in 256 steps, going round and round.
+pub fn angle_code(a: f64) -> u64 {
+    let n = (a * (256.0 / TURN) + 0.5).floor()
+    whole(n - (n / 256.0).floor() * 256.0, 0.0, 255.0).to_u64()
+}
+
+/// Turning from -15 to 15, finest where people nearly walk straight.
+pub fn turn_code(w: f64) -> f64 {
+    let n = whole((w.abs() * 56.25).sqrt(), 0.0, 15.0)
+    if w < 0.0 { -n } else { n }
+}
+
+pub fn turn_of(code: f64) -> f64 { code * code.abs() / 56.25 }
+
+/// Write a knot into `out` and say how many bytes it took: none if it does not fit.
+pub fn pack(mut out: [u8], k: Knot, i: f64, j: f64) -> u64 {
+    let tall = !k.on_ground && k.y.is_some()
+    let size = if tall { KNOT_BYTES_WITH_Y } else { KNOT_BYTES }
+    if out.len() < size { return 0 }
+    let yaw = angle_code(k.yaw)
+    let low: u64 = (k.slot.to_u64() & 1023)
+        | whole(k.age / 8.0, 0.0, 127.0).to_u64() << 10
+        | within(k.x, i) << 17
+        | within(k.z, j) << 31
+        | whole(k.speed * 16.0, 0.0, 127.0).to_u64() << 45
+        | angle_code(k.heading) << 52
+        | (yaw & 15) << 60
+    let ground: u64 = if k.on_ground { 1 } else { 0 }
+    let height: u64 = if tall { 1 } else { 0 }
+    let high: u64 = yaw >> 4
+        | (turn_code(k.turn) + 16.0).to_u64() << 4
+        | (k.state.to_u64() & 15) << 9
+        | ground << 13
+        | height << 14
+    for b in 0..8u64 { out[b] = (low >> (b * 8) & 255).to_u8() }
+    out[8] = (high & 255).to_u8()
+    out[9] = (high >> 8).to_u8()
+    if k.y is .Some(y) && tall {
+        // Two's complement, by way of an offset.
+        let n = whole(y * FINE + 32768.0, 0.0, 65535.0).to_u64() ^ 32768
+        out[10] = (n & 255).to_u8()
+        out[11] = (n >> 8).to_u8()
+    }
+    size
+}
+
+/// Read the knot at the start of `from`, and how many bytes it took.
+pub fn unpack(from: [u8], i: f64, j: f64) -> Option<(Knot, u64)> {
+    if from.len() < KNOT_BYTES { return .None }
+    let low: u64 = 0
+    for b in 0..8u64 { low = low | from[b].to_u64() << (b * 8) }
+    let high = from[8].to_u64() | from[9].to_u64() << 8
+    let tall = (high >> 14 & 1) == 1
+    if tall && from.len() < KNOT_BYTES_WITH_Y { return .None }
+    let y: Option<f64> = if tall {
+        let n = (from[10].to_u64() | from[11].to_u64() << 8) ^ 32768
+        .Some((n.to_f64() - 32768.0) / FINE)
+    } else { .None }
+    let knot = Knot {
+        slot: (low & 1023).to_u32()
+        age: (low >> 10 & 127).to_f64() * 8.0
+        x: i * TILE + (low >> 17 & 16383).to_f64() / FINE
+        z: j * TILE + (low >> 31 & 16383).to_f64() / FINE
+        speed: (low >> 45 & 127).to_f64() / 16.0
+        heading: (low >> 52 & 255).to_f64() * (TURN / 256.0)
+        yaw: (low >> 60 | (high & 15) << 4).to_f64() * (TURN / 256.0)
+        turn: turn_of((high >> 4 & 31).to_f64() - 16.0)
+        state: (high >> 9 & 15).to_u32()
+        on_ground: (high >> 13 & 1) == 1
+        y: y
+    }
+    .Some((knot, if tall { KNOT_BYTES_WITH_Y } else { KNOT_BYTES }))
+}
+
+/// Where a knot has got to after some seconds: along an arc, or a straight
+/// line when it is not turning.
+pub fn predict(k: Knot, seconds: f64) -> Ahead {
+    let t = if seconds > 0.0 { if seconds < REACH { seconds } else { REACH } } else { 0.0 }
+    let a = k.turn * t
+    // sin(a)/a and (1 - cos(a))/a lose their digits near nothing, so use their series.
+    let straight = a.abs() < 0.0001
+    let along = if straight { t * (1.0 - a * a / 6.0) } else { a.sin() / k.turn }
+    let aside = if straight { t * a * 0.5 } else { (1.0 - a.cos()) / k.turn }
+    let vx = -k.heading.sin() * k.speed
+    let vz = -k.heading.cos() * k.speed
+    let heading = k.heading + a
+    let pace = if seconds < REACH { k.speed } else { 0.0 }
+    Ahead {
+        x: k.x + vx * along + vz * aside
+        z: k.z + vz * along - vx * aside
+        heading: heading
+        yaw: k.yaw + a
+        vx: -heading.sin() * pace
+        vz: -heading.cos() * pace
+    }
+}

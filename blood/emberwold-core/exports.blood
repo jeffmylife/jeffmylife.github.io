@@ -1,0 +1,80 @@
+// What JavaScript can call. Lists are passed as an address and a length.
+namespace emberwold_core
+
+@export("raw_height")
+pub fn export_raw_height(x: f64, z: f64, seed: u32) -> f64 { land_raw(x, z, seed) }
+
+/// One call fills a whole tile, so the crossing into WebAssembly is paid once.
+@export("fill_raw_grid")
+pub fn export_fill_raw_grid(mut out: [f64], count_x: u32, count_z: u32, x0: f64, z0: f64, step: f64, seed: u32) -> u32 {
+    land_grid(mut out, count_x, count_z, x0, z0, step, seed)
+}
+
+/// `flags` is 1 for on the ground, and 2 when `y` is known.
+@export("pack_knot")
+pub fn export_pack_knot(
+    mut out: [u8],
+    tile_x: f64,
+    tile_z: f64,
+    slot: u32,
+    age: f64,
+    x: f64,
+    z: f64,
+    speed: f64,
+    heading: f64,
+    yaw: f64,
+    turn: f64,
+    state: u32,
+    flags: u32,
+    y: f64,
+) -> u32 {
+    let height: Option<f64> = if flags & 2 == 2 { .Some(y) } else { .None }
+    let on_ground = flags & 1 == 1
+    let k = Knot { slot, age, x, z, speed, heading, yaw, turn, state, on_ground, y: height }
+    pack(mut out, k, tile_x, tile_z).to_u32()
+}
+
+/// Fills slot, age, x, z, speed, heading, yaw, turn, state, flags and y.
+@export("unpack_knot")
+pub fn export_unpack_knot(from: [u8], tile_x: f64, tile_z: f64, mut out: [f64]) -> u32 {
+    if out.len() < 11 { return 0 }
+    let .Some(read) = unpack(from, tile_x, tile_z) else { return 0 }
+    let k = read.0
+    out[0] = k.slot.to_f64()
+    out[1] = k.age
+    out[2] = k.x
+    out[3] = k.z
+    out[4] = k.speed
+    out[5] = k.heading
+    out[6] = k.yaw
+    out[7] = k.turn
+    out[8] = k.state.to_f64()
+    let ground = if k.on_ground { 1.0 } else { 0.0 }
+    out[9] = ground + (if k.y.is_some() { 2.0 } else { 0.0 })
+    out[10] = k.y ?? 0.0
+    read.1.to_u32()
+}
+
+/// Fills x, z, heading, yaw, and the velocity along x and z.
+@export("predict_knot")
+pub fn export_predict_knot(
+    mut out: [f64],
+    x: f64,
+    z: f64,
+    speed: f64,
+    heading: f64,
+    yaw: f64,
+    turn: f64,
+    seconds: f64,
+) -> u32 {
+    if out.len() < 6 { return 0 }
+    let k = Knot { slot: 0, age: 0.0, x, z, speed, heading, yaw, turn, state: 0, on_ground: true, y: .None }
+    let p = predict(k, seconds)
+    out[0] = p.x
+    out[1] = p.z
+    out[2] = p.heading
+    out[3] = p.yaw
+    out[4] = p.vx
+    out[5] = p.vz
+    6
+}

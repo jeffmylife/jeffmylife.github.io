@@ -26,5 +26,8 @@
   // The key that goes with this address is a secret: CONVEX_SECRET here must
   // equal SCRIBE_SECRET in Convex.
   "vars": { "CONVEX_URL": "https://knowing-basilisk-621.convex.cloud" },
-  "observability": { "enabled": true, "head_sampling_rate": 0.05 }
+  // One in two hundred. Every message a room hears is an invocation of its own, so
+  // a crowd of 10,000 moving would write billions of log lines a month if each
+  // were kept, and logs would cost far more than the game.
+  "observability": { "enabled": true, "head_sampling_rate": 0.005 }
 }

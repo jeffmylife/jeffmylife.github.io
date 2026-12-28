@@ -4,100 +4,207 @@ import { check, leave, regionOfChange, type Change, type Traces } from "../src/e
 import {
   bits,
   crowd,
-  frames,
-  headerSize,
-  hoursBetween,
-  readHeader,
-  readTraveller,
-  recordSize,
+  framesV2,
+  headerSizeV2,
+  hourRateV2,
+  hurryBoostV2,
+  knotSizeOfV2,
+  oldestV2,
+  packKnotV2,
+  predictKnotV2,
+  reachV2,
+  sinceV2,
+  slotsV2,
+  tileOfV2,
+  tileSizeV2,
+  tileV2,
+  unpackFrameV2,
   view,
-  writeHeader,
+  writeHeaderV2,
+  writeTileV2,
   type Down,
-  type Traveller,
+  type FlameEvent,
+  type Knot,
+  type SkyEvent,
 } from "../src/experiences/emberwold/wire";
-import type { Bindings } from "./worker";
+import { copyOf, type Bindings } from "./worker";
 
-const beat = 200; // ms between frames sent out
+const beat = 200; // ms between near frames
+const farEvery = 5; // send far tiles every 5th beat (1 s)
+const nearReach = 160; // metres for beat-rate updates
 const gone = 75_000; // ms of silence before someone is let go
-const hourRate = 24 / (16 * 60_000);
-const hurryRate = 13 / 1000; // hours a millisecond, when everybody hurries
 const edge = 5_000_000;
 const guests = 20; // places kept for friends who were invited
+const patience = 5 * 60_000; // before asking again a region that could not answer
+// Fewer than a region remembers, so that a batch told twice is known entirely.
+const batch = 100;
+const pending = 5000;
+const maxTilesPerFrame = 255;
 
 interface Player {
-  id: number;
+  ws: WebSocket;
+  slot: number;
   flame: number;
-  at: Traveller;
-  // Their latest 24 bytes, ready to pass on, and the order they arrived in.
-  record: Uint8Array;
-  order: number;
-  told: number;
+  placed: boolean;
+  knot: Knot;
+  knotTime: number; // uint32 ms on the room clock
+  ti: number;
+  tj: number;
+  tileKey: number;
+  hurrying: boolean;
+  seenTiles: Set<number>;
   heard: number;
   kept: number;
   moves: number;
   acts: number;
   refused: number;
 }
+interface TileBucket {
+  i: number;
+  j: number;
+  key: number;
+  players: Set<Player>;
+  dirtyNear: Set<Player>;
+  dirtyFar: Set<Player>;
+}
+interface EncodedTile {
+  bytes: Uint8Array;
+  onlySlot: number; // slot if exactly 1 knot, else -1
+}
+interface KeptSky {
+  t0: number;
+  hour0: number;
+  set: boolean;
+  at: number;
+}
 interface Kept {
-  id: number;
+  slot: number;
   flame: number;
-  record: number[];
+  placed: boolean;
+  knot: Knot;
+  knotTime: number;
   heard: number;
-  hour: number;
-  hourAt: number;
   land: string;
   copy: number;
+  sky: KeptSky;
 }
+// Something done here that its region has not taken yet.
+interface Left {
+  land: string;
+  copy: number;
+  region: string;
+  change: Change;
+}
+
 const refill = (left: number, most: number, perSecond: number, ms: number) =>
   Math.min(most, left + (ms / 1000) * perSecond);
+const clock = (now: number) => now >>> 0;
+const tileKey = (i: number, j: number) => ((i & 0xffff) << 16) | (j & 0xffff);
+const finite = (v: unknown, n: number): v is number[] =>
+  Array.isArray(v) && v.length === n && v.every((x) => typeof x === "number" && Number.isFinite(x));
+const blankKnot = (slot: number): Knot => ({
+  slot,
+  age: 0,
+  x: 0,
+  z: 0,
+  speed: 0,
+  heading: 0,
+  yaw: 0,
+  turn: 0,
+  state: 0,
+  onGround: true,
+  y: null,
+});
 
-// One copy of a land and the travellers walking in it. It sleeps for free
-// whenever nobody is near anybody else.
+// Squared distance from point (x, z) to tile (i, j)'s 256 m square.
+function tileDistSq(x: number, z: number, i: number, j: number) {
+  const x0 = i * tileV2,
+    z0 = j * tileV2;
+  const dx = x < x0 ? x0 - x : x > x0 + tileV2 ? x - (x0 + tileV2) : 0;
+  const dz = z < z0 ? z0 - z : z > z0 + tileV2 ? z - (z0 + tileV2) : 0;
+  return dx * dx + dz * dz;
+}
+
+// One copy of a land and the travellers walking in it. Speaks Wire v2 with
+// 256 m spatial tiles, encode-once tile reuse, and event-driven shared sky.
 export class Room extends DurableObject<Bindings> {
   private readonly players = new Map<WebSocket, Player>();
+  private readonly slots: (Player | null)[] = new Array(slotsV2).fill(null);
+  private readonly grid = new Map<number, TileBucket>();
+  private readonly dirtyNearTiles = new Set<TileBucket>();
+  private readonly dirtyFarTiles = new Set<TileBucket>();
   private readonly seen = new Map<string, { traces: Traces; at: number }>();
-  private readonly changes = new Map<string, Change[]>();
+  // The same as is stored, by the same keys, less whatever is on its way.
+  private readonly changes = new Map<string, Left>();
   private land: Land | null = null;
   private name = "";
   private copy = 0;
-  private order = 1;
-  private nextId = 1;
-  private hour = 0;
-  private hourAt = 0;
+  private nextSlot = 0;
+  private skyT0 = 0;
+  private skyHour0 = 0;
+  private skySet = false;
+  private skyAt = 0;
+  private hurriers = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private sending = false;
-  private turning = false;
-  private due = 0;
   private last = 0;
-  private handed = 0;
+  private ticks = 0;
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
-    // Waking from sleep: the sockets are still open, so pick up where we were.
+    // Waking from sleep: sockets are still open, so rebuild slots and grid cleanly.
     for (const ws of ctx.getWebSockets()) {
       const k = ws.deserializeAttachment() as Kept | null;
-      if (!k) continue;
-      const record = Uint8Array.from(k.record);
-      this.players.set(ws, this.player(k.id, k.flame, record, k.heard));
-      this.nextId = Math.max(this.nextId, k.id + 1);
+      if (!k || k.slot < 0 || k.slot >= slotsV2 || this.slots[k.slot]) continue;
+      const p = this.makePlayer(ws, k.slot, k.flame, k.heard, k.placed, k.knot, k.knotTime);
+      this.players.set(ws, p);
+      this.slots[k.slot] = p;
+      this.nextSlot = (k.slot + 1) % slotsV2;
       this.settle(k.land, k.copy);
-      if (k.hourAt > this.hourAt) [this.hour, this.hourAt] = [k.hour, k.hourAt];
+      if (p.placed) {
+        this.placeInGrid(p, tileOfV2(p.knot.x), tileOfV2(p.knot.z));
+        if (p.hurrying) this.hurriers++;
+      }
+      if (k.sky?.set && k.sky.at > this.skyAt) {
+        this.skySet = true;
+        this.skyT0 = k.sky.t0;
+        this.skyHour0 = k.sky.hour0;
+        this.skyAt = k.sky.at;
+      }
+    }
+    for (const [key, left] of ctx.storage.kv.list<Left>({ prefix: "left " })) {
+      this.changes.set(key, left);
+      this.settle(left.land, left.copy);
     }
   }
+
   private settle(name: string, copy: number) {
     if (this.land) return;
     this.name = name;
     this.copy = copy;
     this.land = new Land(name);
   }
-  private player(id: number, flame: number, record: Uint8Array, heard: number): Player {
+
+  private makePlayer(
+    ws: WebSocket,
+    slot: number,
+    flame: number,
+    heard: number,
+    placed: boolean,
+    knot: Knot,
+    knotTime: number,
+  ): Player {
     return {
-      id,
+      ws,
+      slot,
       flame,
-      record,
-      at: readTraveller(new DataView(record.buffer, record.byteOffset), 0),
-      order: this.order++,
-      told: 0,
+      placed,
+      knot,
+      knotTime,
+      ti: 0,
+      tj: 0,
+      tileKey: 0,
+      hurrying: placed && !!(knot.state & bits.hurry),
+      seenTiles: new Set(),
       heard,
       kept: 0,
       moves: 20,
@@ -106,28 +213,78 @@ export class Room extends DurableObject<Bindings> {
     };
   }
 
+  private allocSlot(): number {
+    for (let n = 0; n < slotsV2; n++) {
+      const s = (this.nextSlot + n) % slotsV2;
+      if (!this.slots[s]) {
+        this.nextSlot = (s + 1) % slotsV2;
+        return s;
+      }
+    }
+    return -1;
+  }
+
+  private placeInGrid(p: Player, ti: number, tj: number) {
+    const key = tileKey(ti, tj);
+    if (p.placed && p.tileKey === key && this.grid.get(key)?.players.has(p)) return;
+    this.removeFromGrid(p);
+    let bucket = this.grid.get(key);
+    if (!bucket) {
+      bucket = { i: ti, j: tj, key, players: new Set(), dirtyNear: new Set(), dirtyFar: new Set() };
+      this.grid.set(key, bucket);
+    }
+    bucket.players.add(p);
+    p.ti = ti;
+    p.tj = tj;
+    p.tileKey = key;
+  }
+
+  private removeFromGrid(p: Player) {
+    const old = this.grid.get(p.tileKey);
+    if (!old || !old.players.has(p)) return;
+    old.players.delete(p);
+    old.dirtyNear.delete(p);
+    old.dirtyFar.delete(p);
+    if (!old.players.size) {
+      this.grid.delete(p.tileKey);
+      this.dirtyNearTiles.delete(old);
+      this.dirtyFarTiles.delete(old);
+    }
+  }
+
   async fetch(request: Request) {
     const q = new URL(request.url).searchParams,
       now = Date.now();
     this.settle(q.get("land")!, Number(q.get("copy")));
     this.sweep(now);
-    if (this.players.size >= crowd + (q.get("guest") ? guests : 0))
-      return new Response("Full", { status: 503 });
+    const limit = Math.min(slotsV2, crowd + (q.get("guest") ? guests : 0));
+    if (this.players.size >= limit) return new Response("Full", { status: 503 });
+    const slot = this.allocSlot();
+    if (slot < 0) return new Response("Full", { status: 503 });
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.ctx.acceptWebSocket(ours);
-    const id = this.nextId;
-    this.nextId = (this.nextId % 65535) + 1;
-    // Nobody can see them until they have said where they are.
-    const record = new Uint8Array(recordSize),
-      p = this.player(id, Number(q.get("flame")), record, now);
-    p.order = 0;
-    const alone = !this.players.size;
+    const flame = Number(q.get("flame")),
+      tNow = clock(now);
+    // Advance sky anchor before population changes if anybody is hurrying.
+    if (this.skySet && this.hurriers > 0) this.anchorSky(now);
+    const flames: Record<number, number> = {};
+    for (const o of this.players.values()) flames[o.slot] = o.flame;
+    const p = this.makePlayer(ours, slot, flame, now, false, blankKnot(slot), tNow);
     this.players.set(ours, p);
+    this.slots[slot] = p;
     this.keep(ours, p, now);
     const people = this.players.size;
-    // The first to arrive brings their own hour with them.
-    this.say(ours, { t: "hi", id, copy: this.copy, people, hour: alone ? null : this.hourNow(now) });
-    this.tell({ t: "came", id, people }, ours);
+    this.say(ours, {
+      t: "hi",
+      slot,
+      copy: this.copy,
+      people,
+      time: tNow,
+      sky: this.skySet ? this.skyEvent(now) : null,
+      flames,
+    });
+    this.tell({ t: "came", slot, flame, people }, ours);
+    if (this.skySet && this.hurriers > 0) this.tell(this.skyEvent(now), ours);
     return new Response(null, { status: 101, webSocket: theirs });
   }
 
@@ -141,69 +298,80 @@ export class Room extends DurableObject<Bindings> {
     p.acts = refill(p.acts, 8, 0.7, gap);
     p.refused = Math.max(0, p.refused - gap / 1000);
     if (typeof message === "string") {
-      if (p.acts < 1 || message.length > 400) return this.refuse(ws, p);
+      if (p.acts < 1 || message.length > 500) return this.refuse(ws, p);
       p.acts--;
       return this.act(ws, p, message, now);
     }
-    if (p.moves < 1 || message.byteLength !== headerSize + recordSize) return this.refuse(ws, p);
+    if (p.moves < 1 || message.byteLength < headerSizeV2 + tileSizeV2 + 10 || message.byteLength > 40)
+      return this.refuse(ws, p);
     p.moves--;
-    const d = new DataView(message),
-      head = readHeader(d),
-      t = readTraveller(d, headerSize);
+    const frame = unpackFrameV2(new DataView(message));
+    if (!frame || frame.kind !== framesV2.step || frame.tiles.length !== 1 || frame.tiles[0].knots.length !== 1)
+      return this.refuse(ws, p);
+    const k = frame.tiles[0].knots[0];
     if (
-      ![t.x, t.y, t.z].every(Number.isFinite) ||
-      Math.abs(t.x) > edge ||
-      Math.abs(t.z) > edge ||
-      Math.abs(t.y) > 2000
+      ![k.x, k.z, k.speed, k.heading, k.yaw, k.turn].every(Number.isFinite) ||
+      Math.abs(k.x) > edge ||
+      Math.abs(k.z) > edge ||
+      (k.y !== null && (!Number.isFinite(k.y) || Math.abs(k.y) > 2000))
     )
       return this.refuse(ws, p);
-    // Someone who has jumped sees everybody at the other end straight away.
-    if (!p.order || Math.hypot(t.x - p.at.x, t.z - p.at.z) > 150) p.told = 0;
-    if ((t.state | p.at.state) & bits.hurry) this.turning = true;
-    d.setUint16(headerSize, p.id, true);
-    d.setUint8(headerSize + 2, p.flame);
-    p.record = new Uint8Array(message, headerSize);
-    p.at = { ...t, id: p.id, flame: p.flame };
-    p.order = this.order++;
-    this.turnSky(p, head.hour, gap, now);
-    if (now - p.kept > 5000) this.keep(ws, p, now);
-    if (this.players.size > 1) {
-      this.sending = true;
-      this.wind(Math.max(0, this.last + beat - now));
+    const tNow = clock(now),
+      wasPlaced = p.placed,
+      jumped = !wasPlaced || Math.hypot(k.x - p.knot.x, k.z - p.knot.z) > 150;
+    const knot: Knot = { ...k, slot: p.slot, age: 0 };
+    const kTime = (tNow - Math.min(oldestV2, Math.max(0, k.age))) >>> 0;
+    p.knot = knot;
+    p.knotTime = kTime;
+    p.placed = true;
+    const ti = tileOfV2(knot.x),
+      tj = tileOfV2(knot.z);
+    if (jumped) p.seenTiles.clear();
+    this.placeInGrid(p, ti, tj);
+    const bucket = this.grid.get(p.tileKey)!;
+    bucket.dirtyNear.add(p);
+    bucket.dirtyFar.add(p);
+    this.dirtyNearTiles.add(bucket);
+    this.dirtyFarTiles.add(bucket);
+    const hurrying = !!(knot.state & bits.hurry);
+    if (hurrying !== p.hurrying) {
+      if (this.skySet) this.anchorSky(now);
+      p.hurrying = hurrying;
+      this.hurriers += hurrying ? 1 : -1;
+      if (this.skySet) this.tell(this.skyEvent(now));
     }
+    if (!wasPlaced || now - p.kept > 5000) this.keep(ws, p, now);
+    if (this.players.size > 1) this.wind(Math.max(0, this.last + beat - now));
   }
+
   private refuse(ws: WebSocket, p: Player) {
     if (++p.refused < 60) return;
     ws.close(1008, "Too much");
     this.drop(ws);
   }
 
-  // ---- the sky everybody shares
+  // ---- event-driven shared sky
+
+  private skyRate() {
+    if (!this.hurriers) return hourRateV2;
+    return hourRateV2 * (1 + hurryBoostV2 * (this.hurriers / Math.max(1, this.players.size)));
+  }
 
   private hourNow(now: number) {
-    return (this.hour + (now - this.hourAt) * hourRate) % 24;
+    if (!this.skySet) return 0;
+    const elapsed = Math.max(0, sinceV2(this.skyT0, clock(now)));
+    return (((this.skyHour0 + elapsed * this.skyRate()) % 24) + 24) % 24;
   }
-  private get hurriers() {
-    let n = 0;
-    for (const p of this.players.values()) if (p.order && p.at.state & bits.hurry) n++;
-    return n;
+
+  private anchorSky(now: number) {
+    this.skyHour0 = this.hourNow(now);
+    this.skyT0 = clock(now);
+    this.skyAt = now;
   }
-  // The sky turns as fast as the share of travellers asking it to. One person
-  // among many can only nudge it, and all of them together can fetch the dawn.
-  private turnSky(p: Player, hour: number, gap: number, now: number) {
-    if (!Number.isFinite(hour)) return;
-    let next = hour;
-    if (this.players.size > 1) {
-      if (!(p.at.state & bits.hurry)) return;
-      const shared = this.hourNow(now),
-        ahead = hoursBetween(shared, hour);
-      if (ahead < 0) return;
-      // Whoever gets ahead of the sky is followed, but only as fast as it may turn.
-      const share = this.hurriers / this.players.size;
-      next = shared + Math.min(ahead, hurryRate * Math.min(gap, 1500) * share + 0.3);
-    }
-    this.hour = ((next % 24) + 24) % 24;
-    this.hourAt = now;
+
+  private skyEvent(now: number): SkyEvent {
+    const t0 = clock(now);
+    return { t: "sky", t0, hour0: this.hourNow(now), rate: this.skyRate(), hurriers: this.hurriers };
   }
 
   // ---- what travellers do
@@ -215,9 +383,48 @@ export class Room extends DurableObject<Bindings> {
     } catch {
       return this.refuse(ws, p);
     }
-    if (!m || typeof m !== "object" || !p.order) return this.refuse(ws, p);
-    if (m.t === "hail") return this.near(p, { t: "hail", id: p.id }, view, ws);
-    if (m.t === "all") return ws.send(this.frame(frames.all, [...this.players.values()], p));
+    if (!m || typeof m !== "object") return this.refuse(ws, p);
+    if (m.t === "hour") {
+      const h = m.hour;
+      if (typeof h !== "number" || !Number.isFinite(h)) return this.refuse(ws, p);
+      if (!this.skySet) {
+        this.skySet = true;
+        this.skyHour0 = ((h % 24) + 24) % 24;
+        this.skyT0 = clock(now);
+        this.skyAt = now;
+        this.keep(ws, p, now);
+        if (this.players.size > 1) this.tell(this.skyEvent(now));
+      }
+      return;
+    }
+    if (!p.placed) return this.refuse(ws, p);
+    if (m.t === "hail") return this.near(p, { t: "hail", slot: p.slot, t0: clock(now) }, view, ws);
+    if (m.t === "flame") {
+      const { from, to, curl, duration } = m;
+      if (
+        !finite(from, 3) ||
+        !finite(to, 3) ||
+        (curl !== 1 && curl !== -1) ||
+        typeof duration !== "number" ||
+        !Number.isFinite(duration) ||
+        duration < 100 ||
+        duration > 5000 ||
+        Math.hypot(from[0] - p.knot.x, from[2] - p.knot.z) > 60 ||
+        Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) > 220
+      )
+        return this.refuse(ws, p);
+      const ev: FlameEvent = {
+        t: "flame",
+        slot: p.slot,
+        t0: clock(now),
+        from: [from[0], from[1], from[2]],
+        to: [to[0], to[1], to[2]],
+        curl,
+        duration,
+      };
+      return this.near(p, ev, view, ws);
+    }
+    if (m.t === "all") return this.sendAll(ws, p, now);
     if (m.t === "look") {
       if (typeof m.r !== "string" || !/^-?\d{1,5},-?\d{1,5}$/.test(m.r)) return this.refuse(ws, p);
       try {
@@ -227,96 +434,245 @@ export class Room extends DurableObject<Bindings> {
       }
       return;
     }
-    const c = check(this.land!, p.at.x, p.at.z, m, p.flame);
+    const c = check(this.land!, p.knot.x, p.knot.z, m, p.flame);
     if (!c) return this.refuse(ws, p);
     const region = regionOfChange(c),
       known = this.seen.get(region);
     if (known) leave(known.traces, c, Math.floor(now / 1000));
-    const list = this.changes.get(region);
-    if (list) list.push(c);
-    else this.changes.set(region, [c]);
-    this.near(p, { ...c, id: p.id }, view + 300, ws);
-    this.wind(this.pace);
+    this.near(p, { ...c, slot: p.slot }, view + 300, ws);
+    await this.hold(region, c, now);
   }
+
   private async region(key: string, now: number) {
     const known = this.seen.get(key);
     if (known && now - known.at < 5 * 60_000) return known.traces;
     const traces = (await this.env.REGIONS.getByName(`${this.name}@${key}`).read(this.name, key)) as Traces;
-    // Keep what was done here and has not been handed on yet.
-    for (const c of this.changes.get(key) ?? []) leave(traces, c, Math.floor(now / 1000));
+    for (const { region, change } of this.changes.values())
+      if (region === key) leave(traces, change, Math.floor(now / 1000));
     this.seen.delete(key);
     this.seen.set(key, { traces, at: now });
     if (this.seen.size > 60) this.seen.delete(this.seen.keys().next().value!);
     return traces;
   }
 
-  // ---- sending
+  // ---- handing on what was left (alarm-driven so idle rooms sleep)
 
-  // Busy lands have many copies. The further out a copy is, the longer it
-  // gathers changes, so that together they never crowd the region.
   private get pace() {
-    return 2000 + Math.min(this.copy, 90) * 1000;
+    return 2000 + Math.min(copyOf(this.copy).copy, 90) * 1000;
   }
-  private wind(wait: number) {
-    const when = Date.now() + wait;
-    if (this.timer !== null) {
-      if (when >= this.due) return;
-      clearTimeout(this.timer);
+  private async hold(region: string, change: Change, now: number) {
+    if (this.changes.size >= pending) return console.warn("traces lost", region);
+    const op = crypto.randomUUID(),
+      key = `left ${now} ${op}`,
+      left: Left = { land: this.name, copy: this.copy, region, change: { ...change, op } };
+    this.changes.set(key, left);
+    this.ctx.storage.kv.put(key, left);
+    await this.arm(this.pace);
+  }
+  private async arm(wait: number) {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + wait);
+  }
+  async alarm() {
+    const batches = new Map<string, [string, Left][]>();
+    for (const entry of this.changes) {
+      const { region } = entry[1],
+        list = batches.get(region);
+      if (!list) batches.set(region, [entry]);
+      else if (list.length < batch) list.push(entry);
     }
-    this.due = when;
-    this.timer = setTimeout(() => this.tick(), wait);
+    const taken = await Promise.all([...batches].map(([region, list]) => this.handOn(region, list)));
+    if (this.changes.size) await this.arm(taken.every(Boolean) ? this.pace : patience);
   }
-  private tick() {
-    this.timer = null;
-    const now = Date.now();
-    if (this.sending) {
-      this.sending = false;
+  private async handOn(region: string, list: [string, Left][]) {
+    for (const [key] of list) this.changes.delete(key);
+    const taken = await this.env.REGIONS.getByName(`${this.name}@${region}`)
+      .add(
+        this.name,
+        region,
+        list.map(([, { change }]) => change),
+      )
+      .catch((e: unknown) => {
+        console.warn("region did not answer", region, String(e));
+        return false;
+      });
+    for (const [key, left] of list)
+      if (taken) this.ctx.storage.kv.delete(key);
+      else this.changes.set(key, left);
+    return taken;
+  }
+
+  // ---- encode-once spatial tile broadcasting
+
+  private rebase(p: Player, tNow: number): Knot {
+    const elapsed = Math.max(0, sinceV2(p.knotTime, tNow));
+    if (elapsed <= oldestV2) return { ...p.knot, age: elapsed };
+    const sec = elapsed / 1000,
+      ahead = predictKnotV2(p.knot, sec),
+      stopped = sec >= reachV2;
+    p.knot = {
+      ...p.knot,
+      age: 0,
+      x: ahead.x,
+      z: ahead.z,
+      heading: ahead.heading,
+      yaw: ahead.yaw,
+      speed: stopped ? 0 : p.knot.speed,
+      turn: stopped ? 0 : p.knot.turn,
+    };
+    p.knotTime = tNow;
+    const ti = tileOfV2(p.knot.x),
+      tj = tileOfV2(p.knot.z);
+    if (ti !== p.ti || tj !== p.tj) this.placeInGrid(p, ti, tj);
+    return p.knot;
+  }
+
+  private encodeBucket(i: number, j: number, list: Iterable<Player>, tNow: number): EncodedTile | null {
+    const knots: Knot[] = [];
+    let size = tileSizeV2;
+    for (const o of list) {
+      if (!o.placed) continue;
+      const k = this.rebase(o, tNow);
+      // Rebase may have stepped this player across a tile border.
+      if (o.ti !== i || o.tj !== j) continue;
+      knots.push(k);
+      size += knotSizeOfV2(k);
+    }
+    if (!knots.length) return null;
+    const bytes = new Uint8Array(size),
+      d = new DataView(bytes.buffer);
+    writeTileV2(d, 0, i, j, knots.length);
+    let o = tileSizeV2;
+    for (const k of knots) o += packKnotV2(d, o, k, i, j);
+    return { bytes, onlySlot: knots.length === 1 ? knots[0].slot : -1 };
+  }
+
+  private sendChunks(ws: WebSocket, kind: number, chunks: EncodedTile[], tNow: number) {
+    for (let start = 0; start < chunks.length; start += maxTilesPerFrame) {
+      const slice = chunks.slice(start, start + maxTilesPerFrame);
+      let size = headerSizeV2;
+      for (const c of slice) size += c.bytes.byteLength;
+      const bytes = new Uint8Array(size);
+      writeHeaderV2(new DataView(bytes.buffer), {
+        kind,
+        tiles: slice.length,
+        people: this.players.size,
+        time: tNow,
+      });
+      let o = headerSizeV2;
+      for (const c of slice) {
+        bytes.set(c.bytes, o);
+        o += c.bytes.byteLength;
+      }
+      this.send(ws, bytes);
+    }
+  }
+
+  private sendAll(ws: WebSocket, p: Player, now: number) {
+    const tNow = clock(now),
+      chunks: EncodedTile[] = [];
+    for (const o of this.players.values()) if (o.placed) this.rebase(o, tNow);
+    for (const bucket of [...this.grid.values()]) {
+      const enc = this.encodeBucket(bucket.i, bucket.j, bucket.players, tNow);
+      if (enc && enc.onlySlot !== p.slot) chunks.push(enc);
+    }
+    if (!chunks.length) {
+      const empty = new Uint8Array(headerSizeV2);
+      writeHeaderV2(new DataView(empty.buffer), {
+        kind: framesV2.far,
+        tiles: 0,
+        people: this.players.size,
+        time: tNow,
+      });
+      this.send(ws, empty);
+      return;
+    }
+    this.sendChunks(ws, framesV2.far, chunks, tNow);
+  }
+
+  private wind(wait: number) {
+    this.timer ??= setTimeout(() => {
+      this.timer = null;
+      const now = Date.now();
       this.last = now;
       this.sweep(now);
-      this.flush();
+      this.flush(now);
+    }, wait);
+  }
+
+  private flush(now: number) {
+    const tNow = clock(now),
+      farTick = ++this.ticks % farEvery === 0,
+      nearSq = nearReach * nearReach,
+      viewSq = view * view;
+    const nearCache = new Map<number, EncodedTile | null>(),
+      farCache = new Map<number, EncodedTile | null>(),
+      fullCache = new Map<number, EncodedTile | null>();
+
+    const nearChunk = (b: TileBucket) => {
+      let c = nearCache.get(b.key);
+      if (c === undefined) {
+        c = b.dirtyNear.size ? this.encodeBucket(b.i, b.j, b.dirtyNear, tNow) : null;
+        nearCache.set(b.key, c);
+      }
+      return c;
+    };
+    const farChunk = (b: TileBucket) => {
+      let c = farCache.get(b.key);
+      if (c === undefined) {
+        c = b.dirtyFar.size ? this.encodeBucket(b.i, b.j, b.dirtyFar, tNow) : null;
+        farCache.set(b.key, c);
+      }
+      return c;
+    };
+    const fullChunk = (b: TileBucket) => {
+      let c = fullCache.get(b.key);
+      if (c === undefined) {
+        c = this.encodeBucket(b.i, b.j, b.players, tNow);
+        fullCache.set(b.key, c);
+      }
+      return c;
+    };
+
+    for (const o of this.players.values()) if (o.placed) this.rebase(o, tNow);
+    const buckets = [...this.grid.values()];
+    let pendingFar = false;
+
+    for (const p of [...this.players.values()]) {
+      if (!p.placed) continue;
+      const chunks: EncodedTile[] = [],
+        nextSeen = new Set<number>(),
+        px = p.knot.x,
+        pz = p.knot.z;
+      for (const b of buckets) {
+        const dSq = tileDistSq(px, pz, b.i, b.j);
+        if (dSq >= viewSq) continue;
+        nextSeen.add(b.key);
+        const entered = !p.seenTiles.has(b.key);
+        let chunk: EncodedTile | null = null;
+        if (entered) chunk = fullChunk(b);
+        else if (dSq <= nearSq) chunk = nearChunk(b);
+        else if (farTick) chunk = farChunk(b);
+        else if (b.dirtyFar.size && (b.dirtyFar.size > 1 || !b.dirtyFar.has(p))) pendingFar = true;
+        if (chunk && chunk.onlySlot !== p.slot) chunks.push(chunk);
+      }
+      p.seenTiles = nextSeen;
+      if (chunks.length) this.sendChunks(p.ws, framesV2.near, chunks, tNow);
     }
-    if (!this.changes.size) return;
-    if (now - this.handed >= this.pace) {
-      this.handed = now;
-      this.ctx.waitUntil(this.handOn());
-    } else this.wind(this.handed + this.pace - now);
-  }
-  private async handOn() {
-    const all = [...this.changes];
-    this.changes.clear();
-    await Promise.all(
-      all.map(([key, changes]) =>
-        this.env.REGIONS.getByName(`${this.name}@${key}`)
-          .add(this.name, key, changes)
-          .catch((e: unknown) => console.warn("traces lost", key, String(e))),
-      ),
-    );
-  }
-  private flush() {
-    const all = [...this.players].filter(([, p]) => p.order);
-    for (const [ws, p] of all) {
-      const news: Player[] = [];
-      for (const [, o] of all)
-        if (o !== p && o.order > p.told && Math.hypot(o.at.x - p.at.x, o.at.z - p.at.z) < view) news.push(o);
-      p.told = this.order;
-      // While the sky turns, everybody in the land needs to hear how far.
-      if (news.length || this.turning) this.send(ws, this.frame(frames.near, news, p));
+
+    for (const b of this.dirtyNearTiles) b.dirtyNear.clear();
+    this.dirtyNearTiles.clear();
+    if (farTick) {
+      for (const b of this.dirtyFarTiles) b.dirtyFar.clear();
+      this.dirtyFarTiles.clear();
+    } else if (pendingFar && this.players.size > 1) {
+      // Only keep ticking if somebody actually has a far watcher waiting for the 1 s flush.
+      this.wind(beat);
+    } else if (!pendingFar) {
+      for (const b of this.dirtyFarTiles) b.dirtyFar.clear();
+      this.dirtyFarTiles.clear();
     }
-    this.order++;
-    this.turning = false;
   }
-  private frame(kind: number, list: Player[], to: Player) {
-    const shown = list.filter((o) => o !== to && o.order),
-      bytes = new Uint8Array(headerSize + shown.length * recordSize);
-    writeHeader(new DataView(bytes.buffer), {
-      kind,
-      hurriers: this.hurriers,
-      people: this.players.size,
-      hour: this.hourNow(Date.now()),
-    });
-    shown.forEach((o, i) => bytes.set(o.record, headerSize + i * recordSize));
-    return bytes;
-  }
+
   private send(ws: WebSocket, data: string | Uint8Array) {
     try {
       ws.send(data);
@@ -332,10 +688,19 @@ export class Room extends DurableObject<Bindings> {
     for (const ws of [...this.players.keys()]) if (ws !== except) this.send(ws, text);
   }
   private near(p: Player, m: Down, reach: number, except: WebSocket) {
-    const text = JSON.stringify(m);
-    for (const [ws, o] of [...this.players])
-      if (ws !== except && o.order && Math.hypot(o.at.x - p.at.x, o.at.z - p.at.z) < reach)
-        this.send(ws, text);
+    const text = JSON.stringify(m),
+      rSq = reach * reach,
+      px = p.knot.x,
+      pz = p.knot.z;
+    for (const b of this.grid.values()) {
+      if (tileDistSq(px, pz, b.i, b.j) >= rSq) continue;
+      for (const o of [...b.players]) {
+        if (o.ws === except || !o.placed) continue;
+        const dx = o.knot.x - px,
+          dz = o.knot.z - pz;
+        if (dx * dx + dz * dz < rSq) this.send(o.ws, text);
+      }
+    }
   }
 
   // ---- coming and going
@@ -343,14 +708,15 @@ export class Room extends DurableObject<Bindings> {
   private keep(ws: WebSocket, p: Player, now: number) {
     p.kept = now;
     const k: Kept = {
-      id: p.id,
+      slot: p.slot,
       flame: p.flame,
-      record: [...p.record],
+      placed: p.placed,
+      knot: p.knot,
+      knotTime: p.knotTime,
       heard: p.heard,
-      hour: this.hour,
-      hourAt: this.hourAt,
       land: this.name,
       copy: this.copy,
+      sky: { t0: this.skyT0, hour0: this.skyHour0, set: this.skySet, at: this.skyAt },
     };
     ws.serializeAttachment(k);
   }
@@ -364,8 +730,24 @@ export class Room extends DurableObject<Bindings> {
   private drop(ws: WebSocket) {
     const p = this.players.get(ws);
     if (!p) return;
+    const now = Date.now(),
+      hadHurry = this.hurriers > 0;
+    if (this.skySet && hadHurry) this.anchorSky(now);
     this.players.delete(ws);
-    this.tell({ t: "gone", id: p.id, people: this.players.size });
+    if (this.slots[p.slot] === p) this.slots[p.slot] = null;
+    this.removeFromGrid(p);
+    if (p.hurrying) this.hurriers = Math.max(0, this.hurriers - 1);
+    const people = this.players.size;
+    if (!people) {
+      this.skySet = false;
+      this.hurriers = 0;
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+    }
+    this.tell({ t: "gone", slot: p.slot, people });
+    if (people && this.skySet && hadHurry) this.tell(this.skyEvent(now));
   }
   webSocketClose(ws: WebSocket) {
     this.drop(ws);

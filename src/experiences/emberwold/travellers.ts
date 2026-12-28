@@ -8,13 +8,17 @@ import {
 } from "three";
 import { Builder, everywhere } from "./build";
 import { tintOf, type Company, type Other } from "./company";
-import type { FireShow } from "./fire";
+import { strangers, type FireShow } from "./fire";
 import { clamp, smooth } from "./noise";
 import type { Fire } from "./places";
 import { surface, type Surface, type Uniforms } from "./surfaces";
 import { bits, flames } from "./wire";
 
 const most = 32;
+// About as many sparks as one walking traveller keeps alight. When more people
+// are near than there are sparks for, everybody throws fewer.
+const keeps = 150;
+const sparkling = 48; // metres
 const magic = new Color(0.36, 1, 0.72);
 const colours = flames.map((_, i) => new Color(tintOf(i)));
 
@@ -115,6 +119,8 @@ vec3 paint(inout float a) {
     const near = [...(company?.others.values() ?? [])]
       .map((o) => ({ o, d: Math.hypot(o.x - eye.x, o.y - eye.y, o.z - eye.z) }))
       .sort((a, b) => a.d - b.d);
+    const close = near.filter(({ d }) => d < sparkling).length,
+      thin = Math.min(1, strangers / keeps / Math.max(1, close));
     let n = 0;
     for (const { o, d } of near) {
       const tint = colours[o.flame],
@@ -125,7 +131,17 @@ vec3 paint(inout float a) {
       const bob = Math.sin(time * 7.5 + o.id) * 0.02 * Math.min(1, o.speed / 3);
       if (d < 130) {
         if (n < most && o.lit > 0.4) this.place.setXYZW(n++, x - ox, y + bob, z - oz, o.yaw);
-        fires.push({ x, y: y + bob - 0.02, z, size: 0.62, level, d, tint, dye: o.flame + 1 });
+        fires.push({
+          x,
+          y: y + bob - 0.02,
+          z,
+          size: 0.62,
+          level,
+          d,
+          tint,
+          dye: o.flame + 1,
+          seed: (o.id * 0.6180339887) % 1,
+        });
       }
       // From far away a torch is a small point that never quite holds still.
       glints.push({
@@ -138,29 +154,37 @@ vec3 paint(inout float a) {
       });
       if (out && d < 500)
         glints.push({ x: o.fx, y: o.fy, z: o.fz, size: 0.6, colour: magic, level: 0.95 * o.lit });
-      if (dt) this.trace(o, d, dt, tint, out, show);
+      if (dt) this.trace(o, d, dt, tint, out, show, thin);
     }
     for (const id of this.walked.keys()) if (!company?.others.has(id)) this.walked.delete(id);
     this.mesh.geometry.instanceCount = n;
     this.mesh.visible = n > 0;
     this.place.needsUpdate = true;
   }
-  private trace(o: Other, d: number, dt: number, tint: Color, out: boolean, show: FireShow) {
+  private trace(
+    o: Other,
+    d: number,
+    dt: number,
+    tint: Color,
+    out: boolean,
+    show: FireShow,
+    thin: number,
+  ) {
     let w = this.walked.get(o.id);
     if (!w) this.walked.set(o.id, (w = { far: 0, side: 1, struck: false }));
     if (o.from) {
-      show.burst(o.from[0], o.from[1] + 1.2, o.from[2], 40, 2.2, magic);
-      show.burst(o.x, o.y + 1.2, o.z, 50, 2.4, tint);
+      show.burst(o.from[0], o.from[1] + 1.2, o.from[2], 40 * thin, 2.2, magic, 5, true);
+      show.burst(o.x, o.y + 1.2, o.z, 50 * thin, 2.4, tint, 5, true);
     }
     const struck = !!(o.state & bits.strike);
-    if (struck && !w.struck && d < 60) show.burst(o.x, o.y + 1.1, o.z, 16, 2.4, tint, 6);
+    if (struck && !w.struck && d < 60) show.burst(o.x, o.y + 1.1, o.z, 16 * thin, 2.4, tint, 6, true);
     w.struck = struck;
-    const some = (rate: number) => Math.random() < rate * dt;
+    const some = (rate: number) => Math.random() < rate * thin * dt;
     if (out && d < 160 && some(26)) {
       const j = () => (Math.random() - 0.5) * 0.3;
-      show.spark(o.fx + j(), o.fy + j(), o.fz + j(), j(), 0.2, j(), 1.4, 0.017, magic, 3.4);
+      show.spark(o.fx + j(), o.fy + j(), o.fz + j(), j(), 0.2, j(), 1.4, 0.017, magic, 3.4, 1, true);
     }
-    if (d > 48 || o.state & bits.swim) return;
+    if (d > sparkling || o.state & bits.swim) return;
     if (some(34 * clamp(1.4 - d / 40))) {
       const a = Math.random() * 6.283,
         r = 0.08 + Math.random() * 0.17;
@@ -176,6 +200,7 @@ vec3 paint(inout float a) {
         tint,
         3.6,
         0.3,
+        true,
       );
     }
     w.far += o.speed * dt;
@@ -184,7 +209,8 @@ vec3 paint(inout float a) {
     w.side = -w.side;
     const c = Math.cos(o.yaw) * 0.13 * w.side,
       s = -Math.sin(o.yaw) * 0.13 * w.side;
-    for (let k = 0; k < 4; k++)
+    for (let k = 0; k < 4; k++) {
+      if (Math.random() > thin) continue;
       show.spark(
         o.x + c - Math.sin(o.yaw) * (k * 0.06 - 0.1),
         o.y + 0.045,
@@ -197,7 +223,9 @@ vec3 paint(inout float a) {
         tint,
         3,
         0,
+        true,
       );
+    }
   }
   dispose() {
     this.scene.remove(this.mesh);

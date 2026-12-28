@@ -68,7 +68,7 @@ export function invite({ land, copy, x, z }: Invitation) {
   const url = new URL("/play/emberwold", location.origin);
   url.searchParams.set("world", land);
   url.searchParams.set("at", `${Math.round(x)},${Math.round(z)}`);
-  if (copy > 0) url.searchParams.set("with", String(copy));
+  if (copy >= 0) url.searchParams.set("with", String(copy));
   return url.href;
 }
 const before = [

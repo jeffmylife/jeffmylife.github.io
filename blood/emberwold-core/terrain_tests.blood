@@ -1,0 +1,36 @@
+namespace emberwold_core
+
+// Points worked out by `Land.raw` in TypeScript, printed with every digit.
+test "the land is the same to the last bit as Land.raw" {
+    // Hollowmere
+    assert land_raw(0.0, 0.0, 90620042) == -2.103530915899471
+    assert land_raw(440.0, 220.0, 90620042) == 7.015469228003476
+    assert land_raw(-1234.5, 987.25, 90620042) == 17.320792100255048
+    assert land_raw(3072.125, -5120.0, 90620042) == 27.013165314950886
+    assert land_raw(4999999.5, -4999999.5, 90620042) == 37.120972852919685
+    assert land_raw(812.0, -2304.0, 90620042) == 31.849830923377922
+    // Ember Vale
+    assert land_raw(0.0, 0.0, 59395528) == -2.102659223863671
+    assert land_raw(440.0, 220.0, 59395528) == 37.917370245577516
+    assert land_raw(-1234.5, 987.25, 59395528) == 23.392408832061797
+    assert land_raw(3072.125, -5120.0, 59395528) == 53.044304405799075
+    assert land_raw(4999999.5, -4999999.5, 59395528) == 2.8013562291263026
+    assert land_raw(812.0, -2304.0, 59395528) == -5.4634879748264655
+}
+
+test "a whole tile holds the same points, row by row" {
+    let out = Vec.filled<f64>(20, 0.0)
+    assert land_grid(mut out.items.slice_mut(0, 20), 5, 4, -64.0, 32.0, 2.0, 7) == 20
+    for j in 0..4u64 {
+        for i in 0..5u64 {
+            assert out[j * 5 + i] == land_raw(-64.0 + i.to_f64() * 2.0, 32.0 + j.to_f64() * 2.0, 7)
+        }
+    }
+}
+
+test "a tile that does not fit is left alone" {
+    let out = Vec.filled<f64>(19, 0.5)
+    assert land_grid(mut out.items.slice_mut(0, 19), 5, 4, 0.0, 0.0, 1.0, 7) == 0
+    assert land_grid(mut out.items.slice_mut(0, 19), 4294967295, 4294967295, 0.0, 0.0, 1.0, 7) == 0
+    for v in out { assert v == 0.5 }
+}

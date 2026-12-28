@@ -1,7 +1,8 @@
 import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3, type Scene } from "three";
-import type { Jobs } from "./jobs";
+import type { Jobs, Work } from "./jobs";
 import type { Land } from "./land";
 import { clamp, smooth } from "./noise";
+import { RawGrids } from "./rawGrids";
 import type { Surface } from "./surfaces";
 
 const grid = 32;
@@ -25,6 +26,7 @@ interface Tile {
 export class Terrain {
   private readonly tiles = new Map<string, Tile>();
   private readonly index: BufferAttribute;
+  private readonly grids: RawGrids;
   private pass = 0;
   private lastX = 1e9;
   private lastZ = 1e9;
@@ -39,6 +41,7 @@ export class Terrain {
     private readonly look: Surface,
     private readonly detail: number,
   ) {
+    this.grids = new RawGrids(land.seed);
     const index: number[] = [];
     for (let z = 0; z < row - 1; z++)
       for (let x = 0; x < row - 1; x++) {
@@ -70,17 +73,21 @@ export class Terrain {
     this.jobs.add(
       this.shape(t),
       () => this.distance(t, this.lastX, this.lastZ) / t.size + (t.size === top ? -4 : 0),
-      () => !this.tiles.has(t.key),
+      () => this.tiles.get(t.key) !== t,
     );
   }
 
-  private *shape(t: Tile): Generator<void, void, void> {
+  private *shape(t: Tile): Work {
     const { land } = this,
       step = t.size / grid,
       n = row + 2;
-    const h = new Float32Array(n * n);
+    const h = new Float32Array(n * n),
+      asked = this.grids.ask(t.x - 2 * step, t.z - 2 * step, step, n);
+    if (asked) yield asked.done;
+    const raw = asked?.raw;
     for (let z = 0; z < n; z++) {
-      for (let x = 0; x < n; x++) h[z * n + x] = land.height(t.x + (x - 2) * step, t.z + (z - 2) * step);
+      for (let x = 0; x < n; x++)
+        h[z * n + x] = land.height(t.x + (x - 2) * step, t.z + (z - 2) * step, raw?.[z * n + x]);
       if (z % 9 === 8) yield;
     }
     const position = new Float32Array(row * row * 3),
@@ -207,6 +214,7 @@ export class Terrain {
     t.mesh = null;
   }
   dispose() {
+    this.grids.dispose();
     for (const t of this.tiles.values()) this.drop(t);
     this.tiles.clear();
   }

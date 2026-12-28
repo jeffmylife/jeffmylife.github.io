@@ -374,9 +374,10 @@ export class Game {
     this.world?.dispose();
     const w = (this.world = new World(name, this.view, this.jobs, this.light, () => this.age));
     const { magic: m, player, creatures } = w;
-    m.onThrow = () => {
+    m.onThrow = (flight) => {
       this.arms.throwing();
       this.sound.now?.throw();
+      this.company?.flameFlight(flight);
     };
     m.onHome = () => this.sound.now?.home();
     m.onLand = (x, z) => creatures.startle(x, z);
@@ -408,7 +409,7 @@ export class Game {
     this.part();
     if (alone()) return;
     const w = this.world;
-    this.company = new Company(w.name, invitation?.copy ?? -1, () => this.stance(), {
+    this.company = new Company(w.name, invitation?.copy ?? -1, w.land, () => this.stance(), {
       people: (n) => this.on.people(n),
       hail: (o) => this.hailed(o),
       traces: (t) => w.remember(t),
@@ -440,6 +441,9 @@ export class Game {
       x: p.x,
       y: Math.max(p.y, p.swimming ? -1.2 : -1e9),
       z: p.z,
+      vx: p.vx,
+      vz: p.vz,
+      onGround: p.onGround && !p.swimming && !p.climbing && !magic.ride,
       yaw: p.yaw,
       fx,
       fy,

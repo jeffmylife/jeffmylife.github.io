@@ -26,6 +26,8 @@ export interface Fire {
   // The light and the flame of somebody else's torch have their own colour.
   tint?: Color;
   dye?: number;
+  // Which flame it is, 0 to 1, for a fire that moves. Others go by their place.
+  seed?: number;
 }
 type Part = { mesh: Mesh | Group; move: (part: Mesh | Group, awake: number, time: number) => void };
 export interface Looks {
