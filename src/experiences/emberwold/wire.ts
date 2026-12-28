@@ -11,6 +11,36 @@ export const view = 1300; // metres at which another torch can be seen
 export const headerSize = 8;
 export const recordSize = 24;
 export const flames = ["amber", "rose", "violet", "blue", "green", "white"] as const;
+export const cloaks = ["ash", "moss", "crimson", "indigo", "ochre", "bone"] as const;
+export const helms = ["hood", "sallet", "antlers", "scarf"] as const;
+export const shibaCoats = ["none", "red", "black", "cream", "sesame"] as const;
+
+export interface CharacterLook {
+  flame: number; // 0..5
+  cloak: number; // 0..5
+  helm: number; // 0..3
+  shiba: number; // 0..4 (0 = none, 1 = red, 2 = black & tan, 3 = cream, 4 = sesame)
+}
+
+export function packLook(l: CharacterLook): number {
+  const f = ((Math.floor(l.flame) % flames.length) + flames.length) % flames.length,
+    c = ((Math.floor(l.cloak) % cloaks.length) + cloaks.length) % cloaks.length,
+    h = ((Math.floor(l.helm) % helms.length) + helms.length) % helms.length,
+    s = ((Math.floor(l.shiba) % shibaCoats.length) + shibaCoats.length) % shibaCoats.length;
+  return f | (c << 3) | (h << 6) | (s << 8);
+}
+
+export function unpackLook(code: number, fallbackFlame = 0): CharacterLook {
+  if (!Number.isInteger(code) || code < 0) {
+    return { flame: fallbackFlame % flames.length, cloak: 0, helm: 0, shiba: 1 };
+  }
+  return {
+    flame: (code & 7) % flames.length,
+    cloak: ((code >> 3) & 7) % cloaks.length,
+    helm: ((code >> 6) & 3) % helms.length,
+    shiba: ((code >> 8) & 7) % shibaCoats.length,
+  };
+}
 
 export const bits = { out: 1, swim: 2, strike: 4, hurry: 8 } as const;
 export const frames = { near: 1, all: 2 } as const;
@@ -114,8 +144,9 @@ export type Down =
       time: number;
       sky: SkyEvent | null;
       flames: Record<number, number>;
+      looks?: Record<number, number>;
     }
-  | { t: "came"; slot: number; flame: number; people: number }
+  | { t: "came"; slot: number; flame: number; look?: number; people: number }
   | { t: "gone"; slot: number; people: number }
   | { t: "hail"; slot: number; t0: number }
   | { t: "wake"; k: string; slot: number; flame: number }

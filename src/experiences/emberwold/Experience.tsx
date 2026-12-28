@@ -19,12 +19,23 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { myFlame, tintOf } from "./company";
+import { tintOf } from "./company";
 import type { Hand } from "./controls";
 import type { Game, Graphics } from "./game";
 import { kinds, type Site } from "./land";
-import { invent, invited, lastWorld, listSaved, restore, type Invitation, type SavedSummary } from "./save";
-import { clean, flames, type Traveller } from "./wire";
+import {
+  invent,
+  invited,
+  lastWorld,
+  listSaved,
+  restore,
+  travellerKey,
+  type Invitation,
+  type SavedSummary,
+} from "./save";
+import { shibaCoatTints } from "./shiba";
+import { cloakTints } from "./travellers";
+import { clean, cloaks, flames, helms, shibaCoats, type CharacterLook, type Traveller } from "./wire";
 import { approach, flameName, type Lesson } from "./words";
 import css from "./emberwold.module.css";
 
@@ -180,8 +191,14 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   const [spot, setSpot] = useState<{ site: Site; known: boolean; awake: boolean } | null>(null);
   const [people, setPeople] = useState(0);
   const [sharing, setSharing] = useState(true);
-  const [flame, setFlame] = useState(0);
+  const [look, setLook] = useState<CharacterLook>({ flame: 0, cloak: 0, helm: 0, shiba: 1 });
   const [savedLands, setSavedLands] = useState<SavedSummary[]>([]);
+  const [syncKey, setSyncKey] = useState("");
+  const [linkInput, setLinkInput] = useState("");
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNote, setSyncNote] = useState("");
+  const [keyCopied, setKeyCopied] = useState(false);
+  const [titleSyncOpen, setTitleSyncOpen] = useState(false);
   const [link, setLink] = useState<{ url: string; copied: boolean } | null>(null);
   const [who, setWho] = useState<Traveller | null>(null);
   const invitation = useRef<Invitation | null>(null);
@@ -258,9 +275,42 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     setLink(null);
     engine.current?.share(on);
   }
-  function pickFlame(next: number) {
-    const safe = engine.current?.setFlameColor(next) ?? next;
-    setFlame(safe);
+  function updateLook(patch: Partial<CharacterLook>) {
+    const saved = engine.current?.setCharacterLook(patch);
+    if (saved) setLook(saved);
+  }
+  async function copySyncKey() {
+    if (!syncKey) return;
+    const ok = await navigator.clipboard.writeText(syncKey).then(
+      () => true,
+      () => false,
+    );
+    setKeyCopied(ok);
+    setSyncNote(ok ? "Traveller key copied. Enter it on another device." : `Your key is ${syncKey}`);
+  }
+  async function runSync(newKey?: string) {
+    const game = engine.current;
+    if (!game || syncBusy) return;
+    setSyncBusy(true);
+    setSyncNote(newKey ? "Linking device…" : "Syncing to cloud…");
+    const res = await game.syncCloud(newKey);
+    setSyncBusy(false);
+    if (!res.ok) {
+      setSyncNote(res.error ?? "Could not sync right now.");
+      return;
+    }
+    setSyncKey(res.key);
+    setLook(game.characterLook);
+    setSavedLands(listSaved());
+    setWoken(game.summary.woken);
+    if (newKey) {
+      setLinkInput("");
+      const updated = restore(name);
+      setFound(updated ? updated.woken.length : null);
+      setSyncNote(`Linked ${res.key} (${res.lands} ${res.lands === 1 ? "land" : "lands"}).`);
+    } else {
+      setSyncNote(`Synced ${res.lands} ${res.lands === 1 ? "land" : "lands"} to cloud.`);
+    }
   }
   async function copyInvitation() {
     const url = engine.current?.invitation();
@@ -395,10 +445,18 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
         if (abort.signal.aborted) return game.dispose();
         engine.current = game;
         setSharing(game.sharing);
-        setFlame(game.flameColor ?? myFlame());
+        setLook(game.characterLook);
+        setSyncKey(travellerKey());
         setSavedLands(listSaved());
         setExpandable(!!document.fullscreenEnabled && typeof host.current?.requestFullscreen === "function");
         setReady(true);
+        void game.pullCloudQuiet().then((res) => {
+          if (abort.signal.aborted || !res.ok || !res.pulled) return;
+          setLook(game.characterLook);
+          setSavedLands(listSaved());
+          const updated = restore(world);
+          setFound(updated ? updated.woken.length : null);
+        });
       })
       .catch(fail);
     return () => {
@@ -490,6 +548,38 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                     {land.woken > 0 && <em>{land.woken}</em>}
                   </Button>
                 ))}
+              </div>
+            )}
+            {ready && (
+              <div className={css.titleSync}>
+                <Button
+                  className={css.quiet}
+                  onClick={() => setTitleSyncOpen((v) => !v)}
+                >
+                  {titleSyncOpen ? "Hide cross-device sync" : "Sync saves from another device"}
+                </Button>
+                {titleSyncOpen && (
+                  <div className={css.titleSyncBar}>
+                    <Input
+                      className={css.keyInput}
+                      value={linkInput}
+                      onValueChange={(v) => setLinkInput(v.toUpperCase())}
+                      placeholder="EMBER-XXXX-XXXX"
+                      maxLength={15}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label="Traveller key from another device"
+                    />
+                    <Button
+                      className={css.savedChip}
+                      disabled={syncBusy || !linkInput.trim()}
+                      onClick={() => void runSync(linkInput)}
+                    >
+                      {syncBusy ? "Linking…" : "Link key"}
+                    </Button>
+                    {syncNote && <span className={css.syncMsg}>{syncNote}</span>}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -636,18 +726,59 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                   </Button>
                 ))}
               </div>
+              <div role="group" aria-label="Cloak">
+                <strong>Cloak</strong>
+                {cloaks.map((label, i) => (
+                  <Button
+                    key={label}
+                    className={css.flamePick}
+                    aria-pressed={i === look.cloak}
+                    onClick={() => updateLook({ cloak: i })}
+                  >
+                    <i className={css.swatch} style={{ background: cloakTints[label] }} />
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              <div role="group" aria-label="Headgear">
+                <strong>Headgear</strong>
+                {helms.map((label, i) => (
+                  <Button
+                    key={label}
+                    className={css.flamePick}
+                    aria-pressed={i === look.helm}
+                    onClick={() => updateLook({ helm: i })}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
               <div role="group" aria-label="Your flame">
                 <strong>Your flame</strong>
                 {flames.map((label, i) => (
                   <Button
                     key={label}
                     className={css.flamePick}
-                    aria-pressed={i === flame}
-                    onClick={() => pickFlame(i)}
+                    aria-pressed={i === look.flame}
+                    onClick={() => updateLook({ flame: i })}
                     title={label[0].toUpperCase() + label.slice(1)}
                   >
                     <i className={css.swatch} style={{ background: tintOf(i) }} />
                     {label}
+                  </Button>
+                ))}
+              </div>
+              <div role="group" aria-label="Shiba companion">
+                <strong>Shiba</strong>
+                {shibaCoats.map((label, i) => (
+                  <Button
+                    key={label}
+                    className={css.flamePick}
+                    aria-pressed={i === look.shiba}
+                    onClick={() => updateLook({ shiba: i })}
+                  >
+                    <i className={css.swatch} style={{ background: shibaCoatTints[label] }} />
+                    {label === "black" ? "black & tan" : label}
                   </Button>
                 ))}
               </div>
@@ -662,7 +793,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             </div>
             {savedLands.length > 0 && (
               <div className={css.journal} aria-label="Saved lands">
-                <strong>Saved lands (this browser)</strong>
+                <strong>Saved lands</strong>
                 <ul>
                   {savedLands.slice(0, 8).map((land) => {
                     const current = land.name.toLowerCase() === clean(name).toLowerCase();
@@ -685,6 +816,41 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                 </ul>
               </div>
             )}
+            <div className={css.syncBox} aria-label="Cross-device sync">
+              <strong>Cross-device sync</strong>
+              <p className={css.syncHint}>
+                Keep your saved lands and traveller look across phone and computer with your key.
+              </p>
+              <div className={css.syncRow}>
+                <code className={css.keyCode}>{syncKey || "…"}</code>
+                <Button className={css.savedChip} onClick={() => void copySyncKey()}>
+                  {keyCopied ? "Copied" : "Copy key"}
+                </Button>
+                <Button className={css.savedChip} disabled={syncBusy} onClick={() => void runSync()}>
+                  {syncBusy ? "Syncing…" : "Sync now"}
+                </Button>
+              </div>
+              <div className={css.syncRow}>
+                <Input
+                  className={css.keyInput}
+                  value={linkInput}
+                  onValueChange={(v) => setLinkInput(v.toUpperCase())}
+                  placeholder="Enter key from another device (EMBER-XXXX-XXXX)"
+                  maxLength={15}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Enter traveller key from another device"
+                />
+                <Button
+                  className={css.savedChip}
+                  disabled={syncBusy || !linkInput.trim()}
+                  onClick={() => void runSync(linkInput)}
+                >
+                  Link device
+                </Button>
+              </div>
+              {syncNote && <p className={css.syncMsg}>{syncNote}</p>}
+            </div>
             {link && !link.copied && <p className={css.link}>{link.url}</p>}
             <div className={css.row}>
               {sharing && (

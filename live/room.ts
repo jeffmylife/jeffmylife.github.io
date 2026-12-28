@@ -62,6 +62,7 @@ interface Player {
   ws: WebSocket;
   slot: number;
   flame: number;
+  look: number;
   placed: boolean;
   knot: Knot;
   knotTime: number; // uint32 ms on the room clock
@@ -101,6 +102,7 @@ interface KeptSky {
 interface Kept {
   slot: number;
   flame: number;
+  look?: number;
   placed: boolean;
   knot: Knot;
   knotTime: number;
@@ -180,7 +182,16 @@ export class Room extends DurableObject<Bindings> {
     for (const ws of ctx.getWebSockets()) {
       const k = ws.deserializeAttachment() as Kept | null;
       if (!k || k.slot < 0 || k.slot >= slotsV2 || this.slots[k.slot]) continue;
-      const p = this.makePlayer(ws, k.slot, k.flame, k.heard, k.placed, k.knot, k.knotTime);
+      const p = this.makePlayer(
+        ws,
+        k.slot,
+        k.flame,
+        k.look ?? k.flame,
+        k.heard,
+        k.placed,
+        k.knot,
+        k.knotTime,
+      );
       this.players.set(ws, p);
       this.slots[k.slot] = p;
       this.nextSlot = (k.slot + 1) % slotsV2;
@@ -213,6 +224,7 @@ export class Room extends DurableObject<Bindings> {
     ws: WebSocket,
     slot: number,
     flame: number,
+    look: number,
     heard: number,
     placed: boolean,
     knot: Knot,
@@ -222,6 +234,7 @@ export class Room extends DurableObject<Bindings> {
       ws,
       slot,
       flame,
+      look,
       placed,
       knot,
       knotTime,
@@ -292,12 +305,17 @@ export class Room extends DurableObject<Bindings> {
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.ctx.acceptWebSocket(ours);
     const flame = Number(q.get("flame")),
+      look = Number(q.get("look") ?? flame),
       tNow = clock(now);
     // Advance sky anchor before population changes if anybody is hurrying.
     if (this.skySet && this.hurriers > 0) this.anchorSky(now);
-    const flames: Record<number, number> = {};
-    for (const o of this.players.values()) flames[o.slot] = o.flame;
-    const p = this.makePlayer(ours, slot, flame, now, false, blankKnot(slot), tNow);
+    const flames: Record<number, number> = {},
+      looks: Record<number, number> = {};
+    for (const o of this.players.values()) {
+      flames[o.slot] = o.flame;
+      looks[o.slot] = o.look;
+    }
+    const p = this.makePlayer(ours, slot, flame, look, now, false, blankKnot(slot), tNow);
     this.players.set(ours, p);
     this.slots[slot] = p;
     this.keep(ours, p, now);
@@ -310,8 +328,9 @@ export class Room extends DurableObject<Bindings> {
       time: tNow,
       sky: this.skySet ? this.skyEvent(now) : null,
       flames,
+      looks,
     });
-    this.tell({ t: "came", slot, flame, people }, ours);
+    this.tell({ t: "came", slot, flame, look, people }, ours);
     if (this.skySet && this.hurriers > 0) this.tell(this.skyEvent(now), ours);
     return new Response(null, { status: 101, webSocket: theirs });
   }
@@ -848,6 +867,7 @@ export class Room extends DurableObject<Bindings> {
     const k: Kept = {
       slot: p.slot,
       flame: p.flame,
+      look: p.look,
       placed: p.placed,
       knot: p.knot,
       knotTime: p.knotTime,

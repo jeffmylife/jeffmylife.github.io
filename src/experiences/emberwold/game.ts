@@ -3,7 +3,7 @@ import { FrameQueue, Resolution, type Graphics } from "../vespers/display";
 import { Arms } from "./arms";
 import { loadArtwork, type Artwork } from "./artwork";
 import { Chart } from "./chart";
-import { alone, Company, myFlame, setMyFlame, tintOf, type Other, type Stance } from "./company";
+import { alone, Company, myFlame, tintOf, type Other, type Stance } from "./company";
 import { Controls, type Hand } from "./controls";
 import { Creatures } from "./creatures";
 import { FireShow } from "./fire";
@@ -18,14 +18,29 @@ import { clamp, ease, mix, smooth } from "./noise";
 import { Places, type Fire, type Looks, type Place } from "./places";
 import { Player, type Step } from "./player";
 import { Roots, type Span } from "./roots";
-import { forget, invite, keep, restore, type Invitation, type Saved } from "./save";
+import {
+  forget,
+  invite,
+  keep,
+  loadLook,
+  pullProfile,
+  pushProfile,
+  restore,
+  saveLook,
+  setTravellerKey,
+  syncProfile,
+  type Invitation,
+  type Saved,
+  type SyncResult,
+} from "./save";
+import { Shibas } from "./shiba";
 import { Sound } from "./sound";
 import { caveSurface, groundSurface, leafSurface, stoneSurface, type Surface } from "./surfaces";
 import { Terrain } from "./terrain";
 import { View } from "./view";
 import { middle, sameBloom, type Traces } from "./traces";
 import { torchOf, Travellers } from "./travellers";
-import { bits, clean, flames, packEmberCellV2, type Traveller } from "./wire";
+import { bits, clean, cloaks, flames, helms, packEmberCellV2, shibaCoats, type CharacterLook, type Traveller } from "./wire";
 import { lessons, meeting, reading, remembered, type Lesson } from "./words";
 
 export type { Graphics } from "../vespers/display";
@@ -60,6 +75,7 @@ class World {
   readonly ground: Ground;
   readonly player: Player;
   readonly creatures: Creatures;
+  readonly shibas: Shibas;
   readonly magic: Magic;
   readonly roots: Roots[] = [];
   readonly woken: Set<string>;
@@ -112,6 +128,8 @@ class World {
     this.ground = new Ground(this.land, this.places, this.flora);
     this.player = new Player(this.ground);
     this.creatures = new Creatures(this.land, this.ground, scene, shared);
+    this.shibas = new Shibas(this.land, this.ground, scene, shared);
+    this.shibas.setCompanionCoat(loadLook().shiba);
     this.magic = new Magic(
       this.land,
       this.ground,
@@ -236,6 +254,7 @@ class World {
   dispose() {
     this.jobs.clear();
     this.creatures.dispose();
+    this.shibas.dispose();
     this.roots.forEach((r) => r.dispose());
     this.places.dispose();
     this.flora.dispose();
@@ -303,6 +322,8 @@ export class Game {
   private flicker = 1;
   private place = "";
   private saved = 0;
+  private lastCloudSync = 0;
+  private cloudPushTimer = 0;
   private told = 0;
   private lastState = "";
   private swinging = 0;
@@ -436,20 +457,33 @@ export class Game {
         const { player: p } = this.world,
           now = performance.now();
         for (let i = 0; i < Math.min(count, 950); i++) {
+          const closeShowcase = count <= 8;
+          const fx = -Math.sin(p.yaw),
+            fz = -Math.cos(p.yaw),
+            rx = Math.cos(p.yaw),
+            rz = -Math.sin(p.yaw);
           const a = (i / Math.min(count, 950)) * Math.PI * 2,
             dist = 35 + ((i * 19.7) % 920),
-            x = p.x + Math.cos(a) * dist,
-            z = p.z + Math.sin(a) * dist,
+            x = closeShowcase ? p.x + fx * (6.2 + (i % 2) * 1.8) + rx * ((i - (count - 1) / 2) * 2.1) : p.x + Math.cos(a) * dist,
+            z = closeShowcase ? p.z + fz * (6.2 + (i % 2) * 1.8) + rz * ((i - (count - 1) / 2) * 2.1) : p.z + Math.sin(a) * dist,
             y = this.world.land.height(x, z),
+            yaw = closeShowcase ? p.yaw + Math.PI * 0.85 : a + Math.PI,
             slot = 10 + i;
           c.others.set(slot, {
             id: slot,
             flame: i % flames.length,
-            state: 0,
+            look: {
+              flame: i % flames.length,
+              cloak: i % cloaks.length,
+              helm: i % helms.length,
+              shiba: (i % (shibaCoats.length - 1)) + 1,
+            },
+            hailAt: closeShowcase && i === 0 ? now : -9e9,
+            state: closeShowcase && i === 1 ? bits.strike : 0,
             x,
             y,
             z,
-            yaw: a + Math.PI,
+            yaw,
             fx: x,
             fy: y + 1.5,
             fz: z,
@@ -460,11 +494,11 @@ export class Game {
                   age: 0,
                   x,
                   z,
-                  speed: 3.5,
-                  heading: a + Math.PI * 0.5,
-                  yaw: a + Math.PI,
-                  turn: 0.25,
-                  state: 0,
+                  speed: closeShowcase ? 2.4 : 3.5,
+                  heading: closeShowcase ? yaw : a + Math.PI * 0.5,
+                  yaw,
+                  turn: closeShowcase ? 0.05 : 0.25,
+                  state: closeShowcase && i === 1 ? bits.strike : 0,
                   onGround: true,
                   y: null,
                 },
@@ -523,13 +557,66 @@ export class Game {
   get flameColor() {
     return this.company?.flame ?? myFlame();
   }
-  setFlameColor(next: number) {
-    const safe = setMyFlame(next);
+  get characterLook(): CharacterLook {
+    return loadLook();
+  }
+  setCharacterLook(next: Partial<CharacterLook>): CharacterLook {
+    const saved = saveLook(next);
+    this.world.shibas.setCompanionCoat(saved.shiba);
     if (!alone() && this.company) {
       const copy = this.company.copy;
       this.join(copy >= 0 ? { land: this.world.name, copy, x: this.world.player.x, z: this.world.player.z } : null);
     }
-    return safe;
+    clearTimeout(this.cloudPushTimer);
+    this.cloudPushTimer = window.setTimeout(() => {
+      if (!this.dead) void pushProfile();
+    }, 1500);
+    return saved;
+  }
+  setFlameColor(next: number) {
+    return this.setCharacterLook({ flame: next }).flame;
+  }
+  async syncCloud(newKey?: string): Promise<SyncResult> {
+    this.keep(false);
+    let keyToUse: string | undefined;
+    if (newKey !== undefined) {
+      const valid = setTravellerKey(newKey);
+      if (!valid)
+        return {
+          ok: false,
+          key: "",
+          lands: 0,
+          pulled: false,
+          pushed: false,
+          error: "Key must look like EMBER-XXXX-XXXX",
+        };
+      keyToUse = valid;
+    }
+    const res = await syncProfile(keyToUse, newKey !== undefined);
+    if (res.ok && !this.dead) {
+      const look = loadLook();
+      this.world.shibas.setCompanionCoat(look.shiba);
+      const merged = restore(this.world.name);
+      if (merged) {
+        for (const k of merged.woken) this.world.woken.add(k);
+      }
+      if (res.look && !alone() && this.company) {
+        const copy = this.company.copy;
+        this.join(copy >= 0 ? { land: this.world.name, copy, x: this.world.player.x, z: this.world.player.z } : null);
+      }
+      this.lastCloudSync = performance.now();
+    }
+    return res;
+  }
+  async pullCloudQuiet() {
+    const res = await pullProfile();
+    if (!this.dead && res.ok) {
+      const look = loadLook();
+      this.world.shibas.setCompanionCoat(look.shiba);
+      const merged = restore(this.world.name);
+      if (merged) for (const k of merged.woken) this.world.woken.add(k);
+    }
+    return res;
   }
   private stance(): Stance {
     const { player: p, magic, time } = this.world,
@@ -572,6 +659,7 @@ export class Game {
     this.flare(x, y, z, warm);
     this.sound.now?.hail(this.company?.flame ?? 0, 1);
     this.company?.hail();
+    this.world.shibas.excite(this.world.player.x, this.world.player.z);
   }
   private hailed(o: Other) {
     const { player: p } = this.world,
@@ -680,6 +768,7 @@ export class Game {
     if (w.woken.has(p.site.key)) return;
     const n = w.woken.add(p.site.key).size;
     this.sound.now?.wake(n, p.site.kind);
+    this.world.shibas.excite(w.player.x, w.player.z);
     this.on.woke(n, reading(n - 1), lessons[n] ?? null);
     this.keep();
   }
@@ -800,10 +889,15 @@ export class Game {
     this.muted = value;
     if (this.mode === "walk") this.sound.play(!value);
   }
-  private keep() {
+  private keep(cloud = true) {
     if (this.mode === "title" && this.world.fresh) return;
     this.world.save();
     this.saved = this.age;
+    const now = performance.now();
+    if (cloud && now - this.lastCloudSync > 30_000) {
+      this.lastCloudSync = now;
+      void pushProfile();
+    }
   }
 
   // ---- every frame
@@ -1047,6 +1141,7 @@ export class Game {
         level: clamp(magic.strength / 15) * 0.95,
       });
     this.company?.update(dt);
+    w.shibas.update(this.mode === "walk" ? dt : 0, age, p, this.company, ox, oz);
     const eye = { x: this.eye[0], y: this.eye[1], z: this.eye[2] };
     this.travellers.update(
       dt,
@@ -1164,6 +1259,7 @@ export class Game {
     if (this.dead) return;
     this.keep();
     this.dead = true;
+    clearTimeout(this.cloudPushTimer);
     cancelAnimationFrame(this.frame);
     this.events.abort();
     this.size.disconnect();

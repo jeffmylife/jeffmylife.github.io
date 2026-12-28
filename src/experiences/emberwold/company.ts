@@ -1,5 +1,6 @@
 import type { Land } from "./land";
 import { clamp, ease, mix, smooth } from "./noise";
+import { loadLook, saveLook } from "./save";
 import { decodeSnapshot } from "./snapshot";
 import { regionOf, regionSize, type Found, type Traces } from "./traces";
 import {
@@ -8,14 +9,17 @@ import {
   framesV2,
   hoursBetween,
   packFrameV2,
+  packLook,
   predictKnotV2,
   readHeaderV2,
   sinceV2,
   tileOfV2,
   unpackFieldFrameV2,
   unpackFrameV2,
+  unpackLook,
   view,
   wireV2,
+  type CharacterLook,
   type Down,
   type EchoTrail,
   type EmberFieldFrame,
@@ -51,6 +55,8 @@ interface Flight {
 }
 // Somebody else in this land, drawn smoothly along timestamped arc knots.
 export interface Other extends Traveller {
+  look: CharacterLook;
+  hailAt: number;
   knots: TimedKnot[];
   delay: number;
   lateness: number;
@@ -140,22 +146,10 @@ interface ActiveEcho {
 }
 
 export function myFlame() {
-  let flame = NaN;
-  try {
-    flame = Number(localStorage.getItem(prefix + "flame") ?? NaN);
-    if (!(flame in flames)) {
-      flame = Math.floor(Math.random() * flames.length);
-      localStorage.setItem(prefix + "flame", String(flame));
-    }
-  } catch {}
-  return flame in flames ? flame : 0;
+  return loadLook().flame;
 }
 export function setMyFlame(flame: number) {
-  const safe = ((Math.floor(flame) % flames.length) + flames.length) % flames.length;
-  try {
-    localStorage.setItem(prefix + "flame", String(safe));
-  } catch {}
-  return safe;
+  return saveLook({ flame }).flame;
 }
 export function alone(change?: boolean) {
   try {
@@ -179,7 +173,8 @@ const snapshotDoor = () =>
 export class Company {
   readonly others = new Map<number, Other>();
   readonly places = new Map<string, Found>();
-  readonly flame = myFlame();
+  readonly characterLook = loadLook();
+  readonly flame = this.characterLook.flame;
   everyone: Traveller[] = [];
   people = 0;
   landPeople = 0;
@@ -196,6 +191,7 @@ export class Company {
   private clockLocal = 0;
   private skyState: SkyEvent | null = null;
   private readonly flameBySlot = new Map<number, number>();
+  private readonly lookBySlot = new Map<number, CharacterLook>();
   private readonly pendingHails: { slot: number; when: number }[] = [];
   private readonly echoes = new Map<number, ActiveEcho>();
   private nextEchoSlot = 0;
@@ -241,6 +237,7 @@ export class Company {
       v: String(wireV2),
       land: this.landName,
       flame: String(this.flame),
+      look: String(packLook(this.characterLook)),
     });
     if (this.copy >= 0) q.set("with", String(this.copy));
     let ws: WebSocket;
@@ -278,6 +275,7 @@ export class Company {
     this.hurriers = 0;
     this.asked.clear();
     this.flameBySlot.clear();
+    this.lookBySlot.clear();
     this.pendingHails.length = 0;
     this.echoes.clear();
     this.emberField = null;
@@ -328,8 +326,13 @@ export class Company {
       this.copy = m.copy;
       this.syncClock(m.time, now);
       this.flameBySlot.clear();
+      this.lookBySlot.clear();
       for (const [k, f] of Object.entries(m.flames)) this.flameBySlot.set(Number(k), f);
+      if (m.looks)
+        for (const [k, l] of Object.entries(m.looks))
+          this.lookBySlot.set(Number(k), unpackLook(l, this.flameBySlot.get(Number(k)) ?? 0));
       this.flameBySlot.set(m.slot, this.flame);
+      this.lookBySlot.set(m.slot, this.characterLook);
       this.skyState = m.sky;
       this.hurriers = m.sky?.hurriers ?? 0;
       this.count(m.people);
@@ -337,11 +340,17 @@ export class Company {
       this.beat();
     } else if (m.t === "came") {
       this.flameBySlot.set(m.slot, m.flame);
+      const charLook = m.look !== undefined ? unpackLook(m.look, m.flame) : { flame: m.flame, cloak: 0, helm: 0, shiba: 1 };
+      this.lookBySlot.set(m.slot, charLook);
       const o = this.others.get(m.slot);
-      if (o) o.flame = m.flame;
+      if (o) {
+        o.flame = m.flame;
+        o.look = charLook;
+      }
       this.count(m.people);
     } else if (m.t === "gone") {
       this.flameBySlot.delete(m.slot);
+      this.lookBySlot.delete(m.slot);
       const o = this.others.get(m.slot);
       if (o) o.leaving = true;
       this.everyone = this.everyone.filter((p) => p.id !== m.slot);
@@ -378,9 +387,12 @@ export class Company {
     const id = echoSlotBase + (this.nextEchoSlot++ % echoSlotCap);
     const y = this.knotY(k0);
     this.echoes.set(id, { id, trail, startedAt: now, cursor: 1, nextAt: now + (trail.knots[1]?.dt ?? 1500) });
+    const echoFlame = trail.flame % flames.length;
     this.others.set(id, {
       id,
-      flame: trail.flame % flames.length,
+      flame: echoFlame,
+      look: { flame: echoFlame, cloak: 0, helm: 0, shiba: 0 },
+      hailAt: -9e9,
       state: k0.state,
       x: k0.x,
       y,
@@ -479,10 +491,14 @@ export class Company {
           lateness = clamp(now - when, 0, 1200);
         const known = this.others.get(k.slot);
         if (!known) {
-          const y = this.knotY(k);
+          const y = this.knotY(k),
+            slotFlame = this.flameBySlot.get(k.slot) ?? 0,
+            slotLook = this.lookBySlot.get(k.slot) ?? { flame: slotFlame, cloak: 0, helm: 0, shiba: 1 };
           this.others.set(k.slot, {
             id: k.slot,
-            flame: this.flameBySlot.get(k.slot) ?? 0,
+            flame: slotFlame,
+            look: slotLook,
+            hailAt: -9e9,
             state: k.state,
             x: k.x,
             y,
@@ -883,6 +899,7 @@ export class Company {
       }
       if (now - o.delay >= h.when || now - h.when > 1200) {
         this.pendingHails.splice(i, 1);
+        o.hailAt = now;
         this.on.hail(o);
       }
     }

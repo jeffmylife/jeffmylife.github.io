@@ -402,3 +402,89 @@ test("optional R2 snapshot binding publishes verifiable binary snapshots on alar
   assert.equal(res.headers.get("Content-Type"), "application/octet-stream");
   assert.match(res.headers.get("Cache-Control") ?? "", /max-age=30/);
 });
+
+test("cross-device R2 profile sync validates origin & key, round-trips saves, and never touches Convex", async () => {
+  door();
+  const bucket = new Map();
+  env.SNAPSHOTS = {
+    put: async (k, v) => void bucket.set(k, v),
+    get: async (k) => (bucket.has(k) ? { body: bucket.get(k) } : null),
+  };
+  const ctx = { waitUntil: () => {} };
+  // Foreign origin blocked
+  const badOrigin = await worker.fetch(
+    new Request("https://jeffreylemoine.com/emberwold/live/profile", {
+      method: "GET",
+      headers: { Origin: "https://evil.example", "X-Traveller-Key": "EMBER-ABCD-2345" },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(badOrigin.status, 403);
+  // Malformed key rejected
+  const badKey = await worker.fetch(
+    new Request("https://jeffreylemoine.com/emberwold/live/profile", {
+      method: "GET",
+      headers: { Origin: "https://jeffreylemoine.com", "X-Traveller-Key": "bad" },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(badKey.status, 400);
+  // Preflight OPTIONS allowed for localhost dev
+  const pre = await worker.fetch(
+    new Request("http://localhost:8787/emberwold/live/profile", {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:3000" },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("Access-Control-Allow-Origin"), "http://localhost:3000");
+  // Unknown key returns 404
+  const miss = await worker.fetch(
+    new Request("https://jeffreylemoine.com/emberwold/live/profile", {
+      method: "GET",
+      headers: { "Sec-Fetch-Site": "same-origin", "X-Traveller-Key": "EMBER-ABCD-2345" },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(miss.status, 404);
+  // PUT stores profile in R2 under SHA-256 key (not raw key)
+  const payload = {
+    look: { flame: 2, cloak: 3, helm: 2, shiba: 1 },
+    worlds: { hollowmere: { x: 1, y: 2, z: 3, yaw: 0, time: 12, woken: ["0,0"], blooms: [], roots: [], trail: [], played: 42 } },
+    updatedAt: Date.now(),
+  };
+  const putRes = await worker.fetch(
+    new Request("https://jeffreylemoine.com/emberwold/live/profile", {
+      method: "PUT",
+      headers: {
+        Origin: "https://jeffreylemoine.com",
+        "Content-Type": "application/json",
+        "X-Traveller-Key": "EMBER-ABCD-2345",
+      },
+      body: JSON.stringify(payload),
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(putRes.status, 200);
+  const storedKey = [...bucket.keys()][0];
+  assert.ok(storedKey.startsWith("profiles/v1/") && !storedKey.includes("EMBER-ABCD-2345"));
+  // GET retrieves exact saved profile with no-store
+  const getRes = await worker.fetch(
+    new Request("https://jeffreylemoine.com/emberwold/live/profile", {
+      method: "GET",
+      headers: { "Sec-Fetch-Site": "same-origin", "X-Traveller-Key": "EMBER-ABCD-2345" },
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await getRes.json(), payload);
+  assert.equal(asked, 0, "profile sync never touches Convex");
+});
