@@ -488,3 +488,46 @@ test("cross-device R2 profile sync validates origin & key, round-trips saves, an
   assert.deepEqual(await getRes.json(), payload);
   assert.equal(asked, 0, "profile sync never touches Convex");
 });
+
+test("anonymous proximity whispers omit sender identity and stay within 30 m without touching storage", async () => {
+  const makeSock = (slot, x, z) => {
+    const sent = [];
+    return {
+      sent,
+      attachment: {
+        slot,
+        flame: 0,
+        look: 0,
+        placed: true,
+        knot: { slot, age: 0, x, z, speed: 0, heading: 0, yaw: 0, turn: 0, state: 0, onGround: true, y: null },
+        knotTime: Date.now(),
+        heard: Date.now(),
+        land: "land",
+        copy: 0,
+        sky: { t0: 0, hour0: 0, set: false, at: 0 },
+      },
+      deserializeAttachment() {
+        return this.attachment;
+      },
+      serializeAttachment(v) {
+        this.attachment = v;
+      },
+      send(msg) {
+        sent.push(msg);
+      },
+      close() {},
+    };
+  };
+  const speaker = makeSock(1, 0, 0),
+    near = makeSock(2, 12, 0),
+    far = makeSock(3, 80, 0);
+  const store = new Storage();
+  const r = new Room({ storage: store, getWebSockets: () => [speaker, near, far] }, env);
+  await r.act(speaker, r.players.get(speaker), JSON.stringify({ t: "say", text: "  hello from the mist\n" }), Date.now());
+  assert.equal(near.sent.length, 1);
+  const heard = JSON.parse(near.sent[0]);
+  assert.deepEqual(heard, { t: "say", text: "hello from the mist" });
+  assert.equal("slot" in heard, false, "whisper carries zero sender identity");
+  assert.equal(far.sent.length, 0, "far traveller does not hear whisper");
+  assert.equal(store.writes, 0, "whispers are never persisted");
+});

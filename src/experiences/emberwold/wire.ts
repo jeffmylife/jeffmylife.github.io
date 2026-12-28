@@ -123,6 +123,8 @@ export type Up =
   | { t: "hail" }
   | { t: "all" }
   | { t: "hour"; hour: number }
+  | { t: "say"; text: string }
+  | { t: "rift"; kind: "hit" | "seal"; id: string; amount: number }
   | {
       t: "flame";
       from: [number, number, number];
@@ -152,6 +154,8 @@ export type Down =
   | { t: "wake"; k: string; slot: number; flame: number }
   | { t: "bloom" | "root"; p: number[]; slot: number }
   | { t: "region"; r: string; traces: import("./traces").Traces; echoes?: EchoTrail[] }
+  | { t: "say"; text: string }
+  | { t: "rift"; kind: "hit" | "seal"; id: string; amount: number }
   | SkyEvent
   | FlameEvent;
 

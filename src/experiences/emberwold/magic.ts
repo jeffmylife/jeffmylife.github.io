@@ -34,8 +34,8 @@ export class Magic {
   private curl = 1;
   private side: V = [1, 0, 0];
   private grew = false;
-  // Riding the flame to where it rests.
-  ride: { from: V; to: V; t: number; long: number } | null = null;
+  // Riding the flame to where it rests (including vertically into the sky).
+  ride: { from: V; to: V; aerial: boolean; t: number; long: number } | null = null;
   rush = 0;
 
   onThrow: (flight: { from: V; to: V; curl: 1 | -1; duration: number }) => void = () => {};
@@ -123,10 +123,9 @@ export class Magic {
     this.onThrow({ from: [...head], to: [...to], curl, duration: Math.round(this.long * 1000) });
   }
 
-  // A second click goes to the flame, once it has learned how.
+  // A second click goes to the flame, vertically or horizontally.
   follow() {
     if (
-      this.woken() < 1 ||
       this.ride ||
       (this.stage !== "out" && this.stage !== "resting" && this.stage !== "waking")
     )
@@ -134,21 +133,30 @@ export class Magic {
     const stand = this.landing();
     if (!stand) return false;
     const p = this.player,
-      d = Math.hypot(stand[0] - p.x, stand[1] - p.y, stand[2] - p.z);
-    this.ride = { from: [p.x, p.y, p.z], to: stand, t: 0, long: clamp(0.24 + d / 120, 0.3, 0.85) };
+      d = Math.hypot(stand.at[0] - p.x, stand.at[1] - p.y, stand.at[2] - p.z);
+    this.ride = {
+      from: [p.x, p.y, p.z],
+      to: stand.at,
+      aerial: stand.aerial,
+      t: 0,
+      long: clamp(0.24 + d / 115, 0.28, 0.85),
+    };
     p.climbing = null;
+    p.flying = false;
     this.onRide();
     return true;
   }
-  // Somewhere to stand by the flame: on top of a ledge, or at its foot.
-  private landing(): V | null {
+  // Somewhere to stand by the flame — or a true 3D aerial point when cast skyward!
+  private landing(): { at: V; aerial: boolean } | null {
     const g = this.ground,
       p = this.player;
     if (this.stage === "out") {
-      // Catch it in flight.
-      const y = g.floor(this.x, this.z, this.y + 0.3);
-      if (this.y - y > 30) return null;
-      return [this.x, Math.max(y, -1.22), this.z];
+      const floor = g.floor(this.x, this.z, this.y + 0.5);
+      const high = this.y - floor > 2.2;
+      return {
+        at: [this.x, high ? Math.max(this.y - 0.6, floor + 0.2) : Math.max(floor, -1.22), this.z],
+        aerial: high,
+      };
     }
     if (this.heart) {
       const h = this.heart.heart,
@@ -157,22 +165,40 @@ export class Magic {
         l = Math.hypot(dx, dz) || 1,
         x = h.x + (dx / l) * 1.7,
         z = h.z + (dz / l) * 1.7;
-      return [x, g.floor(x, z, h.y + 0.4), z];
+      return { at: [x, g.floor(x, z, h.y + 0.4), z], aerial: false };
     }
     const h = this.hit!;
-    if (!h.missed && h.ny < 0.5)
+    // Aimed into open sky or high above terrain: launch vertically right up to the flame!
+    if (h.missed) {
+      const floor = g.floor(this.to[0], this.to[2], this.to[1] + 0.5);
+      const aerial = this.to[1] - floor > 1.8;
+      return {
+        at: [this.to[0], aerial ? Math.max(this.to[1] - 0.7, floor + 0.3) : Math.max(floor, -1.22), this.to[2]],
+        aerial,
+      };
+    }
+    if (h.ny < 0.5)
       for (const into of [0.5, 0.8]) {
         const x = h.x - h.nx * into,
           z = h.z - h.nz * into,
           y = g.floor(x, z, h.y + 2.6);
-        if (y > h.y - 0.6 && !g.blocked(x, z, y + 0.1, y + 1.6)) return [x, y, z];
+        if (y > h.y - 0.6 && !g.blocked(x, z, y + 0.1, y + 1.6)) return { at: [x, y, z], aerial: false };
       }
     const x = h.x + h.nx * 0.6,
       z = h.z + h.nz * 0.6,
       q = { x, z },
-      y = g.floor(x, z, Math.max(h.y + 0.5, 0.2));
-    g.push(q, y, 0.34, 0.5);
-    return [q.x, Math.max(g.floor(q.x, q.z, y + 0.6), -1.22), q.z];
+      floor = g.floor(x, z, Math.max(h.y + 0.5, 0.2));
+    // If the flame landed high on a tall arch/tree/cliff far above floor, carry the player vertically!
+    if (h.y - floor > 3.2) {
+      return { at: [x, h.y - 0.4, z], aerial: true };
+    }
+    g.push(q, floor, 0.34, 0.5);
+    return { at: [q.x, Math.max(g.floor(q.x, q.z, floor + 0.6), -1.22), q.z], aerial: false };
+  }
+
+  // Remaining fraction (1 -> 0) before a resting flame returns automatically.
+  get restRemaining() {
+    return this.stage === "resting" ? clamp(1 - this.t / 10) : 0;
   }
 
   // Bring the flame home early.
@@ -280,7 +306,7 @@ export class Magic {
       this.z = ease(this.z, to[2] + Math.sin(a) * r, 5, dt);
       if (!this.grew && this.t > 0.35) this.grow(time);
       const left = Math.hypot(this.x - this.player.x, this.z - this.player.z) > this.reach + 24;
-      if (this.t > (w ? 3 : 7.5) || (left && !w)) this.home();
+      if (this.t > (w ? 3 : 10) || (left && !w)) this.home();
     } else if (this.stage === "returning") {
       const d0 = Math.hypot(from[0] - head[0], from[1] - head[1], from[2] - head[2]),
         u = clamp(this.t / clamp(d0 / 40, 0.3, 1.7)),
@@ -335,16 +361,29 @@ export class Magic {
     const u = smooth(0, 1, r.t),
       p = this.player;
     this.rush = Math.sin(r.t * Math.PI);
+    const rise = Math.max(0.5, (r.to[1] - r.from[1]) * 0.14);
     p.x = mix(r.from[0], r.to[0], u);
     p.z = mix(r.from[2], r.to[2], u);
-    p.y = mix(r.from[1], r.to[1], u) + Math.sin(u * Math.PI) * 0.5;
+    p.y = mix(r.from[1], r.to[1], u) + Math.sin(u * Math.PI) * rise;
     p.eye = p.y + 1.7;
     p.vx = p.vy = p.vz = 0;
     p.onGround = false;
     if (r.t < 1) return;
     this.ride = null;
-    p.put(r.to[0], r.to[2], r.to[1]);
-    p.bob = -0.1;
+    if (r.aerial) {
+      const dx = r.to[0] - r.from[0],
+        dy = r.to[1] - r.from[1],
+        dz = r.to[2] - r.from[2],
+        d = Math.hypot(dx, dy, dz) || 1;
+      p.x = r.to[0];
+      p.y = r.to[1];
+      p.z = r.to[2];
+      p.eye = p.y + 1.7;
+      p.launch((dx / d) * 6.5, clamp(3.2 + (dy / d) * 4.5, 2.2, 6.8), (dz / d) * 6.5, false);
+    } else {
+      p.put(r.to[0], r.to[2], r.to[1]);
+      p.bob = -0.1;
+    }
     if (this.stage !== "waking" && this.stage !== "held") this.home();
     this.onArrive();
   }

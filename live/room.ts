@@ -476,6 +476,27 @@ export class Room extends DurableObject<Bindings> {
     }
     if (!p.placed) return this.refuse(ws, p);
     if (m.t === "hail") return this.near(p, { t: "hail", slot: p.slot, t0: clock(now) }, view, ws);
+    if (m.t === "say") {
+      if (typeof m.text !== "string") return this.refuse(ws, p);
+      const cleanText = m.text.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
+      if (!cleanText) return;
+      // Anonymous proximity whisper: no slot, no identity, never persisted, 30 m radius only.
+      return this.near(p, { t: "say", text: cleanText }, 30, ws);
+    }
+    if (m.t === "rift") {
+      if (
+        (m.kind !== "hit" && m.kind !== "seal") ||
+        typeof m.id !== "string" ||
+        m.id.length === 0 ||
+        m.id.length > 48 ||
+        typeof m.amount !== "number" ||
+        !Number.isFinite(m.amount) ||
+        m.amount <= 0 ||
+        m.amount > 150
+      )
+        return this.refuse(ws, p);
+      return this.near(p, { t: "rift", kind: m.kind, id: m.id, amount: m.amount }, 240, ws);
+    }
     if (m.t === "flame") {
       const { from, to, curl, duration } = m;
       if (

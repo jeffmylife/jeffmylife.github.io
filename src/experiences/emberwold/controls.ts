@@ -9,6 +9,8 @@ export interface Commands {
   recall(): void;
   sword(): void;
   hail(): void;
+  spell(index: number): void;
+  chat(): void;
   pause(): void;
   map(): void;
   sound(): void;
@@ -67,7 +69,12 @@ export class Controls {
     window.addEventListener(
       "keydown",
       (e) => {
-        if (!on.playing() || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+        if (!on.playing() || e.isComposing) return;
+        if (e.altKey || e.metaKey || e.ctrlKey) {
+          // Clear held movement keys whenever modifier shortcuts (e.g. Cmd+Tab / Ctrl+Tab) fire.
+          this.held.clear();
+          return;
+        }
         if (e.target instanceof HTMLElement && e.target.closest("button, input") && e.code === "Space")
           return;
         if (keys.includes(e.code)) {
@@ -87,6 +94,13 @@ export class Controls {
           KeyH: () => on.hail(),
           KeyN: () => on.sound(),
           KeyG: () => on.fullscreen(),
+          Enter: () => this.free(() => on.chat()),
+          Slash: () => this.free(() => on.chat()),
+          Digit1: () => on.spell(0),
+          Digit2: () => on.spell(1),
+          Digit3: () => on.spell(2),
+          Digit4: () => on.spell(3),
+          Digit5: () => on.spell(4),
         };
         if (!act[e.code]) return;
         e.preventDefault();
@@ -96,6 +110,9 @@ export class Controls {
     );
     window.addEventListener("keyup", (e) => this.held.delete(e.code), { signal });
     window.addEventListener("blur", () => this.release(), { signal });
+    window.addEventListener("focus", () => this.release(), { signal });
+    window.addEventListener("pagehide", () => this.release(), { signal });
+    document.addEventListener("visibilitychange", () => this.release(), { signal });
     document.addEventListener(
       "pointerlockchange",
       () => {
@@ -228,8 +245,17 @@ export class Controls {
   }
 
   read(dt: number) {
-    const w = this.wish,
-      key = (...codes: string[]) => (codes.some((c) => this.held.has(c)) ? 1 : 0);
+    const w = this.wish;
+    if (!document.hasFocus() || document.hidden) {
+      if (this.held.size || this.buttons.size || this.fingers.size) this.release();
+      w.forward = 0;
+      w.side = 0;
+      w.run = false;
+      w.jump = false;
+      w.hours = false;
+      return w;
+    }
+    const key = (...codes: string[]) => (codes.some((c) => this.held.has(c)) ? 1 : 0);
     w.forward = key("KeyW", "ArrowUp") - key("KeyS", "ArrowDown");
     w.side = key("KeyD") - key("KeyA");
     w.run = !!key("ShiftLeft", "ShiftRight");

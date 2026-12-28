@@ -87,6 +87,8 @@ export interface Meeting {
   bloom(p: number[]): void;
   root(p: number[]): void;
   field?(field: EmberFieldFrame): void;
+  whisper?(text: string): void;
+  rift?(ev: { kind: "hit" | "seal"; id: string; amount: number }): void;
 }
 
 const prefix = "emberwold:";
@@ -369,6 +371,8 @@ export class Company {
       this.on.wake(m.k, m.flame);
     } else if (m.t === "bloom") this.on.bloom(m.p);
     else if (m.t === "root") this.on.root(m.p);
+    else if (m.t === "say") this.on.whisper?.(m.text);
+    else if (m.t === "rift") this.on.rift?.({ kind: m.kind, id: m.id, amount: m.amount });
     else if (m.t === "region") {
       for (const [key, found] of Object.entries(m.traces.places)) this.places.set(key, found);
       this.on.traces(m.traces);
@@ -562,6 +566,14 @@ export class Company {
   }
   hail() {
     this.say({ t: "hail" });
+  }
+  whisper(text: string) {
+    const cleanText = text.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
+    if (!cleanText) return false;
+    return this.say({ t: "say", text: cleanText });
+  }
+  riftEvent(kind: "hit" | "seal", id: string, amount: number) {
+    return this.say({ t: "rift", kind, id, amount });
   }
   flameFlight(flight: {
     from: [number, number, number];

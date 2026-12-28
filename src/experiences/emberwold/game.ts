@@ -35,6 +35,7 @@ import {
 } from "./save";
 import { Shibas } from "./shiba";
 import { Sound } from "./sound";
+import { Spells, type SpellId } from "./spells";
 import { caveSurface, groundSurface, leafSurface, stoneSurface, type Surface } from "./surfaces";
 import { Terrain } from "./terrain";
 import { View } from "./view";
@@ -56,7 +57,18 @@ export interface Callbacks {
   // How many are in this land, the player among them. None when out of reach.
   people(count: number): void;
   say(line: string, lesson: Lesson | null): void;
-  state(s: { stage: "held" | "out"; near: boolean; hour: number }): void;
+  whisper(text: string): void;
+  chat(): void;
+  state(s: {
+    stage: "held" | "out";
+    near: boolean;
+    hour: number;
+    spell: SpellId;
+    flying: boolean;
+    flight: number;
+    rest: number;
+    gazeNear: boolean;
+  }): void;
   error(message: unknown): void;
 }
 // Sixteen real minutes to a day.
@@ -294,6 +306,7 @@ export class Game {
   private readonly controls;
   private readonly sound = new Sound();
   private readonly fires;
+  private readonly spells;
   private readonly travellers;
   private company: Company | null = null;
   private met = false;
@@ -342,6 +355,7 @@ export class Game {
     private readonly on: Callbacks,
   ) {
     this.fires = new FireShow(view.over, view.shared);
+    this.spells = new Spells(view.over);
     this.travellers = new Travellers(
       view.scene,
       view.over,
@@ -365,6 +379,8 @@ export class Game {
       recall: () => this.world.magic.recall(),
       sword: () => this.sword(),
       hail: () => this.hail(),
+      spell: (idx) => this.selectSpell(idx as SpellId),
+      chat: () => this.openChat(),
       pause: () => this.open("menu"),
       map: () => this.open("map"),
       sound: on.sound,
@@ -450,6 +466,7 @@ export class Game {
       },
       wake: (key, flame) => this.witness(key, flame),
       field: (f) => this.view.setEmberField(f.originX, f.originZ, w.ox, w.oz, f.cells, flamePalette),
+      whisper: (text) => this.on.whisper(text),
     });
     if (typeof window !== "undefined" && new URLSearchParams(location.search).get("bench") === "1") {
       // Synthetic crowd harness for local/headless GPU LOD benchmarking (never active for normal visitors).
@@ -741,9 +758,85 @@ export class Game {
       .normalize();
     return [d.x, d.y, d.z];
   }
+  selectSpell(id: SpellId) {
+    const safe = (clamp(Math.floor(id), 0, 4) as SpellId);
+    this.spells.select(safe);
+    this.lastState = "";
+  }
+  // True when another live traveller is close (<=28 m) and meets your gaze.
+  canWhisper(): boolean {
+    const others = this.company?.others;
+    if (!others) return false;
+    const { eye, dir } = this;
+    for (const o of others.values()) {
+      if (o.echo || o.leaving || o.lit < 0.35) continue;
+      const dx = o.x - eye[0],
+        dy = o.y + 1.4 - eye[1],
+        dz = o.z - eye[2],
+        d = Math.hypot(dx, dy, dz);
+      if (d > 28) continue;
+      if (d < 7) return true;
+      const dot = (dx * dir[0] + dy * dir[1] + dz * dir[2]) / d;
+      if (dot > 0.62) return true;
+    }
+    return false;
+  }
+  openChat() {
+    if (this.mode !== "walk") return;
+    this.controls.release();
+    this.on.chat();
+  }
+  sendWhisper(raw: string): { ok: boolean; reason?: string } {
+    const text = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
+    if (!text) return { ok: false };
+    if (!this.canWhisper()) return { ok: false, reason: "Look toward someone nearby to speak quietly." };
+    this.company?.whisper(text);
+    this.on.whisper(text);
+    return { ok: true };
+  }
   flame(x?: number, y?: number) {
-    const { magic } = this.world;
+    const { magic, player, woken } = this.world;
     this.look();
+    const power = Math.min(woken.size, 8);
+    const chosen = this.spells.selected;
+    if (chosen === 1) {
+      // Gale Ascent: soar freely into the sky!
+      const on = player.toggleFlight();
+      if (on) {
+        this.spells.burstGale(player.x, player.y, player.z, this.fires);
+        this.sound.now?.ride();
+      }
+      return;
+    }
+    if (chosen === 2) {
+      // Sunblade Cleave: blazing solar crescent that chops trees & cleaves shadows!
+      const d = this.aimAt(x, y);
+      if (this.spells.castSunblade(this.eye, d, player.yaw, player.pitch, power, this.fires)) {
+        this.arms.strike();
+        this.sound.now?.sword();
+        this.sound.now?.throw();
+        player.bob -= 0.05;
+      }
+      return;
+    }
+    if (chosen === 3) {
+      // Starfall Nova: radiant pillar & expanding shockwave of light!
+      if (this.spells.castNova([player.x, player.y, player.z], power, this.fires)) {
+        this.arms.throwing();
+        this.sound.now?.hail(this.company?.flame ?? 0, 1);
+      }
+      return;
+    }
+    if (chosen === 4) {
+      // Sanctuary Beam: focused beam of light forward!
+      const d = this.aimAt(x, y);
+      if (this.spells.castBeam(this.head, d, power, this.fires)) {
+        this.arms.throwing();
+        this.sound.now?.throw();
+      }
+      return;
+    }
+    // 0: Ember Flight — send flame anywhere (including straight up!) and ride vertically.
     if (magic.stage === "held")
       magic.cast(this.head, this.eye, this.aimAt(x, y), x === undefined ? 0.13 : 0.2);
     else magic.follow();
@@ -1004,14 +1097,19 @@ export class Game {
     };
     creatures.update(dt, this.age, surroundings, this.fires);
     w.shibas.update(dt, this.age, surroundings, this.company, this.fires);
-    if (this.age - this.told > 0.25) {
+    if (this.age - this.told > 0.12) {
       this.told = this.age;
       const s = {
           stage: magic.stage === "held" ? ("held" as const) : ("out" as const),
           near,
           hour: Math.floor(w.time % 24),
+          spell: this.spells.selected,
+          flying: p.flying || p.gliding,
+          flight: Math.round(p.flight * 20) / 20,
+          rest: Math.round(magic.restRemaining * 20) / 20,
+          gazeNear: this.canWhisper(),
         },
-        key = `${s.stage}${s.near}${s.hour}`;
+        key = `${s.stage}${s.near}${s.hour}${s.spell}${s.flying}${s.flight}${s.rest}${s.gazeNear}`;
       if (key !== this.lastState) this.on.state(s);
       this.lastState = key;
       let hum = 0;
@@ -1155,6 +1253,19 @@ export class Game {
       glints,
       !!this.company?.emberField,
     );
+    this.spells.update(
+      this.mode === "walk" ? dt : 0,
+      age,
+      ox,
+      oz,
+      this.head,
+      this.dir,
+      p,
+      w.flora,
+      this.fires,
+      fires,
+      () => this.sound.now?.strike(true),
+    );
     fires.sort((a, b) => a.d - b.d);
     for (let i = 0; i < 6; i++) {
       const f = fires[i],
@@ -1267,6 +1378,7 @@ export class Game {
     this.frames.clear();
     this.company?.dispose();
     this.world.dispose();
+    this.spells.dispose();
     this.travellers.dispose();
     this.fires.dispose();
     this.arms.dispose();

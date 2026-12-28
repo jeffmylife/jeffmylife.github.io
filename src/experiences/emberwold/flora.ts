@@ -133,6 +133,7 @@ type Low = (typeof lowKinds)[number];
 
 export class Flora {
   private readonly groves = new Map<string, Grove | null>();
+  private readonly felled = new Set<string>();
   private readonly beds = new Map<string, Record<Low, number[]> | null>();
   private readonly near: Copies[] = [];
   private readonly mid: Copies[] = [];
@@ -272,6 +273,7 @@ export class Flora {
         const path = land.path(x, z, 7, trails);
         if (path < 1.7 + girths[kind] * 1.5) continue;
         if (this.barred(x, z, y)) continue;
+        if (this.felled.has(`${Math.round(x)},${Math.round(z)}`)) continue;
         const scale = (0.74 + 0.5 * chance(p, q, s + 208)) * (w < 0.12 ? 0.9 : 1);
         items.push(x, y - 0.12, z, scale, chance(p, q, s + 209) * 6.283, chance(p, q, s + 210), w, 0);
         kinds.push(kind);
@@ -419,6 +421,43 @@ export class Flora {
       if (Math.hypot((i + 0.5) * lowCell - x, (j + 0.5) * lowCell - z) < r + lowCell) this.beds.delete(key);
     }
     this.lastX = this.lowX = 1e9;
+  }
+
+  // Chop trees within `radius` of (x, z) — used by Sunblade Cleave battle magic.
+  fell(x: number, z: number, radius: number): { x: number; y: number; z: number; h: number; r: number }[] {
+    const cut: { x: number; y: number; z: number; h: number; r: number }[] = [];
+    const m = radius + 4;
+    for (let j = Math.floor((z - m) / treeCell); j <= Math.floor((z + m) / treeCell); j++)
+      for (let i = Math.floor((x - m) / treeCell); i <= Math.floor((x + m) / treeCell); i++) {
+        const key = `${i},${j}`,
+          g = this.groves.get(key);
+        if (!g || !g.kinds.length) continue;
+        let removed = false;
+        const nextItems: number[] = [],
+          nextKinds: number[] = [];
+        for (let k = 0; k < g.kinds.length; k++) {
+          const at = k * stride,
+            tx = g.items[at],
+            ty = g.items[at + 1],
+            tz = g.items[at + 2],
+            scale = g.items[at + 3],
+            kind = g.kinds[k];
+          if (Math.hypot(tx - x, tz - z) <= radius + girths[kind] * scale) {
+            this.felled.add(`${Math.round(tx)},${Math.round(tz)}`);
+            cut.push({ x: tx, y: ty, z: tz, h: heights[kind] * scale, r: crowns[kind] * scale });
+            removed = true;
+            continue;
+          }
+          for (let c = 0; c < stride; c++) nextItems.push(g.items[at + c]);
+          nextKinds.push(kind);
+        }
+        if (removed) {
+          this.groves.set(key, { items: new Float64Array(nextItems), kinds: new Uint8Array(nextKinds) });
+          this.dirty = true;
+          this.lastX = 1e9;
+        }
+      }
+    return cut;
   }
 
   trunksNear(x: number, z: number, radius: number, out: Trunk[]) {

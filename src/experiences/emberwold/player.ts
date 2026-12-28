@@ -25,6 +25,10 @@ export class Player {
   vz = 0;
   onGround = true;
   swimming = false;
+  flying = false;
+  gliding = false;
+  // Recharging spirit meter for Gale Ascent flight (0..1).
+  flight = 1;
   climbing: {
     x0: number;
     y0: number;
@@ -55,6 +59,36 @@ export class Player {
     this.eye = this.y + 1.7;
     this.vx = this.vy = this.vz = 0;
     this.climbing = null;
+    this.flying = false;
+    this.gliding = false;
+  }
+
+  // Launch smoothly into the air (used by vertical flame flight and Gale Ascent).
+  launch(vx: number, vy: number, vz: number, startFlight = false) {
+    this.climbing = null;
+    this.onGround = false;
+    this.swimming = false;
+    this.vx = vx;
+    this.vy = vy;
+    this.vz = vz;
+    if (startFlight) this.flying = true;
+    else this.gliding = true;
+  }
+
+  toggleFlight(force?: boolean) {
+    const next = force ?? !this.flying;
+    if (next && this.flight < 0.14) return false;
+    this.flying = next;
+    if (next) {
+      this.climbing = null;
+      this.onGround = false;
+      this.gliding = false;
+      this.vy = Math.max(this.vy, 6.2);
+      this.y += 0.15;
+    } else if (!this.onGround) {
+      this.gliding = true;
+    }
+    return this.flying;
   }
 
   look(dx: number, dy: number) {
@@ -73,7 +107,49 @@ export class Player {
       cos = Math.cos(this.yaw);
     const wx = -sin * f + cos * s,
       wz = -cos * f - sin * s;
+
+    // ---- Free 3D soaring flight (Gale Ascent)
+    if (this.flying) {
+      this.flight = Math.max(0, this.flight - dt * (wish.run ? 0.13 : 0.085));
+      if (this.flight <= 0.01) {
+        this.flying = false;
+        this.gliding = true;
+      } else {
+        const flySpeed = wish.run ? 19.5 : 12.2;
+        const pitchLift = f * Math.sin(this.pitch) * flySpeed * 0.85;
+        const rise = (wish.jump ? 7.4 : 0) + pitchLift;
+        const flatF = f * Math.cos(this.pitch * 0.75);
+        const fx = -sin * flatF + cos * s,
+          fz = -cos * flatF - sin * s;
+        this.vx = ease(this.vx, fx * flySpeed, 5.5, dt);
+        this.vz = ease(this.vz, fz * flySpeed, 5.5, dt);
+        this.vy = ease(this.vy, rise, 5.5, dt);
+        const before = { x: this.x, z: this.z };
+        const stepReach = Math.hypot(this.vx, this.vz) * dt,
+          steps = Math.max(1, Math.ceil(stepReach / 0.24));
+        for (let i = 0; i < steps; i++) {
+          const p = { x: this.x + (this.vx * dt) / steps, z: this.z + (this.vz * dt) / steps };
+          ground.push(p, this.y, radius, lift);
+          this.x = p.x;
+          this.z = p.z;
+        }
+        this.y += this.vy * dt;
+        const floor = ground.floor(this.x, this.z, this.y + lift + 0.05);
+        if (this.y <= floor + 0.04 && this.vy < 0) {
+          this.y = Math.max(floor, float);
+          this.vy = 0;
+          this.flying = false;
+          this.onGround = floor >= float;
+        }
+        this.speed = ease(this.speed, Math.hypot(this.x - before.x, this.z - before.z) / Math.max(dt, 1e-3), 8, dt);
+        this.jumpHeld = wish.jump;
+        this.settle(dt);
+        return;
+      }
+    }
+
     let top = wish.run ? 7.6 : 4.1;
+    if (this.gliding && !this.onGround) top = wish.run ? 11.5 : 8.4;
     if (this.swimming) top *= 0.52;
     else if (this.y < -0.35) top *= mix(1, 0.6, smooth(-0.35, -1, this.y));
     if (l > 0.1 && this.onGround && !this.swimming) {
@@ -81,7 +157,7 @@ export class Player {
         slope = (ahead - this.y) / 0.7;
       top *= clamp(1.12 - Math.max(0, slope) * 0.62, 0.3, 1);
     }
-    const grip = this.onGround || this.swimming ? 11 : 2.2;
+    const grip = this.onGround || this.swimming ? 11 : this.gliding ? 4.2 : 2.2;
     this.vx = ease(this.vx, wx * top, grip, dt);
     this.vz = ease(this.vz, wz * top, grip, dt);
 
@@ -137,6 +213,8 @@ export class Player {
       this.y = floor;
       this.vy = 0;
       this.air = 0;
+      this.gliding = false;
+      this.flight = Math.min(1, this.flight + dt * 0.42);
       if (jump) {
         this.vy = 5;
         this.onGround = false;
@@ -144,7 +222,13 @@ export class Player {
         this.onStep("jump", 0.5);
       }
     } else {
-      this.vy -= 13.5 * dt;
+      // Hold Space while falling (or after vertical flame launch) to glide smoothly on ember wings.
+      if (wish.jump && this.vy < -0.35 && this.y - floor > 1.4) this.gliding = true;
+      else if (!wish.jump && this.air > 0.35 && this.vy < -1.5) this.gliding = false;
+      const gravity = this.gliding ? 3.2 : 13.5;
+      this.vy -= gravity * dt;
+      if (this.gliding && this.vy < -2.4) this.vy = ease(this.vy, -2.4, 8, dt);
+      if (this.gliding) this.flight = Math.min(1, this.flight + dt * 0.08);
       // A short grace lets you jump just after leaving an edge.
       this.air += dt;
       if (jump && this.air < 0.14 && this.vy < 0) this.vy = 5;
@@ -155,6 +239,7 @@ export class Player {
         this.y = floor;
         this.vy = 0;
         this.onGround = true;
+        this.gliding = false;
         if (weight > 0.12) this.onStep(this.y < -0.2 ? "splash" : "land", weight);
         this.bob -= weight * 0.32;
       } else if (this.y < float && floor < float) this.y = Math.max(this.y, float - 0.9);

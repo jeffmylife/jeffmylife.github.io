@@ -34,6 +34,7 @@ import {
   type SavedSummary,
 } from "./save";
 import { shibaCoatTints } from "./shiba";
+import { spellBook, type SpellId } from "./spells";
 import { cloakTints } from "./travellers";
 import { clean, cloaks, flames, helms, shibaCoats, type CharacterLook, type Traveller } from "./wire";
 import { approach, flameName, type Lesson } from "./words";
@@ -62,12 +63,14 @@ const keys: Record<Hand, [string, string][]> = {
     ["W A S D", "Walk"],
     ["Shift", "Run"],
     ["Space", "Jump and climb"],
-    ["Click or E", "Send the flame, then follow it"],
-    ["Q", "Call the flame back"],
+    ["Click or E", "Cast selected spell / follow flame"],
+    ["1 – 5", "Switch spell (Flight, Gale, Sunblade, Nova, Beam)"],
+    ["Q", "Retract flame early (also auto-returns)"],
     ["Right click or F", "Swing the sword"],
     ["T", "Hurry the hours, once learned"],
     ["H", "Call to other travellers"],
-    ["M", "Map"],
+    ["Enter", "Whisper to who meets your gaze"],
+    ["M", "Toggle map"],
   ],
   touch: [
     ["Left thumb", "Walk, or push further to run"],
@@ -179,6 +182,15 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   const [woken, setWoken] = useState(0);
   const [near, setNear] = useState(false);
   const [away, setAway] = useState(false);
+  const [spell, setSpell] = useState<SpellId>(0);
+  const [flying, setFlying] = useState(false);
+  const [flight, setFlight] = useState(1);
+  const [rest, setRest] = useState(0);
+  const [gazeNear, setGazeNear] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState("");
+  const [whisper, setWhisper] = useState<{ key: number; text: string } | null>(null);
+  const chatInput = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<Notice>({ key: 0, title: "", line: "", lesson: null });
   const [tip, setTip] = useState(-1);
   const [muted, setMuted] = useState(false);
@@ -245,8 +257,21 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   function resume() {
     setSure(false);
     setLink(null);
+    setChatOpen(false);
+    setChatDraft("");
     setScreen("walk");
     engine.current?.enter();
+  }
+  function submitWhisper() {
+    const game = engine.current;
+    const text = chatDraft.trim();
+    setChatOpen(false);
+    setChatDraft("");
+    if (text && game) {
+      const res = game.sendWhisper(text);
+      if (!res.ok && res.reason) setWhisper((w) => ({ key: (w?.key ?? 0) + 1, text: res.reason! }));
+    }
+    game?.enter();
   }
   function mute() {
     engine.current?.mute(!muted);
@@ -349,6 +374,14 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     say("", "Another light is moving through this land.");
   });
   const onSay = useEffectEvent((line: string, lesson: Lesson | null) => say("", line, lesson));
+  const onWhisper = useEffectEvent((text: string) =>
+    setWhisper((w) => ({ key: (w?.key ?? 0) + 1, text })),
+  );
+  const onOpenChat = useEffectEvent(() => {
+    setChatOpen(true);
+    setChatDraft("");
+    window.setTimeout(() => chatInput.current?.focus({ preventScroll: true }), 0);
+  });
   const onMeet = useEffectEvent((them: Traveller, going: boolean) => {
     if (going) void visitSomeone(them);
     else setWho(them);
@@ -357,23 +390,36 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   const onFull = useEffectEvent(() => fullscreen());
   const onVisit = useEffectEvent((site: Site) => void visit(site));
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (walking || e.repeat || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (!fullViewport && !host.current?.contains(document.activeElement)) return;
+    if (e.repeat || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (chatOpen) {
+      if (e.code === "Escape") {
+        e.preventDefault();
+        setChatOpen(false);
+        setChatDraft("");
+        engine.current?.enter();
+      }
+      return;
+    }
+    if (walking) return;
     const typing = e.target instanceof HTMLInputElement;
     if (
       (screen === "menu" || screen === "map") &&
-      (e.code === "Escape" || (screen === "map" && (e.code === "KeyM" || e.code === "Tab")))
+      (e.code === "Escape" || (!typing && screen === "map" && (e.code === "KeyM" || e.code === "Tab")))
     ) {
       e.preventDefault();
       resume();
     } else if (
       screen === "title" &&
+      (!fullViewport ? host.current?.contains(document.activeElement) : true) &&
       e.code === "Enter" &&
       !(e.target instanceof Element && e.target.closest("button, a"))
     ) {
       e.preventDefault();
       void enter();
-    } else if (!typing && screen === "menu" && e.code === "KeyM") setScreen("map");
+    } else if (!typing && screen === "menu" && e.code === "KeyM") {
+      e.preventDefault();
+      setScreen("map");
+    }
   });
 
   useEffect(() => {
@@ -435,9 +481,16 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             state: (s) => {
               setNear(s.near);
               setAway(s.stage === "out");
+              setSpell(s.spell);
+              setFlying(s.flying);
+              setFlight(s.flight);
+              setRest(s.rest);
+              setGazeNear(s.gazeNear);
             },
             people: (count) => onPeople(count),
             say: (line, lesson) => onSay(line, lesson),
+            whisper: (text) => onWhisper(text),
+            chat: () => onOpenChat(),
             error: fail,
           },
           abort.signal,
@@ -612,6 +665,60 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             <p className={css.tip} key={`tip${tip}`}>
               {first[hand][tip]}
             </p>
+          )}
+          {whisper && (
+            <p className={css.whisper} key={`w${whisper.key}`} aria-live="polite">
+              “{whisper.text}”
+            </p>
+          )}
+          {chatOpen ? (
+            <form
+              className={css.chatBar}
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitWhisper();
+              }}
+            >
+              <input
+                ref={chatInput}
+                value={chatDraft}
+                onChange={(e) => setChatDraft(e.target.value)}
+                maxLength={80}
+                placeholder={gazeNear ? "Whisper quietly…" : "Look toward someone nearby to whisper…"}
+                aria-label="Anonymous proximity whisper"
+                autoComplete="off"
+              />
+            </form>
+          ) : (
+            <div className={css.spellDock} aria-label="Spells">
+              {rest > 0.02 && (
+                <div className={css.restHint}>
+                  <span>Q retract</span>
+                  <i style={{ transform: `scaleX(${rest})` }} />
+                </div>
+              )}
+              {(flying || flight < 0.98) && (
+                <div className={css.flightBar} aria-label="Flight spirit">
+                  <i style={{ transform: `scaleX(${flight})` }} />
+                </div>
+              )}
+              <div className={css.spellRow}>
+                {spellBook.map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    className={css.spellBtn}
+                    data-active={spell === sp.id}
+                    onClick={() => engine.current?.selectSpell(sp.id)}
+                    title={sp.hint}
+                  >
+                    <em>{sp.key}</em>
+                    <span>{sp.name}</span>
+                  </button>
+                ))}
+              </div>
+              {gazeNear && <span className={css.gazeCue}>Enter · whisper</span>}
+            </div>
           )}
           {hand === "touch" && (
             <div className={css.thumbs}>
