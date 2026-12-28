@@ -1,4 +1,4 @@
-// Sculpts everybody in Emberwold and writes them to two small files.
+// Sculpts everybody in Emberwold and writes them to small files.
 // Run `pnpm sculpt` after changing anything beside this script or rig.ts.
 // Each part is worked in a process of its own, all at once.
 import { execFile } from "node:child_process";
@@ -9,6 +9,7 @@ import { gzipSync } from "node:zlib";
 import { MeshoptSimplifier } from "meshoptimizer";
 import { pack, type Piece } from "./bind";
 import { join, Shade } from "./clay";
+import { antlers, deer } from "./deer";
 import { shiba } from "./shiba";
 import { wanderer } from "./wanderer";
 
@@ -25,6 +26,22 @@ const head: Levels = [
     [600, 0.03],
   ],
   files: Record<string, Record<string, Work>> = {
+    deer: {
+      deer: {
+        make: deer,
+        levels: [
+          [5400, 0.006],
+          [1250, 0.024],
+        ],
+      },
+      antlers: {
+        make: antlers,
+        levels: [
+          [1400, 0.005],
+          [420, 0.018],
+        ],
+      },
+    },
     shiba: {
       shiba: {
         make: shiba,

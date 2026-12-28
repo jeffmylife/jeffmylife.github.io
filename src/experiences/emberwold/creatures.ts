@@ -5,9 +5,10 @@ import {
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
-  type BufferGeometry,
   type Scene,
 } from "three";
+import { copiesOf, grain, Poses, Skeleton, skinning, type Bodies, type Copies } from "./bodies";
+import { deer, indexOf } from "./rig";
 import { Builder, everywhere } from "./build";
 import type { FireShow } from "./fire";
 import type { Ground } from "./ground";
@@ -15,284 +16,112 @@ import type { Land, Site } from "./land";
 import { chance, choose, clamp, dice, ease, mix, smooth } from "./noise";
 import { surface, type Surface, type Uniforms } from "./surfaces";
 
-type V = [number, number, number];
-// A smooth body through oval rings: centre, half width, half height.
-function loft(
-  b: Builder,
-  rings: [V, number, number][],
-  sides: number,
-  bone: (x: number, y: number, z: number, i: number) => number[],
-) {
-  const first = b.count,
-    n = rings.length;
-  rings.forEach(([c, w, h], i) => {
-    const p = rings[Math.max(0, i - 1)][0],
-      q = rings[Math.min(n - 1, i + 1)][0];
-    const l = Math.hypot(q[1] - p[1], q[2] - p[2]) || 1,
-      ty = (q[1] - p[1]) / l,
-      tz = (q[2] - p[2]) / l;
-    for (let k = 0; k <= sides; k++) {
-      const a = (k / sides) * Math.PI * 2,
-        s = Math.sin(a) * w,
-        u = Math.cos(a) * h;
-      const x = c[0] + s,
-        y = c[1] + u * tz,
-        z = c[2] - u * ty;
-      const d = bone(x, y, z, i);
-      b.vertex(x, y, z, 0, 1, 0, k / sides, i / n, d[0], d[1], d[2], d[3]);
-    }
-  });
-  const row = sides + 1;
-  for (let i = 0; i < n - 1; i++)
-    for (let k = 0; k < sides; k++) {
-      const a = first + i * row + k;
-      b.quad(a, a + row, a + row + 1, a + 1);
-    }
-  b.smoothFrom(first, sides);
-  return first;
-}
-
-// data: which part moves (0 body, 1 neck, 2 to 5 legs), how far along the leg,
-// how pale the coat is, and a dark mask for hooves, nose and eyes.
-function deer(antlers: boolean) {
-  const b = new Builder();
-  const coat = (y: number, z: number) =>
-    smooth(0.86, 0.68, y) * 0.6 + smooth(0.52, 0.66, z) * smooth(0.8, 1, y) * 0.9;
-  // Head points along -z. The body stands a little over a metre at the back.
-  loft(
-    b,
-    [
-      [[0, 1.0, 0.7], 0.01, 0.01],
-      [[0, 0.99, 0.67], 0.1, 0.13],
-      [[0, 0.96, 0.56], 0.165, 0.2],
-      [[0, 0.94, 0.4], 0.185, 0.215],
-      [[0, 0.91, 0.18], 0.175, 0.205],
-      [[0, 0.89, -0.06], 0.18, 0.215],
-      [[0, 0.91, -0.28], 0.185, 0.24],
-      [[0, 0.95, -0.44], 0.155, 0.225],
-      [[0, 1.0, -0.54], 0.11, 0.17],
-      [[0, 1.03, -0.6], 0.03, 0.06],
-    ],
-    14,
-    (_, y, z) => [0, 0, coat(y, z), 0],
-  );
-  loft(
-    b,
-    [
-      [[0, 0.93, -0.4], 0.1, 0.17],
-      [[0, 1.08, -0.52], 0.098, 0.15],
-      [[0, 1.25, -0.62], 0.074, 0.105],
-      [[0, 1.42, -0.69], 0.06, 0.082],
-      [[0, 1.54, -0.73], 0.055, 0.07],
-      [[0, 1.61, -0.75], 0.02, 0.03],
-    ],
-    12,
-    (_, y, z, i) => [1, smooth(0, 2.4, i), smooth(-0.5, -0.75, z - (y - 1) * 0.1) * 0.35, 0],
-  );
-  loft(
-    b,
-    [
-      [[0, 1.6, -0.62], 0.015, 0.02],
-      [[0, 1.605, -0.66], 0.06, 0.066],
-      [[0, 1.6, -0.75], 0.071, 0.078],
-      [[0, 1.575, -0.85], 0.056, 0.064],
-      [[0, 1.54, -0.96], 0.037, 0.044],
-      [[0, 1.515, -1.05], 0.032, 0.035],
-      [[0, 1.505, -1.085], 0.012, 0.014],
-    ],
-    12,
-    (_, y, z) => [1, 1, smooth(1.58, 1.52, y) * 0.8, smooth(-1.03, -1.06, z)],
-  );
-  for (const e of [-1, 1]) {
-    b.tube(
-      [
-        [e * 0.05, 1.615, -0.8],
-        [e * 0.066, 1.615, -0.8],
-        [e * 0.071, 1.615, -0.8],
-      ],
-      (t) => [0.016, 0.014, 0.002][Math.round(t * 2)],
-      8,
-      { data: [1, 1, 0, 1] },
-    );
-    // Ears turn outwards like small leaves.
-    const ear = b.count;
-    for (const [x, y, w] of [
-      [0.05, 1.655, 0.012],
-      [0.105, 1.7, 0.038],
-      [0.155, 1.745, 0.034],
-      [0.2, 1.785, 0.004],
-    ])
-      for (const s of [-1, 0, 1])
-        b.vertex(
-          e * x,
-          y + s * w * 0.8,
-          -0.67 + (s === 0 ? 0.016 : -0.012) + s * w * 0.2,
-          0,
-          0.3,
-          -1,
-          0,
-          0,
-          1,
-          1,
-          s === 0 ? 0.6 : 0.15,
-          0,
-        );
-    for (let i = 0; i < 3; i++)
-      for (let k = 0; k < 2; k++)
-        b.quad(ear + i * 3 + k, ear + i * 3 + k + 1, ear + i * 3 + k + 4, ear + i * 3 + k + 3);
-    if (!antlers) continue;
-    const beam: V[] = [
-      [0.035, 1.67, -0.69],
-      [0.1, 1.78, -0.62],
-      [0.21, 1.9, -0.56],
-      [0.29, 2.05, -0.6],
-      [0.29, 2.19, -0.7],
-      [0.25, 2.28, -0.78],
-    ].map(([x, y, z]) => [e * x, y, z]);
-    b.tube(beam, (t) => 0.017 * (1 - t * 0.75), 7, { data: [1, 1, 1.4, 0] });
-    for (const [i, x, y, z] of [
-      [1, 0.09, 1.9, -0.82],
-      [2, 0.25, 2.05, -0.75],
-      [3, 0.38, 2.18, -0.52],
-      [3, 0.24, 2.21, -0.5],
-    ]) {
-      const p = beam[i];
-      b.tube(
-        [p, [mix(p[0], e * x, 0.5), mix(p[1], y, 0.4), mix(p[2], z, 0.6)], [e * x, y, z]],
-        (t) => 0.011 * (1 - t * 0.8),
-        6,
-        { data: [1, 1, 1.4, 0] },
-      );
-    }
-  }
-  // Legs: the fore pair straight, the hind pair with a bent hock.
-  for (const [leg, x, z, hind] of [
-    [2, -0.1, -0.38, 0],
-    [3, 0.1, -0.38, 0],
-    [4, -0.105, 0.44, 1],
-    [5, 0.105, 0.44, 1],
-  ]) {
-    const rings: [V, number, number][] = hind
-      ? [
-          [[x * 0.8, 0.98, z - 0.02], 0.07, 0.15],
-          [[x, 0.84, z], 0.066, 0.13],
-          [[x, 0.68, z - 0.02], 0.048, 0.078],
-          [[x, 0.55, z + 0.05], 0.03, 0.042],
-          [[x, 0.47, z + 0.1], 0.026, 0.035],
-          [[x, 0.3, z + 0.08], 0.018, 0.021],
-          [[x, 0.13, z + 0.055], 0.017, 0.02],
-          [[x, 0.07, z + 0.03], 0.02, 0.024],
-          [[x, 0.045, z + 0.01], 0.021, 0.027],
-          [[x, 0, z - 0.01], 0.025, 0.036],
-        ]
-      : [
-          [[x * 0.8, 0.95, z], 0.055, 0.11],
-          [[x, 0.8, z + 0.02], 0.05, 0.085],
-          [[x, 0.62, z + 0.02], 0.034, 0.046],
-          [[x, 0.47, z], 0.025, 0.031],
-          [[x, 0.42, z], 0.026, 0.03],
-          [[x, 0.26, z], 0.017, 0.019],
-          [[x, 0.12, z], 0.017, 0.02],
-          [[x, 0.07, z - 0.02], 0.02, 0.023],
-          [[x, 0.045, z - 0.03], 0.021, 0.026],
-          [[x, 0, z - 0.04], 0.025, 0.035],
-        ];
-    loft(b, rings, 9, (_, y) => [
-      leg,
-      clamp((0.95 - y) / 0.95),
-      smooth(0.75, 0.3, y) * 0.22,
-      smooth(0.05, 0.035, y),
-    ]);
-  }
-  // A short tail.
-  loft(
-    b,
-    [
-      [[0, 1.05, 0.63], 0.02, 0.02],
-      [[0, 1.0, 0.72], 0.032, 0.026],
-      [[0, 0.9, 0.75], 0.026, 0.02],
-      [[0, 0.83, 0.75], 0.004, 0.004],
-    ],
-    7,
-    () => [0, 0, 1, 0],
-  );
-  return b.geometry();
-}
-
-function hide(shared: Uniforms) {
+function hide(shared: Uniforms, poses: Poses) {
+  const varyings = /* glsl */ `
+varying vec3 vP, vN, vL, vLie;
+varying vec4 vData, vFlow, vOwn;
+`;
   return surface(
     shared,
     /* glsl */ `
-attribute vec4 aPlace;  // where it stands, and its size
-attribute vec4 aPose;   // facing, stride, how fast it goes, how low the head is
-attribute vec2 aCoat;   // paleness, inner light
-varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec3 vL; varying vec2 vCoat;
-mat2 turn(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+${skinning}
+${varyings}
+attribute vec4 aOwn; // guide light, stag, coat variation, breath
 void main() {
-  vec3 p = position, n = normal;
-  float part = data.x, go = aPose.z, run = smoothstep(.45, 1., go);
-  vL = p; vData = data; vCoat = aCoat;
-  if (part > 1.5) {
-    bool hind = part > 3.5;
-    float walk = part < 2.5 ? 0. : part < 3.5 ? .5 : part < 4.5 ? .75 : .25;
-    float leap = part < 2.5 ? 0. : part < 3.5 ? .1 : part < 4.5 ? .45 : .53;
-    float t = (aPose.y + mix(walk, leap, run)) * 6.2832;
-    float swing = sin(t) * mix(.4, .82, run) * min(go * 2.6, 1.);
-    float lift = max(cos(t), 0.) * mix(.75, 1.35, run) * min(go * 2.6, 1.);
-    vec2 knee = hind ? vec2(.47, .54) : vec2(.44, -.38), hip = hind ? vec2(.92, .42) : vec2(.88, -.38);
-    float low = smoothstep(.06, -.06, p.y - knee.x);
-    mat2 k = turn((hind ? -1. : 1.) * lift * low * (hind ? .8 : 1.));
-    p.yz = k * (p.yz - knee) + knee; n.yz = k * n.yz;
-    float high = smoothstep(.05, .4, data.y);
-    mat2 h = turn(swing * high);
-    p.yz = h * (p.yz - hip) + hip; n.yz = h * n.yz;
-  } else if (part > .5) {
-    float dip = aPose.w, bobbing = sin(aPose.y * 12.566) * .07 * go;
-    mat2 k = turn(-(dip * 1.72 + bobbing - go * .16) * data.y);
-    vec2 base = vec2(.98, -.45);
-    p.yz = k * (p.yz - base) + base; n.yz = k * n.yz;
-    // The head stays level while the neck reaches down.
-  }
-  float hop = abs(sin(aPose.y * 6.2832)) * run * .3 + abs(sin(aPose.y * 12.566)) * .02 * go;
-  float pitch = sin(aPose.y * 6.2832 + .6) * .16 * run;
-  if (part > 1.5) p.y += hop * .6; else { p.yz = turn(pitch) * (p.yz - vec2(.9, 0.)) + vec2(.9, 0.); p.y += hop; }
-  float breathe = sin(uTime * 1.9 + aPlace.x) * .008 * (1. - go);
-  if (part < .5) p.x *= 1. + breathe * 3.;
-  float c = cos(aPose.x), s = sin(aPose.x);
-  p = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c) * aPlace.w + aPlace.xyz;
-  vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
-  vP = p;
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+  mat3x4 m = bones();
+  vec3 p = rested();
+  vL = p; vData = data; vFlow = flow; vOwn = aOwn;
+  float chest = 1. - smoothstep(.05, .35, length(p.yz - vec2(.918, -.192)));
+  p.x *= 1. + aOwn.w * chest * .024 + aOwn.y * max(flow.w, 0.) * .16;
+  vP = vec4(p, 1.) * m;
+  vN = normalize(vec4(normal, 0.) * m);
+  vLie = vec4(flow.xyz, 0.) * m;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.);
 }`,
     /* glsl */ `
-varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec3 vL; varying vec2 vCoat;
+${varyings}
 void cut() {}
 #ifndef DEPTH
+${grain}
 vec3 paint(inout float a) {
-  vec3 n = normalize(vN), v = normalize(uEye - vP);
-  if (!gl_FrontFacing) n = -n;
-  // Short hair, combed along the body.
-  float hair = texture2D(tNoise, vec2(vL.y * 5. + vL.x * 3., vL.z * 2.2)).a - .5;
-  float patch_ = texture2D(tNoise, vL.zy * .7 + vL.x).g - .5;
-  vec3 dark = vec3(.075, .04, .019), warm = vec3(.165, .086, .04), pale = vec3(.36, .28, .2);
-  vec3 col = mix(warm, dark, clamp(smoothstep(.98, 1.14, vL.y) * step(vData.x, .5) + patch_ * .7, 0., 1.));
-  col = mix(col, pale, clamp(vData.z + hair * .25, 0., 1.));
-  if (vData.z > 1.2) col = vec3(.3, .24, .16) * (.8 + hair);
-  col = mix(col, vec3(.74, .72, .67), vCoat.x);
-  col *= 1. + hair * .3;
-  float black = vData.w;
-  col = mix(col, vec3(.012, .01, .009), black);
-  n = normalize(n + vec3(hair, patch_, hair) * .1 * (1. - black));
-  Skin s = Skin(col, mix(.82, .25, black), 0., .5 + .5 * smoothstep(-.7, .3, n.y), 0., 0., .22);
-  vec3 lit = shade(vP, n, v, s, sunShadow(vP, n, 0.), 1.);
-  float rim = pow(1. - max(dot(n, v), 0.), 3.);
-  lit += (uHorizon * .5 + uLightCol * .12) * rim * col * 2.;
-  // The pale stag carries a little moonlight of its own.
-  lit += vec3(.42, .72, .62) * vCoat.y * (rim * .55 + .07 + .1 * step(1.2, vData.z));
-  return lit;
+  vec3 p = vL, n = normalize(vN), v = normalize(uEye - vP);
+  float guide = step(.01, vOwn.x), light = vOwn.x;
+  float sun = sunShadow(vP, n, 0.), ao = .19 + .81 * vData.y;
+  float rim = pow(1. - clamp(dot(n, v), 0., 1.), 3.);
+  float kind = vData.x;
+  if (kind < .1) {
+    // Comb in rest space. Fade each scale of hair as it becomes subpixel.
+    vec3 lie = normalize(vFlow.xyz + .0001);
+    float pixel = max(length(dFdx(p)), length(dFdy(p)));
+    float tufts = (soft3(p * 29.) - .5) * (1. - smoothstep(.012, .045, pixel));
+    float hair = 0.;
+    if (pixel < .013) {
+      hair = combed(p, lie, 175.) * (1. - smoothstep(.003, .013, pixel));
+      hair += combed(p, lie, 670.) * (1. - smoothstep(.001, .004, pixel));
+    }
+    float grain_ = hair + tufts * .36;
+    n = raised(vP, n, hair * .0018 + tufts * .002, .64);
+    float dark = clamp(vData.w + tufts * .43 + vOwn.y * max(0., vFlow.w) * .45, 0., 1.);
+    vec3 col = mix(vec3(.315, .121, .041), vec3(.065, .029, .017), dark);
+    col *= vec3(.89, .85, .8) + vOwn.z * vec3(.24, .27, .33);
+    // Irregular constellations across the flanks, fainter on the stags.
+    float field = smoothstep(.1, .17, abs(p.x)) * (1. - smoothstep(.31, .49, abs(p.z - .1)))
+                * smoothstep(.8, .96, p.y) * (1. - smoothstep(1.04, 1.14, p.y));
+    float flecks = smoothstep(.68, .88, soft3(p * vec3(15., 32., 28.) + vOwn.z * 17.) + hair * .28);
+    float cream = max(vData.z, field * flecks * (.29 - vOwn.y * .15));
+    col = mix(col, vec3(.71, .54, .35), smoothstep(.04, .97, cream + grain_ * .28));
+    col = mix(col, mix(vec3(.81, .76, .63), vec3(.435, .49, .54), dark), guide);
+    // Down inside the ear, a charcoal rim, and a fine line between the lips.
+    float ear = -vFlow.w;
+    col = mix(col, mix(vec3(.63, .47, .32), vec3(.15, .065, .049), smoothstep(.67, 1.14, ear + hair * .68)),
+              smoothstep(.08, .47, ear + hair * .22));
+    float lip = abs(p.y - 1.413 - (p.z + 1.057) * .33);
+    col = mix(col, vec3(.018, .011, .009), (1. - smoothstep(.0035, .006, lip)) * (1. - smoothstep(-1.04, -1.008, p.z)));
+    // A short tapered tear line runs forward from the inner canthus.
+    vec2 corner = p.zy - vec2(-.894, 1.56);
+    float tear = length(vec2(corner.x * .23, corner.y - corner.x * .7));
+    col = mix(col, vec3(.033, .016, .009), (1. - smoothstep(.002, .006, tear)) * smoothstep(.05, .074, abs(p.x)));
+    float leather = length((p - vec3(0., 1.448, -1.09)) / vec3(.043, .033, .028));
+    col = mix(col, vec3(.006, .004, .003), 1. - smoothstep(.99, 1.15, leather));
+    col *= 1. + grain_ * .55;
+    vec3 lit = shade(vP, n, v, Skin(col, .81, 0., ao, .13, 0., .38), sun, 1.);
+    float along = dot(normalize(vLie + n * .29), normalize(uLightDir + v));
+    lit += uLightCol * col * sun * ao * .11 * pow(max(0., 1. - along * along), 14.) * max(dot(n, uLightDir), 0.);
+    lit += (uHorizon * .56 + uLightCol * sun * .105) * sqrt(col) * rim * ao;
+    // Blue-silver guard hairs spill into the bloom. The throat holds a
+    // warmer light, pulsing gently with the stag's breath.
+    return lit + light * ao * (vec3(.42, .78, 1.) * (.16 * col + rim * 1.28)
+      + vec3(.97, .66, .31) * (.105 + .019 * vOwn.w) * cream);
+  }
+  if (kind < .3) {
+    vec2 e = vData.zw * 2. - 1.;
+    float r = length(e * vec2(1.4, 1.)), pupil = length(e * vec2(1.54, 3.5));
+    float iris = (1. - smoothstep(.62, .8, r)) * smoothstep(.54, .68, pupil);
+    vec3 col = vec3(.005, .003, .002) + vec3(.104, .042, .011) * iris * (1. - e.y);
+    vec3 lit = shade(vP, n, v, Skin(col, .16, 0., ao, 0., 0., .16), sun, 1.);
+    float sky = smoothstep(.08, .51, reflect(-v, n).y);
+    float glint = 1. - smoothstep(.076, .173, length(e - vec2(-.21, .26)));
+    return lit * .62 + uHorizon * sky * .16 + (uHorizon + .25) * glint * 2.65 + light * iris * vec3(.61, .74, .53);
+  }
+  if (kind < .7) {
+    bool nose = kind < .5;
+    float pore = soft3(p * 610.);
+    vec3 col = mix(vec3(.009, .006, .005), vec3(.052, .033, .023), nose ? .06 : .71);
+    n = raised(vP, n, pore, nose ? .00042 : .00018);
+    return shade(vP, n, v, Skin(col, nose ? .235 : .48, 0., ao, 0., 0., .1), sun, 1.) * ao;
+  }
+  // Long grooves on the beam, beaded burrs, polished tips.
+  float tip = vData.z, root = vData.w, worn = soft3(p * 74.);
+  float ridge = .5 + combed(p, normalize(vFlow.xyz + .0001), 220.) * .89 + (worn - .5) * .38;
+  n = raised(vP, n, ridge, .0034 * (1. - tip) * (1. - smoothstep(.003, .014, length(dFdx(p)))));
+  vec3 bone = mix(vec3(.33, .235, .151), vec3(.093, .057, .036), root);
+  bone = mix(bone, vec3(.68, .554, .37), tip) * (.68 + ridge * .66);
+  bone = mix(bone, vec3(.66, .58, .43), guide * .68);
+  vec3 lit = shade(vP, n, v, Skin(bone, .74 - tip * .31, 0., ao, 0., 0., .25), sun, 1.);
+  return lit + light * (vec3(.39, .71, 1.) * (.19 + rim) + vec3(1., .72, .36) * tip * 1.66);
 }
 #endif`,
-    { side: DoubleSide },
+    { own: { tBones: { value: poses.picture } } },
   );
 }
 
@@ -304,6 +133,7 @@ interface Animal {
   speed: number;
   phase: number;
   dip: number;
+  look: number;
   size: number;
   stag: boolean;
   mood: "graze" | "walk" | "alert" | "flee";
@@ -319,27 +149,135 @@ const calmMoods: [number, Animal["mood"]][] = [
   [1, "alert"],
 ];
 const most = 26;
-class Herd {
-  readonly mesh: Mesh;
-  readonly place;
-  readonly pose;
-  readonly coat;
-  constructor(shape: BufferGeometry, look: Surface, scene: Scene) {
-    const g = new InstancedBufferGeometry();
-    for (const [name, attribute] of Object.entries(shape.attributes)) g.setAttribute(name, attribute);
-    g.setIndex(shape.index);
-    const make = (n: number) =>
-      new InstancedBufferAttribute(new Float32Array(most * n), n).setUsage(DynamicDrawUsage);
-    g.setAttribute("aPlace", (this.place = make(4)));
-    g.setAttribute("aPose", (this.pose = make(4)));
-    g.setAttribute("aCoat", (this.coat = make(2)));
-    g.boundingSphere = everywhere;
-    g.instanceCount = 0;
-    this.mesh = new Mesh(g, look.look);
-    this.mesh.userData.caster = look.caster;
-    this.mesh.layers.enable(1);
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
+const joints = indexOf(deer);
+// Solve in the sagittal plane. The elbow can pass horizontal in a bound,
+// so the direction of the bend must stay fixed even at full flexion.
+function segment(from: number, to: number) {
+  const dy = deer[from].at[1] - deer[to].at[1],
+    dz = deer[from].at[2] - deer[to].at[2];
+  return { length: Math.hypot(dy, dz), angle: Math.atan2(dz, dy) };
+}
+const legs = (["L", "R"] as const).flatMap((side) =>
+  [true, false].map((fore) => {
+    const bone = (front: string, back: string) => joints[(fore ? front : back) + side];
+    const upper = bone("shoulder", "thigh"),
+      lower = bone("elbow", "stifle"),
+      cannon = bone("knee", "hock");
+    return {
+      fore,
+      right: side === "R",
+      upper,
+      lower,
+      cannon,
+      high: segment(upper, lower),
+      low: segment(lower, cannon),
+      pastern: bone("wrist", "ankle"),
+      hoof: bone("hoof", "foot"),
+    };
+  }),
+);
+
+// Metres travelled in one full stride, before scaling the animal.
+const stride = (speed: number) => 1.1 + 0.75 * smooth(1.2, 3.5, speed) + 1.86 * smooth(3.5, 7.5, speed);
+
+function pose(s: Skeleton, a: Animal, time: number, slope: number) {
+  const speed = a.speed / a.size,
+    go = smooth(0.02, 0.69, speed),
+    trot = smooth(1.4, 2.8, speed),
+    leap = smooth(3.45, 5.25, speed),
+    turn = Math.PI * 2,
+    t = a.phase * turn,
+    beat = t - 0.81,
+    quiet = 1 - go,
+    breath = Math.sin(time * 1.93 + a.size * 23) * quiet,
+    bob = -Math.cos(2 * beat) * mix(0.015, 0.042, trot) * go,
+    pitch = -0.218 * Math.cos(beat) * leap,
+    arch = 0.134 * Math.sin(beat) * leap,
+    lift = mix(bob - 0.025 * go, 0.048 + 0.12 * Math.cos(beat) - 0.075 * Math.cos(2 * beat), leap),
+    sway = 0.035 * Math.sin(t) * go * (1 - leap);
+  s.root(0, lift + 0.005 * breath - 0.405 * slope, 0, slope + pitch - arch * 0.55, sway, -sway * 0.4);
+  s.bend(joints.loin, arch * 0.66, -sway * 0.5);
+  s.bend(joints.chest, arch * 0.44 + breath * 0.008, -sway, sway * 0.4);
+
+  // The poll drops below the brisket but the muzzle only turns through
+  // about 55 degrees. Keep the jaw away from the folded throat.
+  const dip = a.dip * (1 - smooth(1.4, 4.5, speed)),
+    nibble = smooth(0.75, 0.94, dip),
+    nod = 0.046 * Math.sin(2 * beat + 0.7) * go * (1 - leap) + 0.092 * Math.sin(beat) * leap,
+    reach = -0.12 * trot - 0.29 * leap,
+    scan = Math.sin(time * 0.81 + a.size * 35),
+    glance = a.look + scan * (0.09 + 0.12 * nibble) * quiet;
+  s.face(joints.neck, slope - 1.73 * dip + nod + reach, glance * 0.25, 0);
+  s.face(joints.crest, slope - 2.44 * dip + nod * 0.63 + reach * 1.32, glance * 0.52, 0);
+  s.face(
+    joints.head,
+    slope * 0.72 - 0.94 * dip + nod * 0.47 + 0.037 * scan * quiet + 0.04 * Math.sin(time * 8) * nibble,
+    glance,
+    0.045 * scan * quiet,
+  );
+  for (const e of [-1, 1]) {
+    const listen = Math.sin(time * 1.56 + e * 1.83 + a.size * 21),
+      twitch = smooth(0.92, 1, listen) * Math.sin(time * 24);
+    s.bend(
+      e < 0 ? joints.earL : joints.earR,
+      0.13 * twitch,
+      e * (0.18 * listen - 0.52 * leap) + a.look * 0.26,
+      e * (0.14 - 0.31 * dip - 0.34 * leap + 0.22 * twitch),
+    );
+  }
+  const flick = smooth(0.79, 1, Math.sin(time * 1.28 + a.size * 39));
+  s.bend(joints.tail, -0.98 * leap - 0.44 * flick, 0.16 * scan, 0.38 * flick * Math.sin(time * 15));
+
+  // During stance the hoof moves backwards exactly as fast as the ground.
+  // On recovery the fore cannon folds back and the hind cannon folds forward.
+  const duty = mix(mix(0.61, 0.45, trot), 0.235, leap),
+    span = stride(speed) * duty * 0.5;
+  for (const l of legs) {
+    const { fore, right, upper, lower, cannon, pastern, hoof } = l;
+    const offset = (fore ? 0 : mix(0.25, 0.5, trot) + 0.09 * leap) - (right ? mix(0.5, 0.087, leap) : 0),
+      u = (a.phase + offset + 1) % 1,
+      swing = clamp((u - duty) / (1 - duty)),
+      arc = Math.sin(swing * Math.PI) * go,
+      fold = arc * (1 - smooth(0.4, 0.93, swing) * 0.76),
+      step = u <= duty ? u / duty : 1 - smooth(0, 1, swing),
+      extension = (fore ? -smooth(0.38, 0.79, swing) : smooth(0.57, 0.16, swing)) * arc * leap,
+      travel =
+        (step * 2 - 1) * span * go + extension * 0.28 + (right ? 1 : -1) * quiet * (fore ? 0.052 : -0.075),
+      rise = arc * mix(mix(0.102, 0.186, trot), fore ? 0.337 : 0.283, leap),
+      roll = -0.52 * go * smooth(0.69, 1, u / duty) * (1 - smooth(0, 0.62, swing)) - fold * (fore ? 1 : 0.63),
+      lean = -travel * 1.19 + fold * (fore ? -0.75 : 0.47) + (fore ? -0.04 : -0.065) * leap;
+    const [, y, z] = deer[hoof].at,
+      joint = deer[cannon].at,
+      heel = deer[pastern].at,
+      ground = z + travel,
+      target = { y: y + rise - ground * slope, z: ground };
+    // Work upwards from the hoof, then solve the remaining two joints.
+    for (const [from, to, angle] of [
+      [deer[hoof].at, heel, roll],
+      [heel, joint, lean],
+    ] as const) {
+      const dy = to[1] - from[1],
+        dz = to[2] - from[2];
+      target.y += dy * Math.cos(angle) - dz * Math.sin(angle);
+      target.z += dy * Math.sin(angle) + dz * Math.cos(angle);
+    }
+    const pivot = s.carry(deer[upper].parent, deer[upper].at),
+      dy = pivot[1] - target.y,
+      dz = pivot[2] - target.z,
+      angle = Math.atan2(dz, dy),
+      { high, low } = l,
+      d = clamp(
+        Math.hypot(dy, dz),
+        Math.abs(high.length - low.length) + 0.001,
+        high.length + low.length - 0.001,
+      ),
+      along = (d * d + high.length ** 2 - low.length ** 2) / (2 * d),
+      bend = (fore ? 1 : -1) * Math.sqrt(Math.max(0, high.length ** 2 - along ** 2));
+    s.face(upper, angle - Math.atan2(bend, along) - high.angle, 0, 0);
+    s.face(lower, angle + Math.atan2(bend, d - along) - low.angle, 0, 0);
+    s.face(cannon, lean, 0, 0);
+    s.face(pastern, roll, 0, 0);
+    s.face(hoof, roll * 0.81 + slope, 0, 0);
   }
 }
 
@@ -352,7 +290,10 @@ const silver = new Color(0.55, 0.95, 0.85);
 export class Creatures {
   private readonly animals: Animal[] = [];
   private readonly tried = new Set<string>();
-  private readonly herds: Herd[];
+  private readonly poses = new Poses(deer, most);
+  private readonly skeleton = new Skeleton(deer);
+  private readonly levels: { body: Copies; crown: Copies }[];
+  private readonly meshes: Mesh[] = [];
   private readonly look: Surface;
   private readonly wings: Mesh<InstancedBufferGeometry>;
   private readonly wingPlace: InstancedBufferAttribute;
@@ -381,9 +322,22 @@ export class Creatures {
     private readonly ground: Ground,
     private readonly scene: Scene,
     shared: Uniforms,
+    bodies: Bodies,
   ) {
-    this.look = hide(shared);
-    this.herds = [new Herd(deer(false), this.look, scene), new Herd(deer(true), this.look, scene)];
+    this.look = hide(shared, this.poses);
+    const add = (c: Copies) => {
+      const mesh = new Mesh(c.shape, this.look.look);
+      mesh.userData.caster = this.look.caster;
+      mesh.layers.enable(1);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.meshes.push(mesh);
+      return c;
+    };
+    this.levels = [0, 1, 2].map((i) => ({
+      body: add(copiesOf(bodies.deer, i, most)),
+      crown: add(copiesOf(bodies.antlers, i, most)),
+    }));
     const b = new Builder(),
       v = (x: number, z: number, wing: number) => b.vertex(x, 0, z, 0, 1, 0, 0, 0, wing);
     const nose = v(0, -0.2, 0),
@@ -446,9 +400,7 @@ vec3 paint(inout float a) {
     if (h < 0.35) return false;
     const site = this.land.siteAt(x, z);
     if (Math.hypot(x - site.x, z - site.z) < site.pad * 0.86) return false;
-    return (
-      Math.abs(this.land.height(x + 1.5, z) - h) < 1.5 && Math.abs(this.land.height(x, z + 1.5) - h) < 1.5
-    );
+    return Math.abs(this.land.height(x + 1.5, z) - h) < 1.5 && Math.abs(this.land.height(x, z + 1.5) - h) < 1.5;
   }
   private settle(px: number, pz: number) {
     const size = 150,
@@ -482,6 +434,7 @@ vec3 paint(inout float a) {
             speed: 0,
             phase: this.random(),
             dip: 0,
+            look: 0,
             size: stag ? 1.16 : 0.86 + this.random() * 0.16,
             stag,
             mood: "graze",
@@ -515,7 +468,7 @@ vec3 paint(inout float a) {
         break;
       }
       if (!free) a.yaw += dt * 3;
-      a.phase += step / mix(1.25, 3.6, smooth(1.5, 7, a.speed)) / a.size;
+      a.phase += step / stride(a.speed / a.size) / a.size;
     }
     a.y = ease(a.y, this.land.height(a.x, a.z), 14, dt);
   }
@@ -555,6 +508,7 @@ vec3 paint(inout float a) {
           speed: 0,
           phase: 0,
           dip: 0,
+          look: 0,
           size: 1.32,
           stag: true,
           mood: "alert",
@@ -577,14 +531,14 @@ vec3 paint(inout float a) {
       left = Math.hypot(g.to.door.x - a.x, g.to.door.z - a.z);
     if (left < g.to.pad * 0.6 + 22 || d > 85) g.leaving = true;
     g.fade = clamp(g.fade + (g.leaving ? -dt / 2.2 : dt / 1.8));
-    if (this.random() < dt * (g.leaving ? 60 : 9) * g.fade) {
+    if (this.random() < dt * (g.leaving ? 60 : 15) * g.fade) {
       const s = Math.sin(a.yaw),
         c = Math.cos(a.yaw),
         u = this.random() * 1.6 - 0.9,
         w = this.random() - 0.5;
       fires.spark(
         a.x + s * u + c * w * 0.5,
-        a.y + 0.6 + this.random() * 1.3,
+        a.y + 0.6 + this.random() * 2.1,
         a.z + c * u - s * w * 0.5,
         0,
         0.25,
@@ -592,7 +546,7 @@ vec3 paint(inout float a) {
         2.5 + this.random() * 2.5,
         0.02,
         silver,
-        g.leaving ? 3 : 1.4,
+        g.leaving ? 3 : 2.3,
         0.4,
       );
     }
@@ -606,6 +560,8 @@ vec3 paint(inout float a) {
       g.leaving ? 5 : go,
       go || g.leaving ? on : on + clamp(Math.atan2(Math.sin(back - on), Math.cos(back - on)), -1.2, 1.2),
     );
+    const side = Math.atan2(Math.sin(back - a.yaw), Math.cos(back - a.yaw));
+    a.look = ease(a.look, go || g.leaving ? 0 : clamp(side, -0.88, 0.88), 3, dt);
     a.dip = ease(a.dip, 0, 3, dt);
     if (g.leaving && g.fade <= 0) {
       this.guide = null;
@@ -679,12 +635,14 @@ vec3 paint(inout float a) {
             ? a.yaw + clamp(Math.atan2(Math.sin(eye - a.yaw), Math.cos(eye - a.yaw)), -0.5, 0.5)
             : a.yaw,
         );
+      const side = Math.atan2(Math.sin(eye - a.yaw), Math.cos(eye - a.yaw));
+      a.look = ease(a.look, a.mood === "alert" || lure ? clamp(side, -0.85, 0.85) : 0, 4, dt);
       a.dip = ease(
         a.dip,
         a.mood === "graze" && !lure
-          ? 0.92 + 0.06 * Math.sin(time * 2.1 + a.size * 40)
+          ? 0.92 + 0.023 * Math.sin(time * 2.1 + a.size * 40)
           : a.mood === "walk"
-            ? 0.2
+            ? 0.14
             : 0,
         2.6,
         dt,
@@ -696,28 +654,44 @@ vec3 paint(inout float a) {
       this.seek(px, pz, s.yaw, s.asleep);
     }
 
-    const count = [0, 0];
-    const put = (a: Animal, pale: number, light: number, size = a.size) => {
-      const k = a.stag ? 1 : 0,
-        h = this.herds[k],
-        i = count[k]++;
-      h.place.setXYZW(i, a.x - s.ox, a.y - 0.015, a.z - s.oz, size);
-      h.pose.setXYZW(i, a.yaw, a.phase, clamp(a.speed / 7), a.dip);
-      h.coat.setXY(i, pale, light);
+    let row = 0;
+    for (const { body, crown } of this.levels) body.count = crown.count = 0;
+    const put = (a: Animal, light = 0, size = a.size) => {
+      const d = Math.hypot(a.x - px, a.z - pz) / a.size,
+        { body, crown } = this.levels[d < 14 ? 0 : d < 43 ? 1 : 2],
+        dx = 0.49 * Math.sin(a.yaw) * a.size,
+        dz = 0.49 * Math.cos(a.yaw) * a.size,
+        slope =
+          d < 55
+            ? clamp(
+                (this.land.height(a.x - dx, a.z - dz) - this.land.height(a.x + dx, a.z + dz)) / (0.98 * a.size),
+                -0.36,
+                0.36,
+              ) * smooth(55, 38, d)
+            : 0;
+      pose(this.skeleton, a, time, slope);
+      this.poses.write(row, this.skeleton, a.x - s.ox, a.y - 0.009, a.z - s.oz, a.yaw, size);
+      const show = (c: Copies) => {
+        c.row.setX(c.count, row);
+        c.own.setXYZW(c.count++, light, +a.stag, (a.size * 31) % 1, Math.sin(time * 1.93 + a.size * 23));
+      };
+      show(body);
+      if (a.stag) show(crown);
+      row++;
     };
-    for (const a of this.animals) if (count[+a.stag] < most) put(a, 0, 0);
-    if (this.guide && count[1] < most)
+    for (const a of this.animals) put(a);
+    if (this.guide && this.guide.fade > 0)
       put(
         this.guide.animal,
-        1,
         0.12 + this.guide.fade * (0.25 + s.night * 0.35),
         1.32 * smooth(0, 0.25, this.guide.fade),
       );
-    this.herds.forEach((h, k) => {
-      (h.mesh.geometry as InstancedBufferGeometry).instanceCount = count[k];
-      h.mesh.visible = count[k] > 0;
-      if (count[k]) h.place.needsUpdate = h.pose.needsUpdate = h.coat.needsUpdate = true;
-    });
+    if (row) this.poses.picture.needsUpdate = true;
+    for (const { body, crown } of this.levels)
+      for (const c of [body, crown]) {
+        c.shape.instanceCount = c.count;
+        if (c.count) c.row.needsUpdate = c.own.needsUpdate = true;
+      }
     this.wheel(dt, time, s);
     this.drift(dt, s, fires);
   }
@@ -809,7 +783,8 @@ vec3 paint(inout float a) {
     return this.animals;
   }
   dispose() {
-    for (const m of [this.herds[0].mesh, this.herds[1].mesh, this.wings]) {
+    this.poses.dispose();
+    for (const m of [...this.meshes, this.wings]) {
       this.scene.remove(m);
       m.geometry.dispose();
     }

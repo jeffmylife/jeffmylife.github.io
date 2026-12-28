@@ -94,3 +94,28 @@ export const shibaEye = {
   // Half its length, then how far the lids open above and below.
   size: [0.0112, 0.0076, 0.0067] as V,
 };
+
+// At rest the withers stand 1.17 m high. A fore knee folds back beneath
+// the elbow, the hind hock folds forward beneath the stifle.
+export const deer = rig([
+  ["hips", "", 0, 0.99, 0.405],
+  ["loin", "hips", 0, 0.965, 0.125],
+  ["chest", "loin", 0, 0.965, -0.155],
+  ["neck", "chest", 0, 0.96, -0.36],
+  ["crest", "neck", 0, 1.235, -0.59],
+  ["head", "crest", 0, 1.56, -0.754],
+  ["tail", "hips", 0, 1.065, 0.602],
+  ...sides([
+    ["ear", "head", 0.052, 1.606, -0.745],
+    ["shoulder", "chest", 0.104, 0.953, -0.439],
+    ["elbow", "shoulder*", 0.112, 0.676, -0.305],
+    ["knee", "elbow*", 0.112, 0.397, -0.393],
+    ["wrist", "knee*", 0.112, 0.121, -0.373],
+    ["hoof", "wrist*", 0.112, 0.049, -0.405],
+    ["thigh", "hips", 0.108, 0.98, 0.448],
+    ["stifle", "thigh*", 0.116, 0.648, 0.284],
+    ["hock", "stifle*", 0.116, 0.401, 0.522],
+    ["ankle", "hock*", 0.116, 0.121, 0.47],
+    ["foot", "ankle*", 0.116, 0.049, 0.438],
+  ]),
+]);

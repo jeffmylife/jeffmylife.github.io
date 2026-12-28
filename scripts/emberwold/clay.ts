@@ -103,10 +103,11 @@ export const chain = (points: V[], radii: number[], k = 0.01): Field =>
   blend(k, ...points.slice(1).map((p, i) => limb(points[i], p, radii[i], radii[i + 1])));
 
 // Skip the detail of a shape that is far away. `r` must enclose all of it.
-export function bound(at: V, r: number, f: Field): Field {
+// Keep the full smoothing radius of any later blend inside the detailed region.
+export function bound(at: V, r: number, f: Field, margin = 0.05): Field {
   return (x, y, z) => {
     const d = Math.hypot(x - at[0], y - at[1], z - at[2]) - r;
-    return d > 0.05 ? d : f(x, y, z);
+    return d > margin ? d : f(x, y, z);
   };
 }
 export function soften(a: number, b: number, k: number) {

@@ -76,6 +76,7 @@ const hoursPerSecond = 24 / (16 * 60);
 const start = 16.6;
 const warm = new Color(1, 0.52, 0.18);
 const cool = new Color(0.36, 1, 0.72);
+const moonlight = new Color(0.38, 0.71, 1);
 const flamePalette = flames.map((_, i) => new Color(tintOf(i)));
 
 // One named land and everything standing on it.
@@ -140,7 +141,7 @@ class World {
     );
     this.ground = new Ground(this.land, this.places, this.flora);
     this.player = new Player(this.ground);
-    this.creatures = new Creatures(this.land, this.ground, scene, shared);
+    this.creatures = new Creatures(this.land, this.ground, scene, shared, art.deer);
     this.shibas = new Shibas(this.land, this.ground, scene, shared, art.shiba);
     this.shibas.setCompanionCoat(loadLook().shiba);
     this.magic = new Magic(
@@ -1186,6 +1187,20 @@ export class Game {
 
     const fires: (Fire & { d: number })[] = [],
       glints: Parameters<FireShow["update"]>[5] = [];
+    // A negative level casts light without drawing a flame. Let the
+    // guide's glow reach the grass and nearby trunks as night falls.
+    const guide = w.creatures.guide;
+    if (guide && hours.night > 0) {
+      const { x, y, z } = guide.animal,
+        d = Math.hypot(x - p.x, z - p.z);
+      if (d < 38)
+        fires.push({
+          x, y: y + 0.9, z, d,
+          size: 0.65,
+          tint: moonlight,
+          level: -0.19 * hours.night * guide.fade * smooth(38, 25, d),
+        });
+    }
     for (const q of w.places.list.values()) {
       if (!q.ready) continue;
       const far = Math.hypot(q.site.x - p.x, q.site.z - p.z);

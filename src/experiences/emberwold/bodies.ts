@@ -20,7 +20,7 @@ export interface Body {
 export type Bodies = Record<string, Body>;
 const stride = 28;
 
-export async function loadBodies(file: "shiba" | "wanderer", cancel?: AbortSignal): Promise<Bodies> {
+export async function loadBodies(file: "deer" | "shiba" | "wanderer", cancel?: AbortSignal): Promise<Bodies> {
   const response = await fetch(`/emberwold/${file}.bin`, { signal: cancel });
   if (!response.ok || !response.body)
     throw Error("Some of the artwork didn’t load. Check your connection and try again.");

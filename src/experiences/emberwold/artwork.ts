@@ -18,7 +18,7 @@ export interface Artwork {
   noise: DataTexture;
   torch: Texture;
   sword: Texture;
-  // Sculpted figures: strangers and their dogs.
+  deer: Bodies;
   wanderer: Bodies;
   shiba: Bodies;
 }
@@ -54,10 +54,11 @@ export async function loadArtwork(
   light: boolean,
   cancel: AbortSignal,
 ): Promise<Artwork> {
-  const [[skins, leaves, torch, sword], wanderer, shiba] = await Promise.all([
+  const [[skins, leaves, torch, sword], wanderer, shiba, deer] = await Promise.all([
     Promise.all(["skins", "leaves", "torch-arm", "sword-arm"].map((name) => picture(name, cancel))),
     loadBodies("wanderer", cancel),
     loadBodies("shiba", cancel),
+    loadBodies("deer", cancel),
   ]);
   const size = light ? 512 : 1024,
     fine = 512,
@@ -137,6 +138,7 @@ export async function loadArtwork(
     sword: arm(sword),
     wanderer,
     shiba,
+    deer,
   };
 }
 
