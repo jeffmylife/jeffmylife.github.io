@@ -23,5 +23,8 @@
     "Scribe": { "type": "durable-object", "storage": "sqlite" }
   },
   "ratelimits": [{ "name": "DOOR", "namespace_id": "4401", "simple": { "limit": 20, "period": 60 } }],
+  // The key that goes with this address is a secret: CONVEX_SECRET here must
+  // equal SCRIBE_SECRET in Convex.
+  "vars": { "CONVEX_URL": "https://knowing-basilisk-621.convex.cloud" },
   "observability": { "enabled": true, "head_sampling_rate": 0.05 }
 }

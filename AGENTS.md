@@ -27,7 +27,7 @@ This site is built to be **100% maintained by coding agents**. Follow these boun
 - **Heavy assets (PDFs, videos, audio):** Host on Cloudflare R2 and register entries in `assets.lock.json` rather than committing large binaries to Git.
 - **Design rules:** Read `DESIGN.md` before changing any UI. Keep every page statically prerendered and avoid `new Date()` calls in Server Components.
 - **Hosting:** The site is a static export (`output: "export"`) served by Cloudflare Workers static assets, where requests are free and unlimited. Keep it that way: no server actions, no request-time rendering, and no `main` or `run_worker_first` in `wrangler.jsonc`. Route handlers and metadata files need `export const dynamic = "force-static"`. Response headers live in `public/_headers`, because `headers`, `redirects` and `rewrites` in `next.config.ts` do nothing in an export. The build goes to `dist/`; `out/` holds standalone game builds.
-- **Emberwold's live world:** `live/` is a second Worker with its own `live/wrangler.jsonc`, so the site stays plain files. Players connect to it by WebSocket. A `Room` (one copy of a land, 100 travellers) passes movement on, a `Region` keeps what was woken and grown in one square, and one `Scribe` writes changed squares to Convex (`convex/`) once a minute at most. Browsers never talk to Convex. Keep it that way: Convex use must not grow with the number of players. `wire.ts` and `traces.ts` are shared by the game and the Worker, so ship both when they change. Without the live world the game still works alone.
+- **Emberwold's live world:** `live/` is a second Worker with its own `live/wrangler.jsonc`, so the site stays plain files. Players connect to it by WebSocket. A `Room` (one copy of a land, 100 travellers) passes movement on, a `Region` keeps what was woken and grown in one square, and one `Scribe` writes changed squares to Convex (`convex/`) once a minute at most. Browsers never talk to Convex. Keep it that way: Convex use must not grow with the number of players. `wire.ts` and `traces.ts` are shared by the game and the Worker, so ship both when they change. Without the live world the game still works alone. The Convex project is `emberwold` in the `lemoine` team, with a hard limit of 4,000 calls a day; deploy it with `CONVEX_DEPLOYMENT=prod:knowing-basilisk-621` in an `--env-file`.
 - **Privacy boundary:** Never reference, mount, or copy directly from private repositories (`knowledge-base`) without explicit sanitization.
 
 ## Commands
@@ -39,7 +39,7 @@ pnpm ship         # pnpm check, then deploy to Cloudflare (pushing to main does 
 pnpm dev          # local dev server (shows draft: true entries)
 pnpm live         # Emberwold's live world on this machine, for pnpm dev to use
 pnpm live:check   # test the running live world (also: node live/check.mjs crowd 100 15)
-pnpm live:ship    # deploy the live world (npx convex deploy for the record behind it)
+pnpm live:ship    # deploy the live world
 ```
 
 Always run `pnpm check` before committing or opening a PR.
