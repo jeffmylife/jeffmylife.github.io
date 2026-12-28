@@ -19,11 +19,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { myFlame, tintOf } from "./company";
 import type { Hand } from "./controls";
 import type { Game, Graphics } from "./game";
 import { kinds, type Site } from "./land";
-import { invent, invited, lastWorld, restore, type Invitation } from "./save";
-import { clean, type Traveller } from "./wire";
+import { invent, invited, lastWorld, listSaved, restore, type Invitation, type SavedSummary } from "./save";
+import { clean, flames, type Traveller } from "./wire";
 import { approach, flameName, type Lesson } from "./words";
 import css from "./emberwold.module.css";
 
@@ -108,6 +109,14 @@ function lessonText(lesson: Lesson, hand: Hand): string {
       .replace("Press H", "Press up on the pad");
   return lesson.mouse;
 }
+function formatPlayed(seconds: number): string {
+  if (seconds < 60) return "<1m";
+  const mins = Math.round(seconds / 60);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60),
+    m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
 // How many others are here, in words short enough for the menu.
 function companyText(people: number, sharing: boolean): string {
   if (!sharing) return "You are walking alone.";
@@ -171,6 +180,8 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   const [spot, setSpot] = useState<{ site: Site; known: boolean; awake: boolean } | null>(null);
   const [people, setPeople] = useState(0);
   const [sharing, setSharing] = useState(true);
+  const [flame, setFlame] = useState(0);
+  const [savedLands, setSavedLands] = useState<SavedSummary[]>([]);
   const [link, setLink] = useState<{ url: string; copied: boolean } | null>(null);
   const [who, setWho] = useState<Traveller | null>(null);
   const invitation = useRef<Invitation | null>(null);
@@ -189,10 +200,10 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     const s = value.trim() ? restore(value) : null;
     setFound(s ? s.woken.length : null);
   }
-  async function enter() {
+  async function enter(target?: string) {
     const game = engine.current;
     if (!ready || busy || !game) return;
-    const world = clean(name);
+    const world = clean(target ?? name);
     setName(world);
     setBusy(true);
     // Sound and the mouse may only be taken while a click is being handled.
@@ -207,6 +218,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     setBusy(false);
     const { fresh, woken: count } = game.summary;
     setWoken(count);
+    setSavedLands(listSaved());
     if (fullViewport)
       window.history.replaceState(window.history.state, "", `?world=${encodeURIComponent(world)}`);
     if (!fresh) return;
@@ -246,6 +258,10 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     setLink(null);
     engine.current?.share(on);
   }
+  function pickFlame(next: number) {
+    const safe = engine.current?.setFlameColor(next) ?? next;
+    setFlame(safe);
+  }
   async function copyInvitation() {
     const url = engine.current?.invitation();
     if (!url) return;
@@ -263,6 +279,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     await engine.current?.restart();
     setBusy(false);
     setWoken(0);
+    setSavedLands(listSaved());
     resume();
   }
 
@@ -355,7 +372,10 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
           surface,
           world,
           {
-            pause: () => setScreen("menu"),
+            pause: () => {
+              setSavedLands(listSaved());
+              setScreen("menu");
+            },
             map: () => setScreen("map"),
             sound: () => onSound(),
             fullscreen: () => onFull(),
@@ -375,6 +395,8 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
         if (abort.signal.aborted) return game.dispose();
         engine.current = game;
         setSharing(game.sharing);
+        setFlame(game.flameColor ?? myFlame());
+        setSavedLands(listSaved());
         setExpandable(!!document.fullscreenEnabled && typeof host.current?.requestFullscreen === "function");
         setReady(true);
       })
@@ -453,6 +475,22 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                     ? "You have walked here before."
                     : `You have woken ${found} ${found === 1 ? "place" : "places"} here.`}
               </p>
+            )}
+            {ready && savedLands.length > 0 && (
+              <div className={css.savedRow} aria-label="Saved lands">
+                <span>Saved lands</span>
+                {savedLands.slice(0, 6).map((land) => (
+                  <Button
+                    key={land.name}
+                    className={css.savedChip}
+                    aria-pressed={land.name.toLowerCase() === clean(name).toLowerCase()}
+                    onClick={() => rename(land.name)}
+                  >
+                    {land.name}
+                    {land.woken > 0 && <em>{land.woken}</em>}
+                  </Button>
+                ))}
+              </div>
             )}
           </div>
         </div>
@@ -598,6 +636,21 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                   </Button>
                 ))}
               </div>
+              <div role="group" aria-label="Your flame">
+                <strong>Your flame</strong>
+                {flames.map((label, i) => (
+                  <Button
+                    key={label}
+                    className={css.flamePick}
+                    aria-pressed={i === flame}
+                    onClick={() => pickFlame(i)}
+                    title={label[0].toUpperCase() + label.slice(1)}
+                  >
+                    <i className={css.swatch} style={{ background: tintOf(i) }} />
+                    {label}
+                  </Button>
+                ))}
+              </div>
               <div role="group" aria-label="Look speed">
                 <strong>Look speed</strong>
                 {looking.map((p, i) => (
@@ -607,6 +660,31 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                 ))}
               </div>
             </div>
+            {savedLands.length > 0 && (
+              <div className={css.journal} aria-label="Saved lands">
+                <strong>Saved lands (this browser)</strong>
+                <ul>
+                  {savedLands.slice(0, 8).map((land) => {
+                    const current = land.name.toLowerCase() === clean(name).toLowerCase();
+                    return (
+                      <li key={land.name} data-current={current}>
+                        <Button
+                          className={css.landBtn}
+                          disabled={busy || current}
+                          onClick={() => void enter(land.name)}
+                        >
+                          <span>{land.name}</span>
+                          <small>
+                            {land.woken} woken · {land.blooms} blooms · {land.roots} roots ·{" "}
+                            {formatPlayed(land.played)}
+                          </small>
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             {link && !link.copied && <p className={css.link}>{link.url}</p>}
             <div className={css.row}>
               {sharing && (
@@ -617,6 +695,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
               <Button
                 className={css.quiet}
                 onClick={() => {
+                  setSavedLands(listSaved());
                   setScreen("title");
                   rename(name);
                 }}

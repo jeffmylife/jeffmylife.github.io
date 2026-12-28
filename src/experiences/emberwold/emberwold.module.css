@@ -440,6 +440,83 @@
   background: var(--surface-raised);
   color: var(--ink);
 }
+.flamePick {
+  gap: 0.4rem !important;
+  text-transform: capitalize;
+}
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 8px currentColor;
+  flex-shrink: 0;
+}
+.savedRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  margin-top: 0.75rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.savedChip {
+  padding: 0.28rem 0.62rem;
+  border: 1px solid var(--rule-strong) !important;
+  background: var(--ember-scrim) !important;
+  color: var(--ink);
+  font-size: 0.84rem;
+}
+.savedChip:hover,
+.savedChip[aria-pressed="true"] {
+  border-color: var(--accent-soft) !important;
+  color: var(--accent-soft);
+}
+.savedChip em {
+  font-style: normal;
+  color: var(--accent-soft);
+  font-size: 0.78rem;
+}
+.journal {
+  margin-top: 1.4rem;
+  border-top: 1px solid var(--rule);
+  padding-top: 0.9rem;
+}
+.journal strong {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 400;
+}
+.journal ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.journal li {
+  border-bottom: 1px solid var(--rule);
+}
+.landBtn {
+  width: 100%;
+  justify-content: space-between !important;
+  padding: 0.48rem 0.4rem;
+  font-size: 0.9rem;
+}
+.landBtn:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--accent-soft);
+}
+.landBtn small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.journal li[data-current="true"] .landBtn {
+  color: var(--accent-soft);
+  opacity: 0.9;
+}
 .menu .link {
   font-size: 0.88rem;
   overflow-wrap: anywhere;

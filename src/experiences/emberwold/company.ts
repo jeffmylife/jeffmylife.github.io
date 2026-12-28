@@ -1,5 +1,6 @@
 import type { Land } from "./land";
 import { clamp, ease, mix, smooth } from "./noise";
+import { decodeSnapshot } from "./snapshot";
 import { regionOf, regionSize, type Found, type Traces } from "./traces";
 import {
   bits,
@@ -138,7 +139,7 @@ interface ActiveEcho {
   nextAt: number;
 }
 
-function myFlame() {
+export function myFlame() {
   let flame = NaN;
   try {
     flame = Number(localStorage.getItem(prefix + "flame") ?? NaN);
@@ -148,6 +149,13 @@ function myFlame() {
     }
   } catch {}
   return flame in flames ? flame : 0;
+}
+export function setMyFlame(flame: number) {
+  const safe = ((Math.floor(flame) % flames.length) + flames.length) % flames.length;
+  try {
+    localStorage.setItem(prefix + "flame", String(safe));
+  } catch {}
+  return safe;
 }
 export function alone(change?: boolean) {
   try {
@@ -161,6 +169,10 @@ const door = () =>
   /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
     ? `ws://${location.hostname}:8787/emberwold/live`
     : `wss://${location.host}/emberwold/live`;
+const snapshotDoor = () =>
+  /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
+    ? `http://${location.hostname}:8787/emberwold/live/snapshot`
+    : `${location.origin}/emberwold/live/snapshot`;
 
 // Everybody else in this land. Speaks Wire v2 arc knots with client-side
 // prediction-error gating, min-RTT clock sync, and deterministic flame flights.
@@ -635,13 +647,27 @@ export class Company {
         if (now - (this.asked.get(r) ?? -1e9) < 6 * 60_000) continue;
         this.looked = now;
         this.asked.set(r, now);
-        // Immediately hydrate from IndexedDB if cached while server refresh is in flight.
-        void cachedRegion(`${this.landName.toLowerCase()}@${r}`).then((cached) => {
+        const landSlug = this.landName.toLowerCase();
+        // 1. Hydrate immediately from IndexedDB if cached.
+        void cachedRegion(`${landSlug}@${r}`).then((cached) => {
           if (!cached || this.over) return;
           for (const [key, found] of Object.entries(cached.places))
             if (!this.places.has(key)) this.places.set(key, found);
           this.on.traces(cached);
         });
+        // 2. Pull CDN-cached immutable R2 binary snapshot (EWS1) if published.
+        void fetch(`${snapshotDoor()}?land=${encodeURIComponent(landSlug)}&r=${encodeURIComponent(r)}`)
+          .then((res) => (res.ok ? res.arrayBuffer() : null))
+          .then((buf) => {
+            if (!buf || this.over) return;
+            const snap = decodeSnapshot(new Uint8Array(buf));
+            if (!snap) return;
+            for (const [key, found] of Object.entries(snap.traces.places)) this.places.set(key, found);
+            this.on.traces(snap.traces);
+            void cacheRegion(`${landSlug}@${r}`, snap.traces);
+          })
+          .catch(() => {});
+        // 3. Ask live room for any fresh <5m deltas and quiet-land echoes.
         this.say({ t: "look", r });
         return;
       }

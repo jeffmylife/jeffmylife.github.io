@@ -3,7 +3,7 @@ import { FrameQueue, Resolution, type Graphics } from "../vespers/display";
 import { Arms } from "./arms";
 import { loadArtwork, type Artwork } from "./artwork";
 import { Chart } from "./chart";
-import { alone, Company, tintOf, type Other, type Stance } from "./company";
+import { alone, Company, myFlame, setMyFlame, tintOf, type Other, type Stance } from "./company";
 import { Controls, type Hand } from "./controls";
 import { Creatures } from "./creatures";
 import { FireShow } from "./fire";
@@ -519,6 +519,17 @@ export class Game {
     alone(!on);
     if (on) this.join();
     else this.part();
+  }
+  get flameColor() {
+    return this.company?.flame ?? myFlame();
+  }
+  setFlameColor(next: number) {
+    const safe = setMyFlame(next);
+    if (!alone() && this.company) {
+      const copy = this.company.copy;
+      this.join(copy >= 0 ? { land: this.world.name, copy, x: this.world.player.x, z: this.world.player.z } : null);
+    }
+    return safe;
   }
   private stance(): Stance {
     const { player: p, magic, time } = this.world,

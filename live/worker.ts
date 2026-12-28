@@ -114,14 +114,23 @@ export default {
       const land = clean(parsed.searchParams.get("land") ?? "").toLowerCase(),
         r = parsed.searchParams.get("r") ?? "";
       if (!/^-?\d{1,5},-?\d{1,5}$/.test(r)) return new Response("Bad region", { status: 400 });
+      const cacheKey = new Request(parsed.toString(), { method: "GET" });
+      try {
+        const hit = await caches.default.match(cacheKey);
+        if (hit) return hit;
+      } catch {}
       const obj = await env.SNAPSHOTS.get(`world/v2/${land}/${r}.bin`);
-      if (!obj) return new Response(null, { status: 404 });
-      return new Response(obj.body, {
+      if (!obj) return new Response(null, { status: 404, headers: { "Cache-Control": "public, max-age=15" } });
+      const res = new Response(obj.body, {
         headers: {
           "Content-Type": "application/octet-stream",
           "Cache-Control": "public, max-age=30, stale-while-revalidate=300",
         },
       });
+      try {
+        ctx.waitUntil(caches.default.put(cacheKey, res.clone()));
+      } catch {}
+      return res;
     }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("Emberwold", { status: 426, headers: { Upgrade: "websocket" } });

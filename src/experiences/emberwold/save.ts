@@ -2,6 +2,8 @@ import type { Span } from "./roots";
 import { clean } from "./wire";
 
 export interface Saved {
+  // Original display casing of the land name.
+  name?: string;
   x: number;
   y: number;
   z: number;
@@ -14,7 +16,15 @@ export interface Saved {
   trail: number[];
   played: number;
 }
+export interface SavedSummary {
+  name: string;
+  woken: number;
+  blooms: number;
+  roots: number;
+  played: number;
+}
 const prefix = "emberwold:";
+const metaKeys = new Set(["last", "flame", "alone"]);
 
 export function restore(name: string): Saved | null {
   try {
@@ -28,11 +38,34 @@ export function restore(name: string): Saved | null {
 }
 export function keep(name: string, s: Saved) {
   try {
-    localStorage.setItem(prefix + clean(name).toLowerCase(), JSON.stringify(s));
-    localStorage.setItem(prefix + "last", clean(name));
+    const titled = clean(name);
+    localStorage.setItem(prefix + titled.toLowerCase(), JSON.stringify({ ...s, name: titled }));
+    localStorage.setItem(prefix + "last", titled);
   } catch {
     // Private windows may refuse storage. The walk goes on without it.
   }
+}
+export function listSaved(): SavedSummary[] {
+  const found: SavedSummary[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const slug = k.slice(prefix.length);
+      if (!slug || metaKeys.has(slug)) continue;
+      const s = restore(slug);
+      if (!s) continue;
+      const label = s.name ? clean(s.name) : slug.replace(/\b\w/g, (c) => c.toUpperCase());
+      found.push({
+        name: label,
+        woken: s.woken.length,
+        blooms: s.blooms.length,
+        roots: s.roots.length,
+        played: s.played,
+      });
+    }
+  } catch {}
+  return found.sort((a, b) => b.played - a.played || b.woken - a.woken);
 }
 export function forget(name: string) {
   try {
