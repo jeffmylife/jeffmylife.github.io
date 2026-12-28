@@ -29,7 +29,7 @@ const head: Levels = [
       shiba: {
         make: shiba,
         levels: [
-          [4200, 0.004],
+          [6000, 0.0025],
           [1300, 0.012],
         ],
       },

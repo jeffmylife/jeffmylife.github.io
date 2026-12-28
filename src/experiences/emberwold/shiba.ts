@@ -1,19 +1,28 @@
-import { Mesh, type Scene, type ShaderMaterial } from "three";
+import {
+  Data3DTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  Mesh,
+  RedFormat,
+  RepeatWrapping,
+  type Scene,
+  type ShaderMaterial,
+} from "three";
 import { copiesOf, grain, Poses, Skeleton, skinning, type Bodies, type Copies } from "./bodies";
 import type { Company } from "./company";
 import type { Ground } from "./ground";
 import type { Land } from "./land";
 import { clamp, ease, mix, smooth } from "./noise";
-import { indexOf, shiba as bones, type V } from "./rig";
+import { indexOf, shiba as bones, shibaEye, shibaHead, shibaHeadSize, type V } from "./rig";
 import { surface, type Surface, type Uniforms } from "./surfaces";
 import { shibaCoats } from "./wire";
 
 export const shibaCoatTints: Record<(typeof shibaCoats)[number], string> = {
   none: "#52525b",
-  red: "#c07a3e",
+  red: "#cf8f4e",
   black: "#2b292c",
-  cream: "#e3d3b6",
-  sesame: "#7d573b",
+  cream: "#eadbbf",
+  sesame: "#8a5836",
 };
 
 const maxShibas = 48;
@@ -110,14 +119,14 @@ function pose(s: Skeleton, d: Stance, time: number) {
   s.bend(b.neck, sit * -0.42 - pitch * 0.35 - leap * 0.22 - trot * 0.06 + lookY * 0.25 + nod, lookX * 0.4, 0);
   s.face(b.head, lookY * 0.75 - leap * 0.06 + nod * 0.6 - 0.02, lookX * 0.95, tilt);
   const pant = clamp(sit * 0.55 + leap * 0.8 + d.excited * 0.8 + trot * 0.25) * smooth(0.25, 0.6, d.seed + sit * 0.5 + d.excited);
-  s.bend(b.jaw, -pant * (0.3 + Math.sin(time * 15 + d.seed * 8) * 0.045));
+  s.bend(b.jaw, -pant * (0.36 + Math.sin(time * 15 + d.seed * 8) * 0.045));
   for (const [ear, e] of [
     [b.earL, -1],
     [b.earR, 1],
   ]) {
     const flick = Math.max(0, Math.sin(time * (0.9 + d.seed * 0.3) + e * 1.9 + d.seed * 40) - 0.965) * 28,
-      back = leap * 0.5 + d.excited * 0.55;
-    s.bend(ear, back + flick * 0.35 * Math.sin(time * 46), e * -(back * 0.7 + flick * 0.3), e * -(back * 0.4));
+      back = leap * 0.36 + d.excited * 0.3;
+    s.bend(ear, back + flick * 0.35 * Math.sin(time * 46), e * -(back * 0.6 + flick * 0.3), e * -(back * 0.25));
   }
   const lift = leap * -0.45 + sit * -0.15;
   s.bend(b.tail0, lift - sit * 0.75, wagging * 0.35, wagging * 0.9);
@@ -144,7 +153,8 @@ function pose(s: Skeleton, d: Stance, time: number) {
       y = Math.sin(swing * Math.PI) ** 0.85 * mix(mix(0.045, 0.066, trot), 0.1, leap);
       roll = mix(0.75, -0.12, smooth(0, 0.85, swing)) + Math.sin(swing * Math.PI) * (l.fore ? 0.95 : 0.35);
     }
-    z = z * go + (l.fore ? -0.01 : 0.012) * leap;
+    // A resting shiba stands square, its hind feet set well back.
+    z = z * go + (l.fore ? -0.01 : 0.012) * leap + (l.fore ? -0.006 : 0.03) * (1 - go);
     y *= go;
     roll *= go;
     let foot: V = [l.ground[0] * mix(1, 0.8, trot * go), y + hop * 0.7, l.ground[2] + z];
@@ -168,40 +178,116 @@ function pose(s: Skeleton, d: Stance, time: number) {
 
 // ---- the coat
 
+const vec = (v: readonly number[]) => `vec3(${v.map((x) => x.toFixed(5)).join(", ")})`;
+// Fur is read from a small block of noise. Its smaller copies average out, so
+// that a coat grows smoother with distance instead of sparkling.
+function wool() {
+  const n = 32,
+    data = new Uint8Array(n * n * n);
+  let s = 7;
+  for (let i = 0; i < data.length; i++) data[i] = (s = (Math.imul(s, 1103515245) + 12345) >>> 0) >>> 24;
+  const t = new Data3DTexture(data, n, n, n);
+  t.format = RedFormat;
+  t.wrapS = t.wrapT = t.wrapR = RepeatWrapping;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.magFilter = LinearFilter;
+  t.generateMipmaps = true;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
+}
+
 const colours = /* glsl */ `
 varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec4 vFlow; varying vec3 vL; varying vec4 vOwn; varying vec3 vCombed;
+uniform highp sampler3D tWool;
 ${grain}
-// One hair colour, from its root to its tip.
+float wool(vec3 p, float fine) { return texture(tWool, p * fine / 32.).r - .5; }
+// Hairs lie along \`lie\`, so the noise is drawn out that way.
+float strands(vec3 p, vec3 lie, float fine) {
+  vec3 s = lie * 1.15 / fine;
+  return (wool(p - s * 1.5, fine) + wool(p - s * .5, fine) + wool(p + s * .5, fine) + wool(p + s * 1.5, fine)) * .5;
+}
+
+const vec3 HEAD = ${vec(shibaHead)}, EYE = ${vec(shibaEye.at)}, OUT = ${vec(shibaEye.out)}, ALONG = ${vec(shibaEye.along)}, UP = ${vec(shibaEye.up)}, LIDS = ${vec(shibaEye.size)};
+vec3 onHead(vec3 p) { return (p - HEAD) / ${shibaHeadSize}; }
+// Distance inside the opening between the lids: a rounded triangle, tallest
+// just past the middle, that comes to a point at both corners.
+float lids(vec2 e) {
+  float u = e.x / LIDS.x;
+  if (abs(u) >= .995) return -length(vec2(abs(e.x) - LIDS.x, e.y));
+  float s = 1. - u * u, top = LIDS.y * pow(s, .72) * (1. + u * .22), low = -LIDS.z * pow(s, .85) * (1. - u * .12);
+  return min(top - e.y, e.y - low) * .82;
+}
+// The black rims of the eyes and lips.
+float inked(vec3 l) {
+  vec3 q = vec3(abs(l.x), l.yz), h = onHead(q), d = h - EYE;
+  float ink = 0.;
+  if (abs(dot(d, OUT)) < .012) {
+    vec2 e = vec2(dot(d, ALONG), dot(d, UP));
+    ink = smoothstep(-.0022, -.0003, lids(e));
+    // A short dark stroke runs on from each corner.
+    float o = e.x - LIDS.x * .85, i = -e.x - LIDS.x * .8;
+    ink = max(ink, smoothstep(.0016, .0004, abs(e.y - .0006 - o * .1) + max(o, 0.) * .16) * step(0., o) * smoothstep(.0085, .003, o));
+    ink = max(ink, smoothstep(.0018, .0004, abs(e.y + .0004 + i * .25) + max(i, 0.) * .2) * step(0., i) * smoothstep(.007, .002, i));
+  }
+  // Bare skin round the nose.
+  ink = max(ink, smoothstep(1.06, .9, length((h - vec3(0., -.0315, -.1176)) / vec3(.0142, .0118, .0125))));
+  if (h.z < -.036 && h.y < -.034) {
+    float lip = -.0492 + smoothstep(-.0866, -.0517, h.z) * .0085;
+    // The upper lip is black underneath too, which shows as the mouth opens.
+    float off = h.y - lip, below = vFlow.w < -.02 ? 0. : .0045;
+    ink = max(ink, smoothstep(.0026, .001, max(off, -off - below)) * smoothstep(-.047, -.056, h.z));
+  }
+  return max(ink, smoothstep(.0011, .0003, q.x) * step(h.z, -.105) * step(-.051, h.y) * step(h.y, -.036));
+}
+// One hair's colour, from its root to its tip.
 vec3 hairs(vec3 p, float up, float grain) {
   int coat = int(vOwn.x + .5);
-  float pale = vData.z, brow = max(vFlow.w, 0.), ink = max(-vFlow.w, 0.);
-  float back = smoothstep(.3, .44, p.y + grain * .05) * smoothstep(.54, .48, p.y);
-  float crown = smoothstep(.545, .58, p.y) * smoothstep(-.385, -.33, p.z);
-  float edge = clamp(pale + grain * .5, 0., 1.);
-  vec3 main_, over, cream = vec3(.46, .395, .3);
+  float pale = vData.z, points = max(vFlow.w, 0.), bare = max(-vFlow.w, 0.);
+  vec3 h = onHead(p);
+  float patchy = wool(p, 26.) + wool(p + .3, 60.) * .5;
+  float back = smoothstep(.36, .45, p.y + patchy * .05) * smoothstep(-.02, .06, h.z);
+  float crown = smoothstep(.0, .035, h.y) * smoothstep(-.075, -.04, h.z) * smoothstep(.1, .06, h.z);
+  float deep = clamp(max(back * .75, crown * .65) + patchy * .35 + smoothstep(.014, .002, abs(h.x)) * smoothstep(-.03, -.005, h.y) * step(h.z, 0.) * .4, 0., 1.);
+  vec2 spot = (vec2(abs(h.x), h.y) - vec2(.0225, .018)) * mat2(.94, -.34, .34, .94);
+  // Paler hair rings each eye.
+  vec3 eye = vec3(abs(h.x), h.yz) - EYE;
+  float ringed = smoothstep(.021, .009, length(eye));
+  float brow = smoothstep(1.45, coat == 2 ? .7 : .1, length(spot / vec2(.0102, .0072)) + grain * .5) * step(h.z, -.02);
+  // The plume is gold at the root and pale at the tip.
+  if (vData.w > .8) pale *= mix(.55, 1.2, up + grain * .5);
+  float edge = smoothstep(.28, .8, pale + grain * .35 + patchy * .14), buff = smoothstep(.02, .5, pale + grain * .3 + patchy * .2);
+  vec3 main_, cream = vec3(.8, .71, .57);
   if (coat == 2) {
-    // Black and tan: the tan shows only between the black and the cream.
-    main_ = mix(vec3(.02, .017, .016), vec3(.045, .032, .025), up * .5 + grain * .4);
-    vec3 tan_ = vec3(.27, .125, .048);
-    main_ = mix(main_, tan_, max(smoothstep(.12, .4, edge), smoothstep(.2, .6, brow)));
-    over = main_;
-    edge = smoothstep(.5, .95, edge);
+    // Black and tan: tan brows, cheeks and lower legs, with cream beyond them.
+    main_ = mix(vec3(.012, .0105, .011), vec3(.026, .02, .018), up * .6 + grain * .5);
+    vec3 tan_ = mix(vec3(.27, .112, .034), vec3(.4, .19, .068), up);
+    // The white of the chest is a bow tie, wide at the sides and tied in the middle.
+    float front = smoothstep(-.17, -.215, p.z) * smoothstep(.44, .42, p.y) * smoothstep(.2, .24, p.y);
+    float bow = smoothstep(.018, -.018, abs(p.y - .33) - .026 - abs(p.x) * .7 + patchy * .022 + grain * .012);
+    pale *= mix(1., bow, front);
+    float warm = max(points, brow * 1.2);
+    main_ = mix(main_, tan_, smoothstep(.35, .75, max(warm, smoothstep(.1, .5, pale) * .72) + grain * .22));
+    edge = smoothstep(.42, .85, pale + grain * .3);
   } else if (coat == 3) {
-    main_ = vec3(.44, .345, .225); over = vec3(.36, .245, .13); cream = vec3(.54, .48, .39);
-  } else if (coat == 4) {
-    // Sesame: red hair, each tipped with black.
-    float tip = smoothstep(.25, .8, up + grain * 1.1 + back * .45 + crown * .25 - .1);
-    main_ = mix(vec3(.25, .115, .048), vec3(.03, .022, .02), tip * (.45 + .4 * max(back, crown)));
-    over = main_;
+    main_ = mix(vec3(.72, .59, .4), vec3(.6, .4, .21), clamp(deep * .85 + smoothstep(.035, .06, h.y) * .4, 0., 1.)); cream = vec3(.84, .78, .68);
   } else {
-    main_ = vec3(.31, .158, .068); over = vec3(.205, .09, .037);
+    // Gold at the sides, ginger along the back and crown.
+    main_ = mix(vec3(.47, .222, .082), vec3(.335, .127, .041), deep);
+    if (coat == 4) {
+      // Sesame: red hair, each tipped with charcoal.
+      float where_ = clamp(.62 + .32 * max(back, crown) - brow, 0., 1.) * smoothstep(.14, .3, p.y) * smoothstep(.45, .1, pale);
+      main_ = mix(main_ * .8, vec3(.026, .02, .018), clamp(.2 + up * .72 + grain * 1.5, 0., 1.) * where_);
+    }
+    main_ = mix(main_, vec3(.66, .43, .22), max(buff * .8, ringed * .6));
+    edge = max(edge, smoothstep(.25, 1., brow + grain * .3) * .6);
   }
-  vec3 c = mix(main_, over, clamp(max(back, crown * .7) + grain * .6, 0., 1.));
-  if (coat != 2) brow *= .75;
-  c = mix(c, cream, smoothstep(.12, .82, max(edge, coat == 2 ? 0. : brow)));
-  // Greyer underneath, warmer at the tips.
-  c *= mix(vec3(.62, .6, .6), vec3(1.1, 1.06, 1.), up) * (1. + grain * .55);
-  return mix(c, vec3(.02, .015, .014), ink * .92);
+  vec3 c = mix(main_, cream, edge);
+  // Inside the ear, pale down thins over bare skin.
+  c = mix(c, mix(vec3(.6, .5, .4), vec3(.17, .09, .075), smoothstep(.45, 1., bare + grain * .5)), smoothstep(.2, .55, bare + grain * .3));
+  // Duller at the root, warmer at the tip.
+  c *= mix(vec3(.66, .61, .57), vec3(1.06, 1.03, 1.), up) * (1. + grain * .42);
+  return c;
 }
 `;
 
@@ -213,11 +299,13 @@ void main() {
   vec3 p = rested(), n = normal;
   vL = p; vData = data; vFlow = flow; vOwn = aOwn;
   #ifdef SHELL
-  if (data.x > .1) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  float h = aOwn.z, l = data.w * aOwn.w * .027;
+  // Eyes, nose and claws have no fur. The jaw is part fur and part mouth, so
+  // its bare half stays in place and is left out pixel by pixel.
+  if (data.x > .1 && abs(data.x - .6) > .05) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float h = aOwn.z, l = data.w * aOwn.w * .031;
   // Longer hair droops and lies further over.
-  p += (n * h * .82 + flow.xyz * h * h * .75) * l + vec3(0., -.18, 0.) * h * h * l;
-  n = normalize(n + flow.xyz * h * .35);
+  p += (n * h * (1. - .18 * h) + flow.xyz * h * h * .62) * l + vec3(0., -.12, 0.) * h * h * l;
+  n = normalize(n + flow.xyz * h * .25);
   #endif
   mat3x4 m = bones();
   vec3 w = vec4(p, 1.) * m;
@@ -227,6 +315,26 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
 }`;
 
+// Light in fur goes in at one hair and out at many others.
+const downy = /* glsl */ `
+// A dog is small beside the shadow map's texels, so its shadows are blurred
+// evenly instead of with noise, which would show as a weave in the coat.
+float softShadow(vec3 n) {
+  vec3 c = (mNear * vec4(vP + n * .07, 1.)).xyz, e = abs(c - .5);
+  if (max(e.x, max(e.y, e.z)) > .45) return sunShadow(vP, n, 0.);
+  return (shadowTap(tNear, c, uShadowBlur, .4) + shadowTap(tNear, c, uShadowBlur * .6, 1.2)) * .5;
+}
+vec3 downy(vec3 col, vec3 n, vec3 v, float ao, float plush) {
+  float sun = softShadow(normalize(vN));
+  vec3 lit = shade(vP, n, v, Skin(col, .82, 0., ao, .22 * plush, 0., .5), sun, 1.);
+  // Hair shines across its length, not at a point.
+  vec3 t = normalize(vCombed + n * .4);
+  float th = dot(t, normalize(uLightDir + v)), rim = pow(1. - max(dot(normalize(vN), v), 0.), 3.);
+  lit += uLightCol * col * pow(max(1. - th * th, 0.), 18.) * .14 * ao * max(dot(n, uLightDir) + .3, 0.) * sun;
+  return lit + (uHorizon * .3 + uLightCol * .1 * max(dot(-v, uLightDir) + .5, 0.)) * rim * col * ao * plush;
+}
+`;
+
 const hide = (shared: Uniforms, own: Uniforms) =>
   surface(
     shared,
@@ -234,91 +342,93 @@ const hide = (shared: Uniforms, own: Uniforms) =>
     /* glsl */ `${colours}
 void cut() {}
 #ifndef DEPTH
+${downy}
 vec3 paint(inout float a) {
   vec3 n = normalize(vN), v = normalize(uEye - vP);
-  float kind = vData.x, ao = vData.y, d = distance(uEye, vP);
+  float kind = vData.x, ao = vData.y;
   if (kind < .1) {
     vec3 lie = normalize(vFlow.xyz + 1e-4);
-    float near = smoothstep(16., 3., d);
-    float broad = combed(vL, lie, 95.), fine = near > .01 ? combed(vL + 3.1, lie, 330.) * near : 0.;
-    float shade_ = broad * .75 + fine * .7;
+    float broad = strands(vL, lie, 430.), fine = strands(vL + .7, lie, 1150.), grain_ = broad * .58 + fine * .62;
     // Slopes between locks of hair, read from how the grain changes on screen.
-    n = raised(vP, n, shade_ * (.0035 + .009 * vData.w), .8);
-    vec3 col = hairs(vL, mix(.75, .28, vOwn.w * vData.w) + broad * .4, shade_);
-    float bare = max(-vFlow.w, 0.);
-    ao = ao * ao * (.75 + .25 * ao);
-    Skin s = Skin(col, mix(.78, .5, bare), 0., ao, .18 * vData.w, 0., .3);
-    vec3 lit = shade(vP, n, v, s, sunShadow(vP, n, 0.), 1.);
-    // Light caught in the fuzz along the outline.
-    float rim = pow(1. - max(dot(n, v), 0.), 3.5) * (1. - bare);
-    return lit + (uHorizon * .4 + uLightCol * .16 * max(dot(-v, uLightDir) + .6, 0.)) * rim * col * ao * 1.6;
+    n = raised(vP, n, grain_ * (.0016 + .003 * vData.w), .7);
+    float ink = inked(vL);
+    vec3 col = mix(hairs(vL, mix(.8, .4, vOwn.w * smoothstep(.05, .3, vData.w)), grain_), vec3(.008, .006, .006), ink * .96);
+    return downy(col, n, v, mix(ao, 1., .35) * (1. - ink * .4), 1. - ink);
   }
   vec3 col; float rough = .5;
   if (kind < .3) {
-    // A brown iris that is nearly black, under a wet surface.
-    float at = vData.z;
-    col = mix(vec3(.035, .014, .006), vec3(.004), smoothstep(.86, .91, at));
-    col = mix(vec3(.006, .004, .004), col, smoothstep(.5, .66, at));
-    ao = .8;
-    rough = .13;
-    vec3 lit = shade(vP, n, v, Skin(col, rough, 0., ao, 0., 0., .1), sunShadow(vP, n, 0.), 1.);
-    // The sky, small and bright, in the top of the eye.
-    vec3 r = reflect(-v, n);
-    float sky = smoothstep(.42, .8, r.y);
-    // One bright glint, where the light of the open sky gathers.
-    vec3 across = normalize(cross(vec3(0., 1., 0.), v)), up = normalize(v + vec3(0., .5, 0.) + across * .3 * sign(dot(across, uLightDir)));
-    lit += (uHorizon + uLightCol * .35) * smoothstep(.972, .988, dot(n, up)) * .7;
-    return lit + (uHorizon + uZenith) * sky * .07 + uHorizon * .02 * smoothstep(-.2, .4, r.y);
+    vec3 q = onHead(vec3(abs(vL.x), vL.yz)) - EYE, o = n, along = normalize(vCombed);
+    vec3 up = cross(o, along) * (vL.x < 0. ? -1. : 1.);
+    vec2 e = vec2(dot(q, ALONG), dot(q, UP));
+    float open_ = lids(e), wet = smoothstep(.0007, .0013, open_);
+    // The ball is rounder than the opening it is seen through.
+    vec2 b = e / .0118, c = e - vec2(.0014, .0003);
+    vec3 ball = normalize(o * sqrt(max(.08, 1. - dot(b, b))) + along * b.x + up * b.y);
+    // A warm brown iris fills most of the opening, brightest low down where
+    // light gathers, round a soft black pupil.
+    float at = length(c) / .0088, ring = wool(vec3(atan(c.y, c.x) * .012, at * .0012, .3), 1500.);
+    col = mix(vec3(.34, .135, .043), vec3(.11, .038, .013), smoothstep(.55, .95, at)) * (1. + ring * .7) * mix(1.25, .5, smoothstep(-.004, .005, c.y));
+    col = mix(vec3(.004), col, smoothstep(.3, .5, at));
+    col = mix(col, vec3(.05, .032, .026), smoothstep(.93, 1.08, at));
+    // The upper lid shades the ball below it.
+    float shadow = smoothstep(.0009, .004, open_ + step(e.y, 0.) * .003);
+    col = mix(vec3(.008, .006, .006), col * mix(.35, 1., shadow), wet);
+    vec3 m = normalize(mix(normalize(o + (along * e.x + up * e.y) * 30.), ball, wet));
+    vec3 lit = shade(vP, m, v, Skin(col, mix(.42, .09, wet), 0., 1., 0., 0., .4), softShadow(o), 1.);
+    // The open sky lies across the top of the ball, with one bright glint in it.
+    vec3 to = normalize(o * .72 + v * .42 + up * .38);
+    float sky = smoothstep(.12, .42, b.y + b.x * .12) * smoothstep(.62, .5, length(b)), glint = smoothstep(.984, .992, dot(ball, to));
+    return lit + ((uHorizon * .7 + uZenith * .5) * sky * .16 + (uHorizon + uLightCol * .25) * glint * .8) * wet * mix(.5, 1., shadow);
   }
   if (kind < .5) {
-    float bump = soft3(vL * 1500.) - .5;
-    n = normalize(n + (vec3(soft3(vL * 1300. + 7.), bump + .5, soft3(vL * 1300. + 19.)) - .5) * .5);
-    col = vec3(.014, .012, .012) * (.8 + vData.z * .5); rough = .36;
-  } else if (kind < .7) { col = vData.z > .99 && vData.w < .01 ? vec3(.33, .085, .075) : vec3(.09, .03, .03); rough = .34; }
-  else { col = vec3(.03, .024, .02); rough = .42; }
-  return shade(vP, n, v, Skin(col, rough, 0., ao, 0., 0., .15), sunShadow(vP, n, 0.), 1.);
+    // Pebbled leather, damp on top.
+    vec3 g = vec3(wool(vL + .1, 2100.), wool(vL + .4, 2100.), wool(vL + .7, 2100.));
+    n = normalize(n + g * .55);
+    col = vec3(.011, .0095, .0095) * (.6 + vData.z * .8); rough = .34;
+  } else if (kind < .7) { col = vData.z > .99 && vData.w < .01 ? vec3(.58, .2, .2) : vec3(.05, .018, .018); rough = .36; }
+  else { col = vec3(.045, .036, .03); rough = .42; }
+  return shade(vP, n, v, Skin(col, rough, 0., ao, 0., 0., .2), sunShadow(vP, n, 0.), 1.);
 }
 #endif`,
     { own },
   );
 
-// Close by, every dog wears thin layers of real hair over its skin.
+// Close by, every dog wears thin layers of real hair over its skin. They are
+// drawn from the root outward, each blending over the last.
 const layers = 16;
-const plush = (shared: Uniforms, own: Uniforms) =>
-  surface(
+function plush(shared: Uniforms, own: Uniforms) {
+  const s = surface(
     shared,
     moved,
     /* glsl */ `${colours}
 void cut() {}
 #ifndef DEPTH
+${downy}
 vec3 paint(inout float a) {
   float h = vOwn.z, long_ = vData.w * vOwn.w;
-  if (long_ < .05 || vFlow.w < -.6) discard;
-  vec3 q = vL * mix(520., 300., smoothstep(.15, .6, vData.w)), i = floor(q), f = fract(q) - .5;
-  float r = speck(i);
-  vec3 o = (vec3(r, speck(i + 5.3), speck(i + 9.7)) - .5) * .55;
-  float clump = soft3(vL * 85.) * .6 + soft3(vL * 190.) * .4;
-  float tall = (.45 + .55 * speck(i + 2.1)) * (.55 + .75 * clump);
-  float wide = (1. - h / tall) * .66 + .06, there = wide - length(f - o);
-  float px = max(length(fwidth(q)), .02);
-  a = h > tall ? 0. : clamp(there / px + .5, 0., 1.);
-  if (a < .06) discard;
-  vec3 n = normalize(vN), v = normalize(uEye - vP), t = normalize(vCombed + n * .5);
-  float grain = (r - .5) * .55 + (clump - .5) * .5;
-  vec3 col = hairs(vL, h, grain);
-  // Deep between the hairs it is dark; the tips stand in the open.
-  float ao = vData.y * mix(.36, 1., smoothstep(0., .75, h));
-  vec3 bent = normalize(n + (o + (clump - .5) * .5) * .9);
-  Skin s = Skin(col, .72, 0., ao, .32, 0., .42);
-  vec3 lit = shade(vP, bent, v, s, sunShadow(vP, n, 0.), 1.);
-  // Hair shines across its length, not at a point.
-  float th = dot(t, normalize(uLightDir + v));
-  lit += uLightCol * col * pow(max(1. - th * th, 0.), 22.) * .22 * ao * max(dot(n, uLightDir) + .3, 0.) * sunShadow(vP, n, 0.);
-  return lit;
+  if (long_ < .03 || vData.x > .1) discard;
+  vec3 lie = normalize(vFlow.xyz + 1e-4);
+  float ink = inked(vL);
+  vec3 e = onHead(vec3(abs(vL.x), vL.yz)) - EYE;
+  if (ink > .5 || (dot(e, e) < .0004 && lids(vec2(dot(e, ALONG), dot(e, UP))) > -.0006)) discard;
+  float broad = strands(vL, lie, 430.), fine = strands(vL + .7, lie, 1150.);
+  // A dense undercoat, with guard hairs that end at different heights.
+  float tall = .72 + broad * .34 + fine * .5 - smoothstep(.75, .95, long_) * (.1 - fine * .3);
+  a = smoothstep(-.09, .09, tall - h);
+  if (a < .08) discard;
+  vec3 n = normalize(vN), v = normalize(uEye - vP);
+  float grain_ = broad * .58 + fine * .62;
+  vec3 col = mix(hairs(vL, h, grain_), vec3(.008, .006, .006), ink);
+  // Dark between the hairs, and open at their tips.
+  float ao = mix(vData.y, 1., .35) * mix(.5, 1., smoothstep(.2, .85, h));
+  return downy(col, normalize(n + vec3(broad, fine, -broad) * .35), v, ao, 1.);
 }
 #endif`,
-    { own, defines: { SHELL: "" }, coverage: true },
+    { own, defines: { SHELL: "" } },
   );
+  s.look.transparent = true;
+  return s;
+}
 
 interface ShibaAgent {
   x: number;
@@ -356,6 +466,7 @@ export class Shibas {
   private readonly skeleton = new Skeleton(bones);
   private readonly skin: Surface;
   private readonly hair: Surface;
+  private readonly wool = wool();
   private readonly meshes: Mesh[] = [];
   private readonly levels: Copies[] = [];
   private readonly shells: Copies;
@@ -372,7 +483,7 @@ export class Shibas {
     shared: Uniforms,
     bodies: Bodies,
   ) {
-    const own = { tBones: { value: this.poses.picture } };
+    const own = { tBones: { value: this.poses.picture }, tWool: { value: this.wool } };
     this.skin = hide(shared, own);
     this.hair = plush(shared, own);
     const add = (copies: Copies, look: ShaderMaterial, caster?: ShaderMaterial) => {
@@ -737,5 +848,6 @@ export class Shibas {
       s.caster.dispose();
     }
     this.poses.dispose();
+    this.wool.dispose();
   }
 }

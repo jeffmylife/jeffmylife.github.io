@@ -138,6 +138,7 @@ export class View {
   readonly shared: Uniforms;
   readonly gaze = new Gaze();
   private readonly lens = new Camera();
+  private readonly skyClear = new Color();
   private readonly canvasScene = new Scene();
   private readonly sheet: Mesh;
   private near;
@@ -311,17 +312,17 @@ void main() {
         heavens +
         /* glsl */ `
 void main() {
-  float z = texture2D(tDepth, vUv).r;
+  vec2 px = 1. / vec2(textureSize(tDepth, 0)), mid = (floor(vUv / px + .25) + .5) * px;
+  float z = texture2D(tDepth, mid).r;
   if (z > .99999) { gl_FragColor = vec4(1.); return; }
-  vec2 px = 1. / vec2(textureSize(tDepth, 0));
-  vec3 p = point(vUv, z);
-  vec3 a = point(vUv + vec2(px.x, 0.), texture2D(tDepth, vUv + vec2(px.x, 0.)).r) - p, a2 = p - point(vUv - vec2(px.x, 0.), texture2D(tDepth, vUv - vec2(px.x, 0.)).r);
-  vec3 b = point(vUv + vec2(0., px.y), texture2D(tDepth, vUv + vec2(0., px.y)).r) - p, b2 = p - point(vUv - vec2(0., px.y), texture2D(tDepth, vUv - vec2(0., px.y)).r);
+  vec3 p = point(mid, z);
+  vec3 a = point(mid + vec2(px.x, 0.), texture2D(tDepth, mid + vec2(px.x, 0.)).r) - p, a2 = p - point(mid - vec2(px.x, 0.), texture2D(tDepth, mid - vec2(px.x, 0.)).r);
+  vec3 b = point(mid + vec2(0., px.y), texture2D(tDepth, mid + vec2(0., px.y)).r) - p, b2 = p - point(mid - vec2(0., px.y), texture2D(tDepth, mid - vec2(0., px.y)).r);
   vec3 n = normalize(cross(dot(a, a) < dot(a2, a2) ? a : a2, dot(b, b) < dot(b2, b2) ? b : b2));
   float dist = distance(p, uEye), r = clamp(.62 / dist, .006, .16), turn = weave(gl_FragCoord.xy) * 6.283, sum = 0.;
   for (float i = 0.; i < 8.; i++) {
     float t = (i + .6) / 8., g = turn + i * 2.4;
-    vec2 at = vUv + vec2(cos(g), sin(g) * 1.6) * r * t;
+    vec2 at = mid + vec2(cos(g), sin(g) * 1.6) * r * t;
     vec3 q = point(at, texture2D(tDepth, at).r) - p;
     float l = length(q);
     sum += max(dot(n, q / (l + 1e-4)) - .1, 0.) * smoothstep(1.7, .3, l);
@@ -708,7 +709,9 @@ void main() {
       this.cast(this.torchCam, this.torch);
     }
     r.setRenderTarget(this.world);
+    r.setClearColor(this.skyClear.copy(hours.horizon).lerp(hours.zenith, 0.35), 1);
     r.clear();
+    r.setClearColor(0x000000, 1);
     r.render(this.scene, camera);
 
     for (const p of [this.shaftPass, this.hushPass, this.airPass]) {

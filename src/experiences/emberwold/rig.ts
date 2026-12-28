@@ -62,14 +62,14 @@ export const shiba = rig([
   ["loin", "hips", 0, 0.345, 0.04],
   ["chest", "loin", 0, 0.345, -0.06],
   ["neck", "chest", 0, 0.39, -0.165],
-  ["head", "neck", 0.0, 0.4881, -0.2485],
-  ["jaw", "head", 0.0, 0.48, -0.3046],
-  ["earL", "head", -0.055, 0.5829, -0.2789],
-  ["earR", "head", 0.055, 0.5829, -0.2789],
-  ["tail0", "hips", 0, 0.415, 0.215],
-  ["tail1", "tail0", 0.001, 0.478, 0.246],
-  ["tail2", "tail1", 0.006, 0.528, 0.214],
-  ["tail3", "tail2", 0.021, 0.522, 0.155],
+  ["head", "neck", 0, 0.498, -0.252],
+  ["jaw", "head", 0, 0.473, -0.318],
+  ["earL", "head", -0.05, 0.566, -0.281],
+  ["earR", "head", 0.05, 0.566, -0.281],
+  ["tail0", "hips", 0, 0.405, 0.2],
+  ["tail1", "tail0", 0, 0.47, 0.22],
+  ["tail2", "tail1", 0.004, 0.52, 0.186],
+  ["tail3", "tail2", 0.016, 0.511, 0.117],
   ...sides([
     ["upper", "chest", 0.056, 0.305, -0.165],
     ["fore", "upper*", 0.064, 0.2, -0.118],
@@ -80,3 +80,17 @@ export const shiba = rig([
     ["foot", "hock*", 0.066, 0.034, 0.19],
   ]),
 ]);
+
+// The sculptor and the shader must agree on where a shiba's face is. It is
+// measured from the point between the eyes, then made a little larger.
+export const shibaHead: V = [0, 0.52, -0.285];
+export const shibaHeadSize = 1.075;
+// Its right eye: `out` is the way it faces, `along` runs up to its outer corner.
+export const shibaEye = {
+  at: [0.0302, -0.0005, -0.0512] as V,
+  out: [0.602, 0.1, -0.792] as V,
+  along: [0.728, 0.34, 0.596] as V,
+  up: [-0.329, 0.935, -0.132] as V,
+  // Half its length, then how far the lids open above and below.
+  size: [0.0112, 0.0076, 0.0067] as V,
+};
