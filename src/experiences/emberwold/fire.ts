@@ -37,7 +37,7 @@ vec3 burning(vec2 p, float seed, float magic, float level, out float body) {
   return mix(warm, live, magic) * body * mix(1.4, 7., heat);
 }
 `;
-const seen = /* glsl */ `
+export const seen = /* glsl */ `
 uniform sampler2D tDepth; uniform vec2 uPixels;
 // How much of a soft sprite is in front of the world at this pixel.
 float visible(float depth, float soft) {

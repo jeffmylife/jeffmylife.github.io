@@ -6,6 +6,8 @@ export interface Commands {
   look(dx: number, dy: number): void;
   // A place on the screen from -1 to 1, or the middle when left out.
   flame(x?: number, y?: number): void;
+  // Lean on whatever is close at hand, or else send the flame.
+  use(): void;
   recall(): void;
   sword(): void;
   hail(): void;
@@ -48,12 +50,13 @@ export class Controls {
   private readonly held = new Set<string>();
   private readonly fingers = new Map<number, Finger>();
   private readonly buttons = new Set<string>();
-  private readonly wish: Wish & { hours: boolean } = {
+  private readonly wish: Wish & { hours: boolean; push: boolean } = {
     forward: 0,
     side: 0,
     run: false,
     jump: false,
     hours: false,
+    push: false,
   };
   private pad: boolean[] = [];
   private padRun = false;
@@ -84,11 +87,12 @@ export class Controls {
           return;
         }
         if (e.repeat) return;
+        if (e.code === "KeyE") this.held.add(e.code);
         const act: Record<string, () => void> = {
           Escape: () => this.pause(),
           KeyM: () => this.free(() => on.map()),
           Tab: () => this.free(() => on.map()),
-          KeyE: () => on.flame(),
+          KeyE: () => on.use(),
           KeyQ: () => on.recall(),
           KeyF: () => on.sword(),
           KeyH: () => on.hail(),
@@ -253,6 +257,7 @@ export class Controls {
       w.run = false;
       w.jump = false;
       w.hours = false;
+      w.push = false;
       return w;
     }
     const key = (...codes: string[]) => (codes.some((c) => this.held.has(c)) ? 1 : 0);
@@ -261,6 +266,7 @@ export class Controls {
     w.run = !!key("ShiftLeft", "ShiftRight");
     w.jump = !!key("Space") || this.buttons.has("jump");
     w.hours = !!key("KeyT") || this.buttons.has("hours");
+    w.push = !!key("KeyE");
     const turn = key("ArrowRight") - key("ArrowLeft");
     if (turn) this.on.look(turn * dt * 2.1, 0);
     const f = this.stick;
@@ -311,7 +317,8 @@ export class Controls {
       map = hit(8) || hit(3),
       stop = hit(9);
     this.pad = now;
-    if (casts) on.flame();
+    w.push ||= now[7] || now[5];
+    if (casts) on.use();
     if (strikes) on.sword();
     if (back) on.recall();
     if (call) on.hail();

@@ -32,6 +32,19 @@ export interface Site {
   pad: number;
   rim: number;
 }
+// Ground made level for the building everybody starts in. It is laid over the
+// finished land, so `raw` and everything that follows from it stays as it was.
+export interface Clearing {
+  x: number;
+  z: number;
+  y: number;
+  yaw: number;
+  // Half the width and half the depth of the level part.
+  hx: number;
+  hz: number;
+  // Metres for the land to find its own height again.
+  rim: number;
+}
 type Trail = { points: Float64Array; box: number[] };
 
 export const kinds: Record<Kind, { label: string; pad: number; rim: number; names: [string[], string[]] }> = {
@@ -89,6 +102,10 @@ export const hill = { radius: 78, height: 31 };
 // any point can be asked about at any time, and always gives the same answer.
 export class Land {
   readonly seed: number;
+  // Set once by the game. Ask for `beginning` before it is.
+  clearing: Clearing | null = null;
+  // Two points with nothing but grass between them, so one is seen from the other.
+  view: [{ x: number; z: number }, { x: number; z: number }] | null = null;
   private readonly sites = new Map<string, Site>();
   private readonly trails = new Map<string, Trail[]>();
 
@@ -198,8 +215,40 @@ export class Land {
     return found;
   }
 
+  // Metres outside the level ground, and how far in front and to the side.
+  private beyond(c: Clearing, x: number, z: number) {
+    const dx = x - c.x,
+      dz = z - c.z,
+      cos = Math.cos(c.yaw),
+      sin = Math.sin(c.yaw),
+      side = Math.abs(dx * cos - dz * sin),
+      ahead = -dx * sin - dz * cos;
+    return {
+      side,
+      ahead,
+      off: Math.hypot(Math.max(0, side - c.hx), Math.max(0, Math.abs(ahead) - c.hz)),
+    };
+  }
+  // Whether nothing taller than grass may grow here.
+  cleared(x: number, z: number) {
+    const { clearing: c, view } = this;
+    if (c && Math.hypot(x - c.x, z - c.z) < 60 && this.beyond(c, x, z).off < 12) return true;
+    if (!view) return false;
+    const [a, b] = view,
+      dx = b.x - a.x,
+      dz = b.z - a.z,
+      t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz));
+    return Math.hypot(x - a.x - dx * t, z - a.z - dz * t) < 7;
+  }
+
   // `h` is the bare land here, for anyone who has it already.
   height(x: number, z: number, h = this.raw(x, z)) {
+    const c = this.clearing,
+      y = this.settled(x, z, h);
+    if (!c || Math.hypot(x - c.x, z - c.z) > c.hx + c.hz + c.rim) return y;
+    return mix(c.y, y, smooth(0, c.rim, this.beyond(c, x, z).off));
+  }
+  private settled(x: number, z: number, h: number) {
     const site = this.siteAt(x, z);
     const dx = x - site.x,
       dz = z - site.z,
@@ -233,7 +282,14 @@ export class Land {
       d = Math.hypot(x - site.x, z - site.z);
     if (site.kind === "ring") w = Math.max(w, smooth(150, 60, d) * 0.9);
     if (site.kind === "cave") w *= smooth(30, 96, d) * 0.7 + 0.3;
-    return w * smooth(site.pad * 0.72, site.pad + 14, d);
+    w *= smooth(site.pad * 0.72, site.pad + 14, d);
+    const c = this.clearing;
+    if (!c || Math.hypot(x - c.x, z - c.z) > 200) return w;
+    // Keep the wood off the walls, and open a long view from the front.
+    const { off, side, ahead } = this.beyond(c, x, z);
+    w *= smooth(10, 30, off);
+    if (ahead > 0) w *= Math.max(smooth(0.7, 1.1, side / (15 + ahead * 0.34)), smooth(110, 180, ahead));
+    return w;
   }
 
   private trailsOf(i: number, j: number) {

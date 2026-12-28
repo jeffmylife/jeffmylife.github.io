@@ -338,6 +338,31 @@ class Instrument {
       for (const n of [1, 1.51, 2.74, 4.1]) this.tone(880 * n, 0, 0.7 / n, 0.014 / n, { attack: 0.002 });
     this.tone(stone ? 130 : 96, 0, 0.14, 0.09, { glide: 0.6, attack: 0.004, send: 0 });
   }
+  // Through a door and out under another sky.
+  cross() {
+    const t = this.c.currentTime + 0.02;
+    this.tone(147, t, 1.6, 0.05, { glide: 2, attack: 0.3, wave: true });
+    [62, 69, 74, 78, 81, 86, 90, 93].forEach((n, i) => this.glass(n, t + i * 0.09, 0.012, i * 0.22 - 0.8));
+  }
+  // A heavy door meets its frame, and a key turns in it.
+  shut() {
+    const t = this.c.currentTime + 0.01;
+    this.tone(62, t, 0.7, 0.2, { glide: 0.55, attack: 0.004 });
+    this.tone(124, t, 0.3, 0.07, { glide: 0.6, attack: 0.003 });
+    this.piano(38, t + 0.16, 0.12);
+    [50, 57, 62, 66].forEach((n, i) => this.voices(n, t + 0.3 + i * 0.1, 7, 0.009, 1.4));
+    [74, 78, 81, 86, 90, 93].forEach((n, i) => this.glass(n, t + 0.34 + i * 0.13, 0.014, 0.8 - i * 0.3));
+  }
+  // Something light on its feet comes closer.
+  lunge() {
+    this.tone(150, 0, 0.5, 0.035, { glide: 0.5, attack: 0.12, wave: true });
+  }
+  // What is left of a shadow once it lets go.
+  release() {
+    const t = this.c.currentTime + 0.01;
+    this.tone(98, t, 0.9, 0.06, { glide: 1.5, attack: 0.02, wave: true });
+    [69, 74, 78, 86].forEach((n, i) => this.glass(n, t + 0.05 + i * 0.07, 0.012, i * 0.3 - 0.45));
+  }
   stag() {
     const t = this.c.currentTime + 0.05;
     this.glass(86, t, 0.012, 0.3);

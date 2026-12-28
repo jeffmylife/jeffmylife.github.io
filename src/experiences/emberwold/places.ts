@@ -26,6 +26,8 @@ export interface Fire {
   // The light and the flame of somebody else's torch have their own colour.
   tint?: Color;
   dye?: number;
+  // How far its light carries, when that is not a matter of its size.
+  reach?: number;
   // Which flame it is, 0 to 1, for a fire that moves. Others go by their place.
   seed?: number;
 }

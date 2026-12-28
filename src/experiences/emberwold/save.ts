@@ -15,6 +15,8 @@ export interface Saved {
   // Where the player has walked, as pairs, for the map.
   trail: number[];
   played: number;
+  // Doors that have been shut for good. Older walks have none.
+  sealed?: string[];
 }
 export interface SavedSummary {
   name: string;
@@ -181,6 +183,7 @@ export function mergeWorldSave(local: Saved | null, remote: Saved): Saved {
     yaw: newer.yaw,
     time: newer.time,
     woken,
+    sealed: [...new Set([...(local.sealed ?? []), ...(remote.sealed ?? [])])],
     blooms: blooms.slice(-160),
     roots: roots.slice(-60),
     trail: (remote.trail.length > local.trail.length ? remote.trail : local.trail).slice(-3000),

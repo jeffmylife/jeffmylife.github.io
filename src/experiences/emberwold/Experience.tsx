@@ -120,6 +120,8 @@ function lessonText(lesson: Lesson, hand: Hand): string {
     return lesson.mouse
       .replace("click", "pull the trigger")
       .replace("Hold T", "Hold the left trigger")
+      .replace("Hold E", "Hold the right trigger")
+      .replace("the sword, F", "the sword, X")
       .replace("Press H", "Press up on the pad");
   return lesson.mouse;
 }

@@ -17,6 +17,7 @@ import type { V } from "./masonry";
 import { clamp, ease, mix, smooth } from "./noise";
 import { Places, type Fire, type Looks, type Place } from "./places";
 import { Player, type Step } from "./player";
+import { Rifts } from "./rifts";
 import { Roots, type Span } from "./roots";
 import {
   forget,
@@ -33,16 +34,17 @@ import {
   type Saved,
   type SyncResult,
 } from "./save";
+import { Sanctuary } from "./sanctuary";
 import { Shibas } from "./shiba";
 import { Sound } from "./sound";
 import { Spells, type SpellId } from "./spells";
-import { caveSurface, groundSurface, leafSurface, stoneSurface, type Surface } from "./surfaces";
+import { caveSurface, groundSurface, leafSurface, stoneSurface, type Surface, type Uniforms } from "./surfaces";
 import { Terrain } from "./terrain";
 import { View } from "./view";
 import { middle, sameBloom, type Traces } from "./traces";
 import { torchOf, Travellers } from "./travellers";
 import { bits, clean, cloaks, flames, helms, packEmberCellV2, shibaCoats, type CharacterLook, type Traveller } from "./wire";
-import { lessons, meeting, reading, remembered, type Lesson } from "./words";
+import { crossing, doors, lessons, meeting, reading, remembered, shutting, type Lesson } from "./words";
 
 export type { Graphics } from "../vespers/display";
 export interface Callbacks {
@@ -90,6 +92,8 @@ class World {
   readonly creatures: Creatures;
   readonly shibas: Shibas;
   readonly magic: Magic;
+  readonly sanctuary: Sanctuary;
+  readonly rifts: Rifts;
   readonly roots: Roots[] = [];
   readonly woken: Set<string>;
   readonly trail: number[];
@@ -110,6 +114,7 @@ class World {
     art: Artwork,
     light: boolean,
     private readonly clock: () => number,
+    air: Uniforms,
   ) {
     const { scene, shared } = view,
       saved = restore(name);
@@ -125,9 +130,13 @@ class World {
       ivy: leafSurface(shared, [0, 0, 300, 320]),
       cave: caveSurface(shared),
     };
+    // It levels the ground it stands on, so nothing may be planted before it.
+    this.sanctuary = new Sanctuary(this.land, scene, view.over, shared, air, jobs, (boxes) =>
+      this.ground.bridges.push(...boxes),
+    );
     this.terrain = new Terrain(this.land, scene, jobs, this.soil, light ? 1.6 : 2.1);
     this.flora = new Flora(this.land, scene, jobs, shared, view.renderer, light, (x, z, y) =>
-      this.places.bars(x, z, y),
+      this.sanctuary.bars(x, z) || this.rifts.bars(x, z) || this.places.bars(x, z, y),
     );
     this.places = new Places(
       this.land,
@@ -140,6 +149,18 @@ class World {
       light ? 480 : 700,
     );
     this.ground = new Ground(this.land, this.places, this.flora);
+    this.rifts = new Rifts(
+      this.land,
+      this.ground,
+      this.flora,
+      this.sanctuary,
+      scene,
+      view.over,
+      shared,
+      air,
+      jobs,
+      new Set(saved?.sealed),
+    );
     this.player = new Player(this.ground);
     this.creatures = new Creatures(this.land, this.ground, scene, shared, art.deer);
     this.shibas = new Shibas(this.land, this.ground, scene, shared, art.shiba);
@@ -154,13 +175,15 @@ class World {
       () => this.woken.size,
       () => this.friends,
     );
-    const b = this.land.beginning();
+    const b = this.sanctuary.spawnPoint();
     this.player.x = saved?.x ?? b.x;
     this.player.z = saved?.z ?? b.z;
-    this.player.y = saved?.y ?? Math.max(-1.2, this.land.height(b.x, b.z));
+    this.player.y = saved?.y ?? b.y;
+    // A walk kept from before the hall was here may have ended under its floor.
+    if (this.sanctuary.contains(this.player.x, this.player.z)) this.player.y = Math.max(this.player.y, b.y);
     this.player.eye = this.player.y + 1.7;
     this.player.yaw = saved?.yaw ?? b.yaw;
-    this.player.pitch = saved ? 0 : -0.03;
+    this.player.pitch = saved ? 0 : 0.1;
     for (const [x, y, z, r] of saved?.blooms ?? []) this.flora.blooms.push({ x, y, z, r, born: 0 });
     for (const span of saved?.roots ?? []) this.bridge(span, true);
     this.centre(true);
@@ -236,11 +259,14 @@ class World {
     this.terrain.shift(this.ox, this.oz);
     this.flora.shift(this.ox, this.oz);
     this.places.shift(this.ox, this.oz);
+    this.sanctuary.shift(this.ox, this.oz);
+    this.rifts.shift(this.ox, this.oz);
     for (const r of this.roots) r.shift(this.ox, this.oz);
     this.view.stale();
   }
   settle(dt: number, time: number) {
-    const { x, z } = this.player;
+    const { x, y, z } = this.player;
+    this.rifts.settle(x, z, y);
     this.terrain.update(x, z);
     this.flora.update(x, z);
     this.places.update(x, z, dt, time);
@@ -262,6 +288,7 @@ class World {
       roots: this.roots.filter((r) => !r.shared).map((r) => r.span),
       trail: this.trail.slice(-3000),
       played: Math.round(this.played),
+      sealed: [...this.rifts.sealed],
     };
     keep(this.name, s);
   }
@@ -270,6 +297,8 @@ class World {
     this.creatures.dispose();
     this.shibas.dispose();
     this.roots.forEach((r) => r.dispose());
+    this.rifts.dispose();
+    this.sanctuary.dispose();
     this.places.dispose();
     this.flora.dispose();
     this.terrain.dispose();
@@ -377,6 +406,7 @@ export class Game {
         this.turnY += y;
       },
       flame: (x, y) => this.flame(x, y),
+      use: () => this.use(),
       recall: () => this.world.magic.recall(),
       sword: () => this.sword(),
       hail: () => this.hail(),
@@ -420,15 +450,18 @@ export class Game {
   private raise(name: string) {
     this.part();
     this.world?.dispose();
-    const w = (this.world = new World(name, this.view, this.jobs, this.art, this.light, () => this.age));
-    const { magic: m, player, creatures } = w;
+    const w = (this.world = new World(name, this.view, this.jobs, this.art, this.light, () => this.age, this.fires.uniforms));
+    const { magic: m, player, creatures, rifts } = w;
     m.onThrow = (flight) => {
       this.arms.throwing();
       this.sound.now?.throw();
       this.company?.flameFlight(flight);
     };
     m.onHome = () => this.sound.now?.home();
-    m.onLand = (x, z) => creatures.startle(x, z);
+    m.onLand = (x, z) => {
+      creatures.startle(x, z);
+      rifts.applyLightPulse(m.x, m.y, m.z, 5.5, 0.55, this.fires);
+    };
     m.onRide = () => this.sound.now?.ride();
     m.onGrow = (kind, at) => {
       this.sound.now?.grow(kind === "roots");
@@ -445,6 +478,30 @@ export class Game {
       else if (kind === "step") s.step(this.footing(), weight);
       else s.step(this.footing(), 0.6);
     };
+    rifts.onPortal = (from, to) => this.cross(from, to);
+    rifts.onSeal = () => {
+      this.sound.now?.shut();
+      player.bob -= 0.12;
+      w.shibas.excite(player.x, player.z);
+      this.on.arrive(...shutting);
+      this.keep();
+    };
+    rifts.onBanish = () => this.sound.now?.release();
+    rifts.onLunge = () => this.sound.now?.lunge();
+    rifts.onStrike = (dx, dz) => {
+      // A shove and a guttering torch, and nothing worse than that.
+      if (m.ride) return;
+      player.vx = dx * 7.5;
+      player.vz = dz * 7.5;
+      player.vy = 2.2;
+      player.onGround = false;
+      player.bob -= 0.2;
+      player.climbing = null;
+      if (m.stage === "held") m.torch = 0.12;
+      this.sound.now?.land(0.7, false);
+    };
+    rifts.onMeet = (kind) => this.on.say("", doors[kind]);
+    rifts.onEvent = (e) => this.company?.riftEvent(e.kind, e.id, e.amount);
     creatures.onCall = (kind) => kind === "stag" && this.sound.now?.stag();
     this.place = "";
     this.bright = 0;
@@ -468,6 +525,7 @@ export class Game {
       wake: (key, flame) => this.witness(key, flame),
       field: (f) => this.view.setEmberField(f.originX, f.originZ, w.ox, w.oz, f.cells, flamePalette),
       whisper: (text) => this.on.whisper(text),
+      rift: (ev) => w.rifts.applyRemoteEvent(ev, this.fires),
     });
     if (typeof window !== "undefined" && new URLSearchParams(location.search).get("bench") === "1") {
       // Synthetic crowd harness for local/headless GPU LOD benchmarking (never active for normal visitors).
@@ -648,7 +706,8 @@ export class Game {
       z: p.z,
       vx: p.vx,
       vz: p.vz,
-      onGround: p.onGround && !p.swimming && !p.climbing && !magic.ride,
+      // Others put whoever is on the ground on the bare land, so a floor is said aloud.
+      onGround: Math.abs(p.y - this.world.land.height(p.x, p.z)) < 0.25 && p.onGround && !p.swimming && !p.climbing && !magic.ride,
       yaw: p.yaw,
       fx,
       fy,
@@ -825,6 +884,7 @@ export class Game {
       if (this.spells.castNova([player.x, player.y, player.z], power, this.fires)) {
         this.arms.throwing();
         this.sound.now?.hail(this.company?.flame ?? 0, 1);
+        this.world.rifts.applyLightPulse(player.x, player.y + 1, player.z, 18 + power * 2.5, 1.4, this.fires);
       }
       return;
     }
@@ -837,10 +897,34 @@ export class Game {
       }
       return;
     }
-    // 0: Ember Flight — send flame anywhere (including straight up!) and ride vertically.
-    if (magic.stage === "held")
-      magic.cast(this.head, this.eye, this.aimAt(x, y), x === undefined ? 0.13 : 0.2);
-    else magic.follow();
+    // 0: Ember Flight — send flame anywhere (including skyward or at stalkers) and ride vertically.
+    if (magic.stage === "held") {
+      const dir = this.aimAt(x, y),
+        wide = x === undefined ? 0.13 : 0.2;
+      magic.cast(this.head, this.eye, dir, wide, this.world.rifts.mark(this.eye, dir, wide, magic.reach));
+    } else magic.follow();
+  }
+  // Go through the door in front of you, or push on it. Failing that, cast the selected spell.
+  use() {
+    const { player: p, rifts } = this.world;
+    if (!rifts.tryInteract(p.x, p.y, p.z)) this.flame();
+  }
+  private cross(from: V, to: { x: number; y: number; z: number; yaw: number }) {
+    const w = this.world,
+      p = w.player,
+      up = to.y > from[1];
+    this.fires.burst(from[0], from[1] + 1.2, from[2], 60, 2.4, warm, 7);
+    w.magic.reset();
+    p.put(to.x, to.z, to.y);
+    p.yaw = to.yaw;
+    p.pitch = 0;
+    w.centre();
+    w.settle(0, this.age);
+    this.veil = 1;
+    this.fires.burst(to.x, to.y + 1.3, to.z, 130, 3, warm, 7);
+    this.sound.now?.cross();
+    const [title, line] = crossing[up ? "out" : "back"];
+    this.on.arrive(title, line);
   }
   sword() {
     if (this.arms.striking) return;
@@ -852,6 +936,12 @@ export class Game {
     this.controls.press(button, down);
   }
   private struck() {
+    const cut = this.world.rifts.cleaveArc(this.eye, this.dir, 2.9, 0.85, 36, this.fires);
+    if (cut.hits) {
+      this.sound.now?.strike(true);
+      this.world.player.bob -= 0.05;
+      return;
+    }
     const h = this.world.ground.ray(...this.eye, ...this.dir, 2.3);
     if (h.missed || h.water) return;
     const box = Math.abs(h.y - this.world.land.height(h.x, h.z)) > 0.3;
@@ -921,7 +1011,7 @@ export class Game {
   }
   // Arrive beside somebody, wherever in the land they are.
   async land(x: number, z: number) {
-    const { player, magic, ground, land } = this.world;
+    const { player, magic, ground, land, sanctuary } = this.world;
     this.veil = 1;
     magic.reset();
     const a = Math.random() * Math.PI * 2,
@@ -933,7 +1023,7 @@ export class Game {
     player.pitch = 0;
     this.world.centre();
     await this.prepare();
-    player.put(px, pz, ground.floor(px, pz, y + 1));
+    player.put(px, pz, ground.floor(px, pz, y + (sanctuary.contains(px, pz) ? 3 : 1)));
     this.veil = 1;
   }
   // Step out of the map beside a place that is awake.
@@ -1055,6 +1145,18 @@ export class Game {
     if (this.swinging > 0 && (this.swinging -= dt) <= 0) this.struck();
 
     this.keepCompany();
+    w.rifts.update(dt, this.age, {
+      player: p,
+      eye: this.eye,
+      dir: this.dir,
+      night: this.view.hours.night,
+      magic,
+      torch: this.head,
+      company: [...(this.company?.others.values() ?? [])],
+      pushing: wish.push,
+      beamActive: this.spells.beamActive,
+      fires: this.fires,
+    });
     // Close beside a sleeping heart, the flame goes by itself.
     let near = false;
     for (const q of w.places.list.values()) {
@@ -1153,7 +1255,7 @@ export class Game {
     // What surrounds the player decides how the air and the eye behave.
     const cave = w.ground.hollow(p.x, p.eye - 0.2, p.z),
       deep = cave ? smooth(74, 46, Math.hypot(p.x - cave.site.x, p.z - cave.site.z)) : 0,
-      wood = w.land.wood(p.x, p.z),
+      wood = p.y > w.land.height(p.x, p.z) + 40 ? 0 : w.land.wood(p.x, p.z),
       site = w.land.siteAt(p.x, p.z);
     const soon = dt || 99;
     this.inside = ease(this.inside, deep, 2.6, soon);
@@ -1185,6 +1287,7 @@ export class Game {
     S.uTorch.value.set(this.head[0] - ox, this.head[1], this.head[2] - oz, 7.5 * held * this.flicker * wet);
     S.uFlame.value.set(magic.x - ox, magic.y, magic.z - oz, magic.strength);
 
+    w.sanctuary.update(dt, age, hours.night, this.fires, p);
     const fires: (Fire & { d: number })[] = [],
       glints: Parameters<FireShow["update"]>[5] = [];
     // A negative level casts light without drawing a flame. Let the
@@ -1201,6 +1304,11 @@ export class Game {
           level: -0.19 * hours.night * guide.fade * smooth(38, 25, d),
         });
     }
+    const reach = (f: Fire) => Math.hypot(f.x - p.x, f.y - p.y, f.z - p.z);
+    if (w.sanctuary.ready)
+      for (const f of w.sanctuary.fires) if (reach(f) < 260) fires.push({ ...f, d: reach(f) });
+    for (const f of w.rifts.fires) fires.push({ ...f, d: reach(f) });
+    glints.push(...w.rifts.glints);
     for (const q of w.places.list.values()) {
       if (!q.ready) continue;
       const far = Math.hypot(q.site.x - p.x, q.site.z - p.z);
@@ -1280,6 +1388,23 @@ export class Game {
       this.fires,
       fires,
       () => this.sound.now?.strike(true),
+      (origin, dir, length, stepDt) => {
+        for (const dist of [4, 10, 16, Math.min(22, length)]) {
+          w.rifts.applyLightPulse(
+            origin[0] + dir[0] * dist,
+            origin[1] + dir[1] * dist,
+            origin[2] + dir[2] * dist,
+            4.5,
+            stepDt * 1.15,
+            this.fires,
+          );
+        }
+      },
+      (at, radius) => {
+        w.rifts.applyLightPulse(at[0], at[1], at[2], radius + 1.5, 0.5, this.fires);
+        const cut = w.rifts.cleaveArc(at, this.dir, radius, 1.35, 48, this.fires);
+        if (cut.hits) this.sound.now?.strike(true);
+      },
     );
     fires.sort((a, b) => a.d - b.d);
     for (let i = 0; i < 6; i++) {
@@ -1293,7 +1418,7 @@ export class Game {
       const flick = 0.92 + 0.08 * Math.sin(age * 9 + i * 2.1),
         asleep = f.level < 0,
         power = Math.abs(f.level);
-      at.set(f.x - ox, f.y + f.size * 0.4, f.z - oz, asleep ? 8 : 18 + f.size * 14);
+      at.set(f.x - ox, f.y + f.size * 0.4, f.z - oz, f.reach ?? (asleep ? 8 : 18 + f.size * 14));
       if (f.tint) col.copy(f.tint);
       else col.setRGB(1, 0.5, 0.18);
       col.multiplyScalar(power * f.size * (asleep ? 13 : 21) * flick);

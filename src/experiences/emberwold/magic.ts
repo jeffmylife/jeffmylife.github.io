@@ -85,8 +85,14 @@ export class Magic {
     return { hit, heart };
   }
 
-  cast(head: V, eye: V, dir: V, wide: number) {
+  // `mark` is something in the open air to go to instead of the ground.
+  cast(head: V, eye: V, dir: V, wide: number, mark: V | null = null) {
     if (this.stage !== "held" || this.ride) return;
+    if (mark) {
+      const [x, y, z] = mark;
+      this.send(head, mark, { ...this.ground.ray(...eye, ...dir, 1), x, y, z, nx: 0, ny: 1, nz: 0, missed: true }, null);
+      return;
+    }
     const { hit, heart } = this.aim(eye, dir, wide);
     this.send(
       head,

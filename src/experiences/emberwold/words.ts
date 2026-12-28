@@ -66,6 +66,24 @@ export const meeting: Lesson = {
   mouse: "Press H and your flame calls to theirs. Side by side, flames fly further.",
   touch: "Tap the flame button to call to them. Side by side, flames fly further.",
 };
+// Doors that stand by themselves, the first time one is seen from close by.
+export const doors: Record<"rift" | "portal", Lesson> = {
+  rift: {
+    title: "Something has forced this door",
+    mouse: "Light burns the shadow off them. Then use the sword, F. Hold E to push the door shut.",
+    touch: "Light burns the shadow off them. Then use the sword. Rest your flame by the door to shut it.",
+  },
+  portal: {
+    title: "A door with another sky behind it",
+    mouse: "Walk through.",
+    touch: "Walk through.",
+  },
+};
+export const shutting = ["It is shut.", "Whatever leaned on it has gone back to sleep."] as const;
+export const crossing = {
+  out: ["Above the weather", "The door behind you goes home."],
+  back: ["Back on the ground", ""],
+} as const;
 export const flameName = (flame: number) =>
   `${flames[flame] === "amber" ? "an" : "a"} ${flames[flame]} flame`;
 const small = [

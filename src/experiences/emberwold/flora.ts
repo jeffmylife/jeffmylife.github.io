@@ -253,7 +253,7 @@ export class Flora {
         if (y < 0.7) continue;
         const w = land.wood(x, z, y);
         // A few trees stand alone in the open.
-        if (roll > w * 0.66 + 0.006) continue;
+        if (roll > w * 0.66 + 0.006 || land.cleared(x, z)) continue;
         const slope = Math.hypot(land.height(x + 1.5, z) - y, land.height(x, z + 1.5) - y) / 1.5;
         if (slope > 0.95) continue;
         const pick = chance(p, q, s + 203),
