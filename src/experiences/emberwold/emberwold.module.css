@@ -233,6 +233,37 @@
   background: var(--signal);
   opacity: 0.95;
 }
+/* What is left of whatever you are fighting: its shadow, or how long it stays
+   down, over a hairline of its strength. */
+.foe {
+  position: absolute;
+  top: calc(50% + 34px);
+  left: 50%;
+  display: grid;
+  gap: 3px;
+  width: 84px;
+  margin-left: -42px;
+  opacity: 0.72;
+  pointer-events: none;
+}
+.foe :is(i, b) {
+  display: block;
+  height: 2px;
+  background: rgb(214 62 104);
+  transition: transform 0.16s linear;
+}
+.foe b {
+  height: 1px;
+  background: var(--ink);
+  opacity: 0.55;
+}
+.foe[data-open="true"] {
+  opacity: 1;
+}
+.foe[data-open="true"] i {
+  background: var(--accent-soft);
+  box-shadow: var(--ember-glow);
+}
 .notice {
   position: absolute;
   bottom: 21%;
@@ -402,8 +433,10 @@
   right: max(env(safe-area-inset-right), 18px);
   bottom: max(env(safe-area-inset-bottom), 22px);
   display: flex;
-  flex-direction: column;
+  flex-flow: column wrap-reverse;
+  justify-content: flex-end;
   gap: 12px;
+  max-height: min(74cqh, 352px);
 }
 .game .thumbs button {
   width: 58px;

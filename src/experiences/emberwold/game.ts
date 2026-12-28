@@ -3,6 +3,7 @@ import { FrameQueue, Resolution, type Graphics } from "../vespers/display";
 import { Arms } from "./arms";
 import { loadArtwork, type Artwork } from "./artwork";
 import { Chart } from "./chart";
+import { Fighter, type Blow, type Clash, type Cut, type Move } from "./combat";
 import { alone, Company, myFlame, tintOf, type Other, type Stance } from "./company";
 import { Controls, type Hand } from "./controls";
 import { Creatures } from "./creatures";
@@ -17,7 +18,7 @@ import type { V } from "./masonry";
 import { clamp, ease, mix, smooth } from "./noise";
 import { Places, type Fire, type Looks, type Place } from "./places";
 import { Player, type Step } from "./player";
-import { Rifts } from "./rifts";
+import { Rifts, type Foe } from "./rifts";
 import { Roots, type Span } from "./roots";
 import {
   forget,
@@ -70,6 +71,7 @@ export interface Callbacks {
     flight: number;
     rest: number;
     gazeNear: boolean;
+    foe: Foe | null;
   }): void;
   error(message: unknown): void;
 }
@@ -79,6 +81,8 @@ const start = 16.6;
 const warm = new Color(1, 0.52, 0.18);
 const cool = new Color(0.36, 1, 0.72);
 const moonlight = new Color(0.38, 0.71, 1);
+const pale = new Color(1, 0.93, 0.78);
+const sunlit: Blow = { damage: 30, breaks: 0.34, push: 5, heavy: true, radiant: true };
 const flamePalette = flames.map((_, i) => new Color(tintOf(i)));
 
 // One named land and everything standing on it.
@@ -371,7 +375,13 @@ export class Game {
   private cloudPushTimer = 0;
   private told = 0;
   private lastState = "";
-  private swinging = 0;
+  private readonly fighter = new Fighter();
+  // Seconds left in which a blow holds the whole world still.
+  private hold = 0;
+  // What a blow does to the head: up, left, and to one side.
+  private readonly kick: V = [0, 0, 0];
+  private readonly wished = { forward: 0, side: 0 };
+  private lean = 0;
   private dead = false;
   private readonly eye: V = [0, 0, 0];
   private readonly dir: V = [0, 0, -1];
@@ -409,7 +419,10 @@ export class Game {
       flame: (x, y) => this.flame(x, y),
       use: () => this.use(),
       recall: () => this.world.magic.recall(),
-      sword: () => this.sword(),
+      sword: (down) => this.sword(down),
+      guard: (down) => this.guard(down),
+      dodge: () => this.dodge(),
+      drop: () => this.fighter.drop(),
       hail: () => this.hail(),
       spell: (idx) => this.selectSpell(idx as SpellId),
       chat: () => this.openChat(),
@@ -419,6 +432,7 @@ export class Game {
       fullscreen: on.fullscreen,
       hand: on.hand,
     });
+    this.arm();
     const { signal } = this.events;
     canvas.addEventListener(
       "webglcontextlost",
@@ -489,18 +503,19 @@ export class Game {
     };
     rifts.onBanish = () => this.sound.now?.release();
     rifts.onLunge = () => this.sound.now?.lunge();
-    rifts.onStrike = (dx, dz) => {
-      // A shove and a guttering torch, and nothing worse than that.
-      if (m.ride) return;
-      player.vx = dx * 7.5;
-      player.vz = dz * 7.5;
-      player.vy = 2.2;
-      player.onGround = false;
-      player.bob -= 0.2;
-      player.climbing = null;
-      if (m.stage === "held") m.torch = 0.12;
-      this.sound.now?.land(0.7, false);
+    rifts.onTell = (kind, long, at) => this.sound.now?.tell(kind, long, this.panOf(at));
+    rifts.onOrb = (at, back) => {
+      if (back) {
+        this.sound.now?.parry();
+        this.impact(0.05, 0.02, 0, 0.02);
+      } else this.sound.now?.orb(this.panOf(at));
     };
+    rifts.onStagger = () => this.sound.now?.shatter();
+    rifts.onRam = () => {
+      this.sound.now?.bite(true, true);
+      this.impact(0.05, -0.03, 0, 0);
+    };
+    rifts.onClash = (how, dx, dz) => this.clash(how, dx, dz);
     rifts.onMeet = (kind) => this.on.say("", doors[kind]);
     rifts.onEvent = (e) => this.company?.riftEvent(e.kind, e.id, e.amount);
     creatures.onCall = (kind) => kind === "stag" && this.sound.now?.stag();
@@ -717,7 +732,7 @@ export class Game {
       state:
         (out ? bits.out : 0) |
         (p.swimming ? bits.swim : 0) |
-        (this.arms.striking ? bits.strike : 0) |
+        (this.fighter.striking ? bits.strike : 0) |
         (this.hurry > 0.02 ? bits.hurry : 0),
     };
   }
@@ -877,10 +892,10 @@ export class Game {
       // Sunblade Cleave: blazing solar crescent that chops trees & cleaves shadows!
       const d = this.aimAt(x, y);
       if (this.spells.castSunblade(this.eye, d, player.yaw, player.pitch, power, this.fires)) {
-        this.arms.strike();
-        this.sound.now?.sword();
+        this.fighter.flourish("heavy");
+        this.sound.now?.sword("heavy");
         this.sound.now?.throw();
-        player.bob -= 0.05;
+        this.impact(0, 0, 0.022, -0.02);
       }
       return;
     }
@@ -889,7 +904,7 @@ export class Game {
       if (this.spells.castNova([player.x, player.y, player.z], power, this.fires)) {
         this.arms.throwing();
         this.sound.now?.hail(this.company?.flame ?? 0, 1);
-        this.world.rifts.applyLightPulse(player.x, player.y + 1, player.z, 18 + power * 2.5, 1.4, this.fires);
+        this.world.rifts.applyLightPulse(player.x, player.y + 1, player.z, 18 + power * 2.5, 1, this.fires);
       }
       return;
     }
@@ -931,28 +946,180 @@ export class Game {
     const [title, line] = crossing[up ? "out" : "back"];
     this.on.arrive(title, line);
   }
-  sword() {
-    if (this.arms.striking) return;
-    this.arms.strike();
-    this.swinging = 0.17;
-    this.sound.now?.sword();
+  // ---- fighting
+
+  private arm() {
+    const f = this.fighter;
+    f.onSwing = (cut) => this.sound.now?.sword(cut);
+    f.onLand = (cut, move) => this.struck(cut, move);
+    f.onReady = () => this.sound.now?.ready();
+    f.onGuard = () => {
+      const m = this.world.magic;
+      if (m.stage === "held") m.torch = Math.min(m.torch, 0.8);
+    };
+    f.onStep = () => this.quickstep();
+  }
+  // Which ear something is heard in.
+  private panOf(at: V) {
+    const { player: p } = this.world,
+      dx = at[0] - p.x,
+      dz = at[2] - p.z;
+    return ((dx * Math.cos(p.yaw) - dz * Math.sin(p.yaw)) / Math.max(1, Math.hypot(dx, dz))) * 0.7;
+  }
+  // The weight of a blow: the world stops for a moment and the head is thrown.
+  private impact(hold: number, up: number, left: number, roll: number) {
+    if (this.still) return;
+    this.hold = Math.max(this.hold, hold);
+    this.kick[0] += up;
+    this.kick[1] += left;
+    this.kick[2] += roll;
+  }
+  sword(down: boolean) {
+    this.fighter.swing(down);
+  }
+  guard(down: boolean) {
+    this.fighter.guard(down);
+  }
+  dodge() {
+    if (this.world.player.sure && !this.world.magic.ride) this.fighter.evade();
+  }
+  private quickstep() {
+    const { player: p } = this.world,
+      { forward, side } = this.wished,
+      l = Math.hypot(forward, side),
+      // With nowhere in mind, straight back.
+      f = l > 0.2 ? forward / l : -1,
+      s = l > 0.2 ? side / l : 0,
+      sin = Math.sin(p.yaw),
+      cos = Math.cos(p.yaw),
+      x = -sin * f + cos * s,
+      z = -cos * f - sin * s;
+    p.dash(x, z);
+    this.lean = s;
+    this.sound.now?.dash();
+    for (let i = 0; i < 34; i++) {
+      const w = (Math.random() - 0.5) * 0.9,
+        back = 1 + Math.random() * 4;
+      this.fires.spark(
+        p.x - z * w,
+        p.y + 0.06 + Math.random() * 0.3,
+        p.z + x * w,
+        x * (6 - back) + (Math.random() - 0.5),
+        0.5 + Math.random() * 1.3,
+        z * (6 - back) + (Math.random() - 0.5),
+        0.5 + Math.random() * 0.9,
+        0.016 + Math.random() * 0.022,
+        warm,
+        5,
+        0.6,
+      );
+    }
+  }
+  // Sparks struck off the sword itself. This near the eye they have to be small.
+  private spray(at: V, count: number, speed: number, colour: Color) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * 6.283,
+        v = speed * (0.25 + Math.random() ** 2),
+        out = Math.random() * 1.2;
+      this.fires.spark(
+        at[0],
+        at[1],
+        at[2],
+        Math.cos(a) * v + this.dir[0] * out,
+        Math.random() * v * 0.9 - v * 0.15,
+        Math.sin(a) * v + this.dir[2] * out,
+        0.25 + Math.random() * 0.6,
+        0.004 + Math.random() * 0.009,
+        colour,
+        11,
+        0.5,
+      );
+    }
+  }
+  // An attack has arrived. How it ends was settled by the fighter.
+  private clash(how: Clash, dx: number, dz: number) {
+    const { player: p, magic: m } = this.world,
+      s = this.sound.now,
+      [ex, ey, ez] = this.eye,
+      at: V = [ex + this.dir[0] * 1.15, ey + this.dir[1] * 1.15 - 0.08, ez + this.dir[2] * 1.15];
+    if (how === "slip") return;
+    if (how === "parry") {
+      this.spray(at, 120, 7, warm);
+      this.spray(at, 50, 3.5, pale);
+      this.arms.knock(0.7);
+      this.impact(0.065, 0.03, -0.012, 0.035);
+      s?.parry();
+      return;
+    }
+    if (how === "block") {
+      this.spray(at, 38, 4, pale);
+      this.arms.knock(1);
+      this.impact(0.03, 0.02, 0, 0.012);
+      p.shove(dx * 6, dz * 6);
+      if (m.stage === "held") m.torch = Math.min(m.torch, 0.55);
+      s?.block();
+      return;
+    }
+    // A shove and a guttering torch, and nothing worse than that.
+    if (m.ride) return;
+    p.vx = dx * 7.5;
+    p.vz = dz * 7.5;
+    p.vy = 2.2;
+    p.onGround = false;
+    p.bob -= 0.2;
+    p.climbing = null;
+    if (m.stage === "held") m.torch = 0.12;
+    this.impact(0.045, 0.05, 0.02, 0.06);
+    s?.land(0.8, false);
+    s?.bite(false, true);
+  }
+  private struck(cut: Cut, move: Move) {
+    const { player: p, rifts } = this.world,
+      s = this.sound.now;
+    // The feet follow a blow, but not into the thing it is meant for.
+    if (p.sure && !rifts.foeWithin(p.x, p.z, 2.7)) p.shove(this.dir[0] * move.step, this.dir[2] * move.step);
+    // Thrown the way the blade is going.
+    const [up, left, roll] = { sweep: [0, 0.012, -0.012], back: [0, -0.012, 0.012], cleave: [-0.034, 0, 0], heavy: [-0.008, 0.024, -0.026] }[cut],
+      hit = rifts.cleaveArc(this.eye, this.dir, move.reach, move.wide, move, this.fires);
+    if (hit.hits) {
+      s?.bite(hit.open > 0, move.heavy);
+      this.impact(hit.kills ? 0.07 : move.heavy ? 0.06 : hit.open ? 0.04 : 0, up * 1.5, left * 1.5, roll * 1.5);
+      this.arms.knock(move.heavy ? 0.35 : 0.2);
+      p.bob -= move.heavy ? 0.07 : 0.03;
+      return;
+    }
+    this.impact(0, up * 0.5, left * 0.5, roll * 0.5);
+    const h = this.world.ground.ray(...this.eye, ...this.dir, cut === "heavy" ? 2.8 : 2.3);
+    if (h.missed || h.water) return;
+    const box = Math.abs(h.y - this.world.land.height(h.x, h.z)) > 0.3;
+    if (box || move.heavy)
+      this.fires.burst(h.x + h.nx * 0.05, h.y + 0.05, h.z + h.nz * 0.05, move.heavy ? 34 : 14, move.heavy ? 2.6 : 1.6, warm, 6);
+    s?.strike(box);
+    p.bob -= 0.03;
+  }
+  // Sparks shed by a blade that is being held back.
+  private shed(dt: number) {
+    const { charge } = this.fighter;
+    if (charge < 0.05 || Math.random() > dt * 70 * charge) return;
+    const { camera } = this.view,
+      [x, y] = this.arms.edge(Math.random() ** 0.7),
+      d = new Vector3(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+    this.fires.spark(
+      this.eye[0] + d.x * 0.9,
+      this.eye[1] + d.y * 0.9,
+      this.eye[2] + d.z * 0.9,
+      (Math.random() - 0.5) * 0.7 + this.world.player.vx,
+      0.3 + Math.random() * 0.9,
+      (Math.random() - 0.5) * 0.7 + this.world.player.vz,
+      0.3 + Math.random() * 0.4,
+      0.004 + Math.random() * 0.006,
+      Math.random() < 0.7 ? warm : pale,
+      8,
+      0.6,
+    );
   }
   press(button: "jump" | "hours", down: boolean) {
     this.controls.press(button, down);
-  }
-  private struck() {
-    const cut = this.world.rifts.cleaveArc(this.eye, this.dir, 2.9, 0.85, 36, this.fires);
-    if (cut.hits) {
-      this.sound.now?.strike(true);
-      this.world.player.bob -= 0.05;
-      return;
-    }
-    const h = this.world.ground.ray(...this.eye, ...this.dir, 2.3);
-    if (h.missed || h.water) return;
-    const box = Math.abs(h.y - this.world.land.height(h.x, h.z)) > 0.3;
-    if (box) this.fires.burst(h.x + h.nx * 0.05, h.y, h.z + h.nz * 0.05, 14, 1.6, warm, 6);
-    this.sound.now?.strike(box);
-    this.world.player.bob -= 0.03;
   }
   private wake(p: Place) {
     const w = this.world;
@@ -1107,7 +1274,14 @@ export class Game {
     const yaw = p.yaw + (title ? Math.sin(this.age * 0.07) * 0.09 : 0);
     camera.position.set(p.x - ox + Math.cos(yaw) * side, up, p.z - oz - Math.sin(yaw) * side);
     const lean = p.climbing ? Math.sin(p.climbing.t * Math.PI) * 0.05 : 0;
-    camera.rotation.set(p.pitch - lean * 1.5, yaw, -side * 0.12 + lean, "YXZ");
+    const [thrown, left, roll] = this.kick,
+      step = this.fighter.stepping < 0 || this.still ? 0 : Math.sin(this.fighter.stepping * Math.PI);
+    camera.rotation.set(
+      p.pitch - lean * 1.5 + thrown - (this.lean ? 0 : step * 0.02),
+      yaw + left,
+      -side * 0.12 + lean + roll - step * this.lean * 0.045,
+      "YXZ",
+    );
     camera.updateMatrixWorld();
     this.eye[0] = camera.position.x + ox;
     this.eye[1] = up;
@@ -1136,6 +1310,10 @@ export class Game {
     w.time += dt * hoursPerSecond * (1 + 480 * share * this.hurry * this.hurry);
     if (this.company && this.hurry < 0.02) w.time = this.company.turn(w.time, dt);
     w.played += dt;
+    this.wished.forward = wish.forward;
+    this.wished.side = wish.side;
+    this.fighter.update(dt);
+    p.pace = this.fighter.pace;
     if (!magic.ride) p.update(dt, wish);
     // Nobody should ever fall out of the world.
     if (p.y < w.land.height(p.x, p.z) - 2.5 && !w.ground.hollow(p.x, p.y + 0.5, p.z))
@@ -1149,7 +1327,7 @@ export class Game {
     magic.update(dt, this.age, this.head, this.fires);
     if (magic.ride || magic.rush > 0.5) this.look();
     for (const r of w.roots) r.update(dt);
-    if (this.swinging > 0 && (this.swinging -= dt) <= 0) this.struck();
+    this.shed(dt);
 
     this.keepCompany();
     w.rifts.update(dt, this.age, {
@@ -1162,6 +1340,10 @@ export class Game {
       company: [...(this.company?.others.values() ?? [])],
       pushing: wish.push,
       beamActive: this.spells.beamActive,
+      // A guard covers the front, and a rider on the flame is not there to be hit.
+      defend: (dx, dz) =>
+        magic.ride ? "slip" : this.fighter.defend(dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw) > 0.05),
+      cutting: this.fighter.cutting,
       fires: this.fires,
     });
     // Close beside a sleeping heart, the flame goes by itself.
@@ -1195,7 +1377,7 @@ export class Game {
       z: p.z,
       yaw: p.yaw,
       speed: p.speed,
-      sword: this.arms.striking,
+      sword: this.fighter.striking,
       night: this.view.hours.night,
       wood: this.cover,
       inside: this.inside,
@@ -1218,8 +1400,11 @@ export class Game {
           flight: Math.round(p.flight * 20) / 20,
           rest: Math.round(magic.restRemaining * 20) / 20,
           gazeNear: this.canWhisper(),
+          foe: w.rifts.foe(this.eye, this.dir),
         },
-        key = `${s.stage}${s.near}${s.hour}${s.spell}${s.flying}${s.flight}${s.rest}${s.gazeNear}`;
+        f = s.foe,
+        fight = f ? [f.shadow, f.strength, f.stagger].map((v) => Math.round(v * 25)).join() : "",
+        key = `${s.stage}${s.near}${s.hour}${s.spell}${s.flying}${s.flight}${s.rest}${s.gazeNear}${fight}`;
       if (key !== this.lastState) this.on.state(s);
       this.lastState = key;
       let hum = 0;
@@ -1395,22 +1580,12 @@ export class Game {
       this.fires,
       fires,
       () => this.sound.now?.strike(true),
-      (origin, dir, length, stepDt) => {
-        for (const dist of [4, 10, 16, Math.min(22, length)]) {
-          w.rifts.applyLightPulse(
-            origin[0] + dir[0] * dist,
-            origin[1] + dir[1] * dist,
-            origin[2] + dir[2] * dist,
-            4.5,
-            stepDt * 1.15,
-            this.fires,
-          );
-        }
-      },
-      (at, radius) => {
-        w.rifts.applyLightPulse(at[0], at[1], at[2], radius + 1.5, 0.5, this.fires);
-        const cut = w.rifts.cleaveArc(at, this.dir, radius, 1.35, 48, this.fires);
-        if (cut.hits) this.sound.now?.strike(true);
+      (at, dir, radius, met) => {
+        w.rifts.deflect(at, radius, this.fires);
+        const cut = w.rifts.cleaveArc(at, dir, radius, Math.PI, sunlit, this.fires, met);
+        if (!cut.hits) return;
+        this.sound.now?.bite(cut.open > 0, true);
+        this.impact(cut.kills ? 0.07 : 0.05, -0.012, 0, 0);
       },
     );
     fires.sort((a, b) => a.d - b.d);
@@ -1477,7 +1652,14 @@ export class Game {
       climb: !!p.climbing,
       level: magic.torch * wet,
       magic: magic.charm * 0.85,
-      blade: smooth(0.02, 0.12, this.swinging) * 0.8,
+      swing: {
+        cut: this.fighter.cut,
+        t: this.fighter.t,
+        charge: this.fighter.charge,
+        heat: this.fighter.heat,
+        guard: this.fighter.guarding,
+        step: this.fighter.stepping < 0 ? 0 : Math.sin(this.fighter.stepping * Math.PI),
+      },
       hidden: this.mode === "title",
     });
     this.turnX = this.turnY = 0;
@@ -1500,7 +1682,11 @@ export class Game {
     if (this.mode === "title" && this.last && elapsed < 0.031) return;
     if (!this.frames.ready(elapsed)) return;
     this.last = now;
-    const dt = Math.min(elapsed, 0.07);
+    const real = Math.min(elapsed, 0.07);
+    // A held moment still creeps, since nothing here expects time to stop.
+    const dt = this.hold > 0 ? real * 0.04 : real;
+    this.hold = Math.max(0, this.hold - real);
+    for (let i = 0; i < 3; i++) this.kick[i] = ease(this.kick[i], 0, 13, real);
     this.age += dt;
     if (this.mode === "walk") {
       if (this.resolution.sample(elapsed)) this.view.scale(this.resolution.scale);

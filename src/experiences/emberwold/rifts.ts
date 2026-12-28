@@ -17,6 +17,7 @@ import {
 } from "three";
 import { ball, rod } from "./bronze";
 import { Builder, everywhere } from "./build";
+import type { Blow, Clash } from "./combat";
 import { seen, type FireShow } from "./fire";
 import type { Flora } from "./flora";
 import { common } from "./glsl";
@@ -35,7 +36,9 @@ import { bits } from "./wire";
 export type DoorKind = "portal" | "rift";
 export interface RiftEvent {
   kind: "hit" | "seal";
-  // A door's name, or a door's name and the number of one of its stalkers.
+  // A door's name, or a door's name and the number of one of its stalkers. A
+  // stalker's name followed by "!" says that its shadow has been broken, which
+  // passes through the live world as it is, and means nothing to older games.
   id: string;
   amount: number;
 }
@@ -72,19 +75,32 @@ export interface RiftContext {
   eye: V;
   dir: V;
   night: number;
-  magic: { stage: string; x: number; y: number; z: number; strength: number; torch: number };
+  magic: { stage: string; x: number; y: number; z: number; strength: number; torch: number; ride: object | null };
   // Where the torch burns, for its light at close range.
   torch: V;
   company: readonly Friend[];
   // The key that pushes a door is being held.
   pushing: boolean;
   beamActive: boolean;
+  // How a blow travelling this way across the ground ends for the player.
+  defend(dx: number, dz: number): Clash;
+  // The sword is passing through the air in front of them.
+  cutting: boolean;
   fires: FireShow;
 }
 export interface Cleave {
   hits: number;
+  // How many of those were staggered, and how many it finished.
+  open: number;
   kills: number;
   at: V | null;
+}
+// What the player is up against: what is left of its shadow and its strength,
+// and how much longer it is staggered, all from 0 to 1.
+export interface Foe {
+  shadow: number;
+  strength: number;
+  stagger: number;
 }
 type Answer = { kind: "portal"; to: Stand } | { kind: "rift"; open: number };
 
@@ -93,10 +109,23 @@ const violet = new Color(0.62, 0.2, 1);
 const gold = new Color(1, 0.72, 0.32);
 const white = new Color(1, 0.94, 0.8);
 const azure = new Color(0.42, 0.74, 1);
+const mint = new Color(0.42, 1, 0.76);
+const blaze = new Color(1, 0.42, 0.16);
+const shot = new Color(1, 0.12, 0.5);
+const omen = new Color();
 const nearest = 300; // metres at which a door is made
 const reach = 2.3; // how near a stalker comes, from the middle of it
 const arm = 3.3; // metres from which a door can be pushed
-const bare = 0.38; // a stalker with less shadow than this can be hurt
+const bare = 0.38; // a stalker with less shadow than this staggers
+const reeling = 2.6; // seconds it stays that way
+const crit = 1.5; // what a blow is worth then
+const dulled = 0.3; // and what it is worth through shadow
+// Seconds of warning before each kind of attack.
+const warning = { lunge: 0.56, gore: 0.46, orb: 0.78 };
+const windup = { lunge: "gather", gore: "gore", orb: "rear" } as const;
+const leaping = 0.46; // seconds in the air
+// The sort of blow somebody else is taken to have struck.
+const byWord: Blow = { damage: 14, breaks: 0.12, push: 3, heavy: false };
 const wideOpen = 1.72; // radians
 const ajar = 1.02;
 const column = 82; // metres of shadow above an open rift
@@ -940,8 +969,21 @@ interface Stalker {
   hp: number;
   shadow: number;
   form: number;
-  mood: "prowl" | "stalk" | "gather" | "leap" | "rest" | "reel" | "gone";
+  mood: "prowl" | "stalk" | "gather" | "leap" | "gore" | "rear" | "rest" | "reel" | "stagger" | "gone";
   until: number;
+  // What it means to do next, and how far into the warning of it it is.
+  plan: "lunge" | "orb";
+  omen: number;
+  // How far back it rears, or how far it has sunk to its knees.
+  tilt: number;
+  // A beam has hold of it.
+  snare: number;
+  // For a while after a stagger, light does less.
+  wary: number;
+  // It will not flinch again before this time.
+  steady: number;
+  // How long somebody has stood right against it.
+  crowded: number;
   wait: number;
   struck: boolean;
   side: number;
@@ -958,6 +1000,10 @@ interface Stalker {
   shape: Vector4;
   look: Surface;
 }
+
+// One of them is attacking, or about to.
+const committed = (s: Stalker) =>
+  s.mood === "gather" || s.mood === "leap" || s.mood === "gore" || s.mood === "rear";
 
 // ---- one door
 
@@ -982,6 +1028,8 @@ class Door {
   idle = 9;
   owed = 0;
   helpers = 0;
+  // They take turns. The next may start at this time.
+  lull = 0;
   // A traveller who has just stepped out must step away before stepping back.
   armed = true;
   met: boolean;
@@ -1069,6 +1117,25 @@ class Door {
     return this.stalkers.filter((s) => s.mood !== "gone").length;
   }
 }
+// Something waiting to be told to everybody else, at once if it is `soon`.
+interface Word extends RiftEvent {
+  since: number;
+  soon: boolean;
+}
+// A knot of shadow thrown from a distance, until somebody throws it back.
+interface Orb {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  door: Door;
+  from: Stalker;
+  prey: { x: number; y: number; z: number };
+  back: boolean;
+}
 interface Shapes {
   frame: BufferGeometry;
   leaf: BufferGeometry;
@@ -1110,14 +1177,27 @@ export class Rifts {
   // Once others report their own blows, there is no need to guess at them.
   private told = false;
   private readonly swung = new WeakMap<Friend, boolean>();
+  private readonly orbs: Orb[] = [];
+  // Whatever each ride on the flame has already run into.
+  private readonly rammed = new WeakMap<object, Set<Stalker>>();
+  // The land passes on only so many words a minute from each of us, so blows
+  // are added up here and sent when there is room for them.
+  private readonly outbox = new Map<string, Word>();
+  private words = 5;
 
   // For the game to pass on to everybody else in the land.
   onEvent: (e: RiftEvent) => void = () => {};
   onPortal: (from: V, to: Stand) => void = () => {};
   onSeal: (at: Stand) => void = () => {};
   onBanish: (at: V, left: number) => void = () => {};
-  onStrike: (dx: number, dz: number) => void = () => {};
+  // An attack has reached the player, travelling this way.
+  onClash: (how: Clash, dx: number, dz: number) => void = () => {};
+  // One of them is about to attack, and then does.
+  onTell: (kind: "lunge" | "gore" | "orb", long: number, at: V) => void = () => {};
   onLunge: (at: V) => void = () => {};
+  onOrb: (at: V, back: boolean) => void = () => {};
+  onStagger: (at: V) => void = () => {};
+  onRam: (at: V) => void = () => {};
   onMeet: (kind: DoorKind) => void = () => {};
 
   constructor(
@@ -1559,6 +1639,7 @@ export class Rifts {
       mesh.frustumCulled = cloak.frustumCulled = false;
       cloak.renderOrder = -1;
       mesh.visible = cloak.visible = false;
+      mesh.rotation.order = cloak.rotation.order = "YXZ";
       this.scene.add(mesh);
       this.over.add(cloak);
       const a = d.spot.yaw + Math.PI + (k - (n - 1) / 2) * 1.5,
@@ -1585,6 +1666,13 @@ export class Rifts {
         low: 0,
         leap: 0,
         flash: 0,
+        plan: k % 2 ? "orb" : "lunge",
+        omen: 0,
+        tilt: 0,
+        snare: 0,
+        wary: -9,
+        steady: -9,
+        crowded: 0,
         dark: 9,
         mesh,
         cloak,
@@ -1595,34 +1683,129 @@ export class Rifts {
     }
   }
 
-  // Take shadow from it, and then strength. `mine` is told to everybody else.
-  private hurt(d: Door, s: Stalker, amount: number, from: V, mine: boolean, fires: FireShow | null) {
+  // Take shadow from it, or strength once there is none. `mine` is told to
+  // everybody else.
+  private hurt(d: Door, s: Stalker, b: Blow, from: V, mine: boolean, fires: FireShow | null) {
     if (s.mood === "gone" || s.form < 0.4) return 0;
-    const open = s.shadow < bare,
-      dealt = open ? amount : amount * 0.25;
-    s.hp -= dealt;
-    if (!open) s.shadow = Math.max(0, s.shadow - 0.13);
-    s.flash = 1;
-    const dx = s.x - from[0],
+    const open = s.mood === "stagger",
+      dx = s.x - from[0],
       dz = s.z - from[2],
       l = Math.hypot(dx, dz) || 1,
-      push = open ? 7 : 3.4;
-    s.vx = (dx / l) * push;
-    s.vz = (dz / l) * push;
-    if (s.mood !== "reel") {
-      s.mood = "reel";
-      s.until = this.age + (open ? 0.6 : 0.3);
+      // From behind or from the side, it has nothing to turn a blow with.
+      flank = (dx * Math.sin(s.yaw) + dz * Math.cos(s.yaw)) / l < 0.3,
+      dealt = b.damage * (open ? crit : dulled * (flank ? 1.7 : 1));
+    s.hp -= dealt;
+    s.flash = open || b.heavy ? 0.9 : 0.6;
+    const push = b.push * (open && !b.heavy ? 0.35 : 1);
+    if (s.mood !== "leap") {
+      s.vx = (dx / l) * push;
+      s.vz = (dz / l) * push;
     }
-    if (mine) this.onEvent({ kind: "hit", id: s.key, amount: dealt });
+    // The last blow is the last one everywhere.
+    if (mine) this.tell({ kind: "hit", id: s.key, amount: s.hp <= 0 ? 100 : dealt }, s.hp <= 0);
     if (fires) {
-      fires.burst(s.x, s.y + 1.3, s.z, open ? 34 : 12, open ? 3.4 : 1.8, open ? gold : violet, open ? 7 : 3);
-      if (open) fires.burst(s.x, s.y + 1.35, s.z, 10, 2, white, 9);
+      const y = s.y + 1.3 - s.low * 0.25,
+        // Thrown out of the side that was struck.
+        x = s.x - (dx / l) * 0.35,
+        z = s.z - (dz / l) * 0.35;
+      if (open) {
+        fires.burst(x, y, z, b.heavy ? 80 : 44, b.heavy ? 5.6 : 4, gold, 9);
+        fires.burst(x, y, z, b.heavy ? 26 : 14, 2.4, white, 11);
+      } else {
+        fires.burst(x, y, z, b.heavy ? 26 : 14, b.heavy ? 3.4 : 2.2, violet, 4);
+        fires.burst(x, y, z, b.heavy ? 14 : 7, 2.6, blaze, 7);
+      }
     }
     if (s.hp <= 0) this.banish(d, s, fires);
+    else if (!open) {
+      s.shadow = Math.max(0, s.shadow - b.breaks * (flank ? 1.4 : 1));
+      if (s.shadow < bare) this.stagger(s, mine, fires);
+      else if (b.heavy ? s.mood !== "leap" : !committed(s) && this.age > s.steady) {
+        // Light cuts make it flinch now and then, but never for as long as they
+        // keep coming. Once it has made up its mind, only a heavy one puts it off.
+        s.mood = "reel";
+        s.until = this.age + (b.heavy ? 0.6 : 0.2);
+        s.steady = this.age + 1.3;
+        if (b.heavy) s.wait = Math.max(s.wait, 1.2);
+      }
+    }
+    if (b.radiant && open) this.shatter(d, s, mine, fires);
     return dealt;
+  }
+  // Its shadow is broken, and it goes down on its knees with its heart showing.
+  private stagger(s: Stalker, mine: boolean, fires: FireShow | null) {
+    if (s.mood === "gone") return;
+    if (s.mood !== "stagger") {
+      fires?.burst(s.x, s.y + 1.35, s.z, 70, 4.6, violet, 5);
+      fires?.burst(s.x, s.y + 1.35, s.z, 60, 3.4, gold, 9);
+      fires?.burst(s.x, s.y + 1.35, s.z, 18, 1.6, white, 11);
+      if (mine) this.tell({ kind: "hit", id: s.key + "!", amount: 1 }, true);
+      this.onStagger([s.x, s.y + 1.3, s.z]);
+    }
+    s.mood = "stagger";
+    s.until = this.age + reeling;
+    s.shadow = 0;
+    s.flash = 0.9;
+    s.vx *= 0.3;
+    s.vz *= 0.3;
+  }
+  // Sunlight on the blade carries through an open one and into those beside it.
+  private shatter(d: Door, from: Stalker, mine: boolean, fires: FireShow | null) {
+    if (fires)
+      for (let k = 0; k < 90; k++) {
+        const a = (k / 90) * Math.PI * 2,
+          v = 8 + Math.random() * 6;
+        fires.spark(
+          from.x + Math.sin(a) * 0.5,
+          from.y + 1.1 + Math.random() * 0.4,
+          from.z + Math.cos(a) * 0.5,
+          Math.sin(a) * v,
+          0.4 + Math.random() * 1.4,
+          Math.cos(a) * v,
+          0.8 + Math.random() * 0.9,
+          0.026 + Math.random() * 0.03,
+          k % 3 ? gold : white,
+          9,
+          0.4,
+        );
+      }
+    for (const s of d.stalkers) {
+      const far = Math.hypot(s.x - from.x, s.z - from.z);
+      if (s === from || s.mood === "gone" || s.mood === "stagger" || far > 9) continue;
+      s.shadow = Math.max(0, s.shadow - 0.66 * (1 - far / 18));
+      s.flash = 1;
+      if (s.shadow < bare) this.stagger(s, mine, fires);
+    }
+  }
+
+  // ---- telling the others
+
+  private tell(e: RiftEvent, soon = false) {
+    const known = this.outbox.get(e.id);
+    if (!known) this.outbox.set(e.id, { ...e, since: this.age, soon });
+    else {
+      known.amount += e.amount;
+      known.soon ||= soon;
+    }
+  }
+  private post(dt: number) {
+    this.words = Math.min(5, this.words + dt * 0.55);
+    while (this.words >= 1 && this.outbox.size) {
+      let next: Word | null = null;
+      for (const e of this.outbox.values()) {
+        // Light blows wait a moment, in case there are more of them to add.
+        if (!e.soon && this.age - e.since < 0.4) continue;
+        if (!next || (e.soon && !next.soon)) next = e;
+      }
+      if (!next) return;
+      this.outbox.delete(next.id);
+      this.words--;
+      this.onEvent({ kind: next.kind, id: next.id, amount: Math.min(next.amount, 100) });
+    }
   }
   private banish(d: Door, s: Stalker, fires: FireShow | null) {
     s.mood = "gone";
+    s.omen = 0;
     s.hp = 0;
     s.shadow = 0;
     s.flash = 1;
@@ -1652,47 +1835,62 @@ export class Rifts {
     const list: Light[] = [];
     const { magic: m, torch } = c;
     if (m.stage !== "held" && m.strength > 2)
-      list.push({ x: m.x, y: m.y, z: m.z, power: 1.25 * clamp(m.strength / 15), reach: 9 });
-    if (m.torch > 0.4) list.push({ x: torch[0], y: torch[1], z: torch[2], power: 0.8 * m.torch, reach: 6.2 });
+      list.push({ x: m.x, y: m.y, z: m.z, power: clamp(m.strength / 15), reach: 9 });
+    if (m.torch > 0.4) list.push({ x: torch[0], y: torch[1], z: torch[2], power: 0.16 * m.torch, reach: 6.2 });
     for (const o of c.company) {
       if (o.echo) continue;
       const out = o.state & bits.out;
-      list.push({ x: o.fx, y: o.fy, z: o.fz, power: out ? 1.25 : 0.8, reach: out ? 9 : 6.2 });
+      list.push({ x: o.fx, y: o.fy, z: o.fz, power: out ? 1 : 0.16, reach: out ? 9 : 6.2 });
     }
-    if (c.beamActive)
-      // A beam is a row of lights along the way you are looking.
-      for (let q = 3; q < 24; q += 3)
-        list.push({
-          x: c.eye[0] + c.dir[0] * q,
-          y: c.eye[1] + c.dir[1] * q,
-          z: c.eye[2] + c.dir[2] * q,
-          power: 1.1,
-          reach: 3.4,
-        });
     return list;
   }
 
-  private burn(dt: number, s: Stalker, lights: Light[], fires: FireShow) {
+  // Whether the player's beam runs through it.
+  private lit(s: Stalker, c: RiftContext) {
+    if (!c.beamActive) return false;
+    const dx = s.x - c.eye[0],
+      dy = s.y + 1.2 - c.eye[1],
+      dz = s.z - c.eye[2],
+      q = dx * c.dir[0] + dy * c.dir[1] + dz * c.dir[2];
+    return q > 0 && q < 26 && Math.hypot(dx - c.dir[0] * q, dy - c.dir[1] * q, dz - c.dir[2] * q) < 1.7;
+  }
+  private burn(dt: number, s: Stalker, lights: Light[], c: RiftContext) {
+    const { fires } = c,
+      beam = this.lit(s, c);
+    s.snare = ease(s.snare, beam ? 1 : 0, beam ? 12 : 2.5, dt);
     // Light burns its shadow off. In the dark it slowly gathers more.
-    let lit = 0;
+    let lit = beam ? 1.35 : 0;
     for (const l of lights) {
       const far = Math.hypot(l.x - s.x, l.y - s.y - 1.2, l.z - s.z);
       if (far < l.reach) lit += l.power * (1 - far / l.reach) ** 0.7;
     }
-    const was = s.shadow;
-    if (lit > 0.04) {
+    if (beam && Math.random() < dt * 40) {
+      const a = Math.random() * 6.283;
+      fires.spark(
+        s.x + Math.sin(a) * 0.7,
+        s.y + 0.5 + Math.random() * 1.5,
+        s.z + Math.cos(a) * 0.7,
+        Math.cos(a) * 2.4,
+        0.5,
+        -Math.sin(a) * 2.4,
+        0.5 + Math.random() * 0.4,
+        0.02 + Math.random() * 0.02,
+        mint,
+        7,
+        0.2,
+      );
+    }
+    if (s.mood === "stagger") return;
+    if (lit > 0.2) {
       s.dark = 0;
-      s.shadow = clamp(s.shadow - lit * 0.78 * dt);
+      s.shadow = clamp(s.shadow - lit * (this.age < s.wary ? 0.35 : 0.78) * dt);
     } else {
+      s.shadow = clamp(s.shadow - lit * 0.4 * dt);
       s.dark += dt;
       if (s.dark > 3) s.shadow = clamp(s.shadow + 0.07 * dt);
     }
-    if (was >= bare && s.shadow < bare) {
-      fires.burst(s.x, s.y + 1.3, s.z, 60, 3, white, 8);
-      s.mood = "reel";
-      s.until = this.age + 1.1;
-    }
-    if (s.shadow > 0.02 && Math.random() < lit * dt * 46)
+    if (s.shadow < bare) this.stagger(s, true, fires);
+    else if (Math.random() < lit * dt * 46)
       for (let k = 0; k < 2; k++) {
         const along = Math.random() * 2 - 1.1;
         fires.spark(
@@ -1709,18 +1907,51 @@ export class Rifts {
         );
       }
   }
+  // Start an attack, and say so in every way there is.
+  private warn(s: Stalker, kind: "lunge" | "gore" | "orb") {
+    s.mood = windup[kind];
+    s.until = this.age + warning[kind];
+    s.struck = false;
+    this.onTell(kind, warning[kind], [s.x, s.y + 1.3, s.z]);
+  }
+  // An attack has reached the player.
+  private meet(s: Stalker, c: RiftContext, dx: number, dz: number): Clash {
+    const how = c.defend(dx, dz);
+    s.struck = true;
+    if (how === "parry") {
+      s.vx = -dx * 3;
+      s.vz = -dz * 3;
+      this.stagger(s, true, c.fires);
+    } else if (how !== "slip") {
+      // It springs off again, rather than land on top of anybody.
+      s.vx = -dx * 4;
+      s.vz = -dz * 4;
+      if (how === "hit") c.fires.burst(c.player.x - dx * 0.6, c.player.y + 1.3, c.player.z - dz * 0.6, 40, 2.4, crimson, 5);
+    }
+    this.onClash(how, dx, dz);
+    return how;
+  }
+  private rest(d: Door, s: Stalker, long: number) {
+    s.mood = "rest";
+    s.until = this.age + long;
+    s.wait = long + 0.5 + Math.random() * 1.6;
+    s.plan = Math.random() < 0.4 ? "orb" : "lunge";
+    d.lull = this.age + 0.45 + Math.random() * 0.5;
+  }
+
   private hunt(dt: number, d: Door, s: Stalker, c: RiftContext, lights: Light[], busy: boolean) {
     const { player: p, fires } = c,
       { spot } = d;
-    s.flash = ease(s.flash, 0, 9, dt);
+    s.flash = ease(s.flash, s.mood === "stagger" ? 0.16 + 0.1 * Math.sin(this.age * 11) : 0, 9, dt);
     if (s.mood === "gone") {
       s.form = Math.max(0, s.form - dt * 1.15);
       return false;
     }
     s.form = Math.min(1, s.form + dt * 0.7);
-    this.burn(dt, s, lights, fires);
-    const shown = s.shadow < bare,
-      slow = shown ? 0.38 : 1;
+    this.burn(dt, s, lights, c);
+    const slow = 1 - 0.68 * s.snare;
+    // In a beam even its anger comes slowly.
+    if (s.mood === "gather" || s.mood === "gore" || s.mood === "rear") s.until += dt * 0.5 * s.snare;
     // Whoever is closest, so long as they are near the door and out in the open.
     let prey: { x: number; y: number; z: number } | null = null,
       far = 21;
@@ -1738,71 +1969,128 @@ export class Rifts {
       face = s.yaw,
       low = 0,
       leap = 0,
-      attacking = false;
+      tilt = 0,
+      warned = 0,
+      attacking = false,
+      through = false;
     const dx = prey ? prey.x - s.x : 0,
-      dz = prey ? prey.z - s.z : 0;
-    if (s.mood === "reel") {
+      dz = prey ? prey.z - s.z : 0,
+      towards = Math.atan2(-dx, -dz),
+      px = p.x - s.x,
+      pz = p.z - s.z,
+      gap = Math.hypot(px, pz) || 1,
+      level = Math.abs(p.y - s.y) < 1.9;
+    s.crowded = prey === p && gap < 3.4 ? s.crowded + dt : 0;
+    const gore = !busy && s.crowded > 0.45 && this.age > d.lull;
+    if (s.mood === "stagger") {
+      low = 1;
+      tilt = -0.2 + Math.sin(this.age * 5.3) * 0.03;
+      if (this.age > s.until) {
+        // It pulls what is left of its shadow back around it.
+        s.shadow = 0.82;
+        s.wary = this.age + 5;
+        s.dark = 0;
+        s.mood = "rest";
+        s.until = this.age + 0.5;
+        s.wait = 1 + Math.random();
+        fires.burst(s.x, s.y + 1.3, s.z, 40, 2.4, violet, 4);
+      }
+    } else if (s.mood === "reel") {
       low = 0.75;
-      if (prey) face = Math.atan2(-dx, -dz);
+      if (prey) face = towards;
       if (this.age > s.until) s.mood = prey ? "stalk" : "prowl";
     } else if (s.mood === "leap") {
       attacking = true;
-      leap = Math.sin(clamp((s.until - this.age) / 0.46) * Math.PI);
-      const hit = Math.hypot(p.x - s.x, p.z - s.z);
-      if (!s.struck && hit < reach + 0.25 && Math.abs(p.y - s.y) < 1.9) {
-        s.struck = true;
-        const l = Math.hypot(s.vx, s.vz) || 1;
-        this.onStrike(s.vx / l, s.vz / l);
-        // It springs off again, rather than land on top of anybody.
-        s.vx *= -0.35;
-        s.vz *= -0.35;
-        fires.burst(p.x + (s.vx / l) * -0.6, p.y + 1.3, p.z + (s.vz / l) * -0.6, 40, 2.4, crimson, 5);
-      }
-      if (this.age > s.until) {
-        s.mood = "rest";
-        s.until = this.age + 1.5;
-        s.wait = 2.6 + Math.random() * 2.4;
-      }
+      leap = Math.sin(clamp((s.until - this.age) / leaping) * Math.PI);
+      const l = Math.hypot(s.vx, s.vz) || 1,
+        ux = s.vx / l,
+        uz = s.vz / l,
+        along = px * ux + pz * uz,
+        beside = Math.abs(px * uz - pz * ux);
+      // It goes where it was aimed. A step to one side is enough.
+      if (!s.struck && along > -0.4 && along < reach + 0.25 && beside < 1.05 && level) {
+        const how = this.meet(s, c, ux, uz);
+        if (how === "slip") through = true;
+        else if (how !== "parry") this.rest(d, s, how === "block" ? 1.2 : 1.6);
+      } else if (this.age > s.until) this.rest(d, s, 1.9);
+      through ||= s.struck;
     } else if (s.mood === "gather") {
       attacking = true;
-      low = smooth(0, 1, 1 - (s.until - this.age) / 0.62);
-      if (prey) face = Math.atan2(-dx, -dz);
+      warned = clamp(1 - (s.until - this.age) / warning.lunge);
+      low = smooth(0, 0.7, warned);
+      // It stops following you just before it goes.
+      if (prey && warned < 0.9) face = towards;
       if (this.age > s.until) {
         s.mood = "leap";
-        s.until = this.age + 0.46;
-        s.struck = false;
+        s.until = this.age + leaping;
         const l = Math.hypot(dx, dz) || 1,
-          v = Math.min(12.5, 4.5 + l * 1.9);
-        s.vx = (dx / l) * v;
-        s.vz = (dz / l) * v;
+          // It lands where you were standing, so a step away in any direction is enough.
+          v = clamp(l / leaping, 7, 14);
+        s.vx = -Math.sin(s.yaw) * v;
+        s.vz = -Math.cos(s.yaw) * v;
         this.onLunge([s.x, s.y + 1.2, s.z]);
+      }
+    } else if (s.mood === "gore") {
+      attacking = true;
+      warned = clamp(1 - (s.until - this.age) / warning.gore);
+      // The head goes down and to one side, and comes up across you.
+      const swipe = smooth(0.78, 1, warned);
+      low = smooth(0, 0.6, warned) * (1 - swipe);
+      leap = swipe * 0.35;
+      if (prey) face = towards + s.side * (0.75 * smooth(0, 0.6, warned) - 1.5 * swipe);
+      if (this.age > s.until) {
+        if (gap < 3.5 && level) {
+          // In front of it, and not round behind.
+          if (-(px * Math.sin(s.yaw) + pz * Math.cos(s.yaw)) / gap > Math.cos(1.35)) this.meet(s, c, px / gap, pz / gap);
+        }
+        // Whatever it met, it may have been thrown out of the attack by it.
+        if ((s.mood as Stalker["mood"]) === "gore") this.rest(d, s, 1.1);
+      }
+    } else if (s.mood === "rear") {
+      attacking = true;
+      warned = clamp(1 - (s.until - this.age) / warning.orb);
+      tilt = 0.62 * smooth(0, 0.55, warned) * smooth(1.02, 0.94, warned);
+      if (prey) face = towards;
+      if (this.age > s.until) {
+        if (prey) this.loose(d, s, prey);
+        this.rest(d, s, 1);
       }
     } else if (s.mood === "rest") {
       if (prey) {
-        [gx, gz, pace] = [-dx, -dz, 1.7];
-        face = Math.atan2(-dx, -dz);
+        [gx, gz, pace] = [-dx, -dz, 1.5];
+        face = towards;
       }
-      if (this.age > s.until) s.mood = "prowl";
+      if (gore) this.warn(s, "gore");
+      else if (this.age > s.until) s.mood = "prowl";
     } else if (prey) {
       s.mood = "stalk";
-      face = Math.atan2(-dx, -dz);
+      face = towards;
       const l = far || 1,
-        ready = s.wait < 0 && !busy,
-        ring = ready || shown ? 3.6 : 6.4,
-        close = clamp((l - ring) / 2.5, -1, 1);
-      let around = shown ? 0.4 : 0.9,
-        haste = 1.9;
-      if (ready) [around, haste] = [0.25, 3.4];
-      if (l > 11) haste = 4.4;
+        ready = s.wait < 0 && !busy && this.age > d.lull,
+        ring = ready && s.plan === "lunge" ? 4.4 : 7,
+        close = clamp((l - ring) / 2.2, -1, 1);
+      let around = 0.95,
+        haste = 2.3;
+      // They spread out, so that somebody is always at your back.
+      for (const o of d.stalkers) {
+        if (o === s || o.mood === "gone") continue;
+        const a = Math.atan2(-dx, -dz) - Math.atan2(o.x - prey.x, o.z - prey.z),
+          off = Math.atan2(Math.sin(a), Math.cos(a));
+        if (Math.abs(off) < 1.5) {
+          s.side = off < 0 ? -1 : 1;
+          haste = 3.4;
+          around = 1.3;
+        }
+      }
+      if (ready) [around, haste] = [0.3, 3.6];
+      if (l > 11) haste = 4.8;
       gx = (dx / l) * close - (dz / l) * s.side * around;
       gz = (dz / l) * close + (dx / l) * s.side * around;
       pace = haste * slow;
       low = ready ? 0.3 : 0.12;
-      if (ready && l < 5.2) {
-        s.mood = "gather";
-        s.until = this.age + (shown ? 0.95 : 0.62);
-        attacking = true;
-      }
+      if (gore) this.warn(s, "gore");
+      else if (ready && s.plan === "orb" && l > 5 && l < 15) this.warn(s, "orb");
+      else if (ready && l > 2.9 && l < 6.2) this.warn(s, "lunge");
       if (Math.random() < dt * 0.12) s.side *= -1;
     } else {
       // Nobody about. It walks slow rings round the door.
@@ -1817,29 +2105,34 @@ export class Rifts {
       pace = l > 14 ? 4 : 1.35;
       face = Math.atan2(-gx, -gz);
     }
-    const g = Math.hypot(gx, gz);
-    if (s.mood !== "leap") {
-      const grip = s.mood === "reel" ? 3.4 : 5;
+    s.omen = warned;
+    attacking ||= committed(s);
+    const mood = s.mood as Stalker["mood"],
+      g = Math.hypot(gx, gz);
+    if (mood !== "leap") {
+      const grip = mood === "reel" || mood === "stagger" ? 3.4 : 5;
       s.vx = ease(s.vx, g ? (gx / g) * pace : 0, grip, dt);
       s.vz = ease(s.vz, g ? (gz / g) * pace : 0, grip, dt);
     }
     // They keep off each other, off the doorway, and out of the hall.
-    for (const o of d.stalkers) {
-      if (o === s || o.mood === "gone") continue;
-      const ox = s.x - o.x,
-        oz = s.z - o.z,
-        l = Math.hypot(ox, oz);
-      if (l < 3 && l > 1e-3) {
-        s.vx += (ox / l) * (3 - l) * dt * 14;
-        s.vz += (oz / l) * (3 - l) * dt * 14;
+    if (mood !== "leap")
+      for (const o of d.stalkers) {
+        if (o === s || o.mood === "gone") continue;
+        const ox = s.x - o.x,
+          oz = s.z - o.z,
+          l = Math.hypot(ox, oz);
+        if (l < 3.4 && l > 1e-3) {
+          s.vx += (ox / l) * (3.4 - l) * dt * 14;
+          s.vz += (oz / l) * (3.4 - l) * dt * 14;
+        }
       }
-    }
     const next = { x: s.x + s.vx * dt, z: s.z + s.vz * dt },
       ax = next.x - p.x,
       az = next.z - p.z,
       clear = Math.hypot(ax, az);
-    // Its head goes a long way in front of it, so it stops short of you.
-    if (clear < reach && clear > 1e-3 && Math.abs(p.y - s.y) < 3) {
+    // Its head goes a long way in front of it, so it stops short of you, unless
+    // you have just let it go by.
+    if (!through && mood !== "leap" && clear < reach && clear > 1e-3 && Math.abs(p.y - s.y) < 3) {
       const out = Math.min(reach - clear, dt * 9) / clear;
       next.x += ax * out;
       next.z += az * out;
@@ -1850,24 +2143,167 @@ export class Rifts {
       s.x = next.x;
       s.z = next.z;
     }
-    const speed = Math.hypot(s.vx, s.vz);
+    const speed = Math.hypot(s.vx, s.vz),
+      turn = mood === "leap" || mood === "stagger" ? 0 : mood === "gore" ? 15 : 6 * (0.4 + 0.6 * slow);
     s.y = ease(s.y, this.land.height(s.x, s.z), 12, dt);
-    s.yaw += Math.atan2(Math.sin(face - s.yaw), Math.cos(face - s.yaw)) * (1 - Math.exp(-(s.mood === "leap" ? 1 : 6) * dt));
+    s.yaw += Math.atan2(Math.sin(face - s.yaw), Math.cos(face - s.yaw)) * (1 - Math.exp(-turn * dt));
     s.pace = ease(s.pace, clamp(speed / 4), 7, dt);
     s.phase += speed * dt * 0.42;
-    s.low = ease(s.low, low, 9, dt);
+    s.low = ease(s.low, low, low > s.low ? 13 : 9, dt);
     s.leap = ease(s.leap, leap, 16, dt);
+    s.tilt = ease(s.tilt, tilt, 11, dt);
     return attacking;
   }
+
+  // ---- orbs
+
+  private loose(d: Door, s: Stalker, prey: Orb["prey"]) {
+    const x = s.x - Math.sin(s.yaw) * 1.5,
+      y = s.y + 2.1,
+      z = s.z - Math.cos(s.yaw) * 1.5,
+      l = Math.hypot(prey.x - x, prey.y + 1.2 - y, prey.z - z) || 1,
+      v = 11.5;
+    this.orbs.push({
+      x,
+      y,
+      z,
+      vx: ((prey.x - x) / l) * v,
+      vy: ((prey.y + 1.2 - y) / l) * v,
+      vz: ((prey.z - z) / l) * v,
+      age: 0,
+      door: d,
+      from: s,
+      prey,
+      back: false,
+    });
+    this.onOrb([x, y, z], false);
+  }
+  // Send one back the way it came, faster than it arrived.
+  private turn(o: Orb, fires: FireShow | null) {
+    o.back = true;
+    o.age = 0;
+    const l = Math.hypot(o.from.x - o.x, o.from.y + 1.3 - o.y, o.from.z - o.z) || 1;
+    o.vx = ((o.from.x - o.x) / l) * 24;
+    o.vy = ((o.from.y + 1.3 - o.y) / l) * 24;
+    o.vz = ((o.from.z - o.z) / l) * 24;
+    fires?.burst(o.x, o.y, o.z, 44, 4, gold, 9);
+    fires?.burst(o.x, o.y, o.z, 20, 2.6, shot, 7);
+    this.onOrb([o.x, o.y, o.z], true);
+  }
+  // Bat back whatever is in the air around a point.
+  deflect(at: V, radius: number, fires: FireShow | null) {
+    let n = 0;
+    for (const o of this.orbs)
+      if (!o.back && Math.hypot(o.x - at[0], o.y - at[1], o.z - at[2]) < radius) {
+        this.turn(o, fires);
+        n++;
+      }
+    return n;
+  }
+  private fly(dt: number, c: RiftContext) {
+    const { player: p, fires } = c;
+    for (let i = this.orbs.length - 1; i >= 0; i--) {
+      const o = this.orbs[i],
+        to = o.back ? o.from : o.prey;
+      o.age += dt;
+      let gone = o.age > 3.2 || !this.doors.has(o.door.spot.id) || !o.door.awake;
+      const v = Math.hypot(o.vx, o.vy, o.vz) || 1,
+        tx = to.x - o.x,
+        ty = to.y + 1.2 - o.y,
+        tz = to.z - o.z,
+        far = Math.hypot(tx, ty, tz) || 1;
+      // It leans after you, but not enough to follow a step at the last moment.
+      const pull = (o.back ? 9 : far > 4 ? 1.3 : 0) * dt;
+      o.vx += ((tx / far) * v - o.vx) * Math.min(1, pull);
+      o.vy += ((ty / far) * v - o.vy) * Math.min(1, pull);
+      o.vz += ((tz / far) * v - o.vz) * Math.min(1, pull);
+      o.x += o.vx * dt;
+      o.y += o.vy * dt;
+      o.z += o.vz * dt;
+      if (o.y < this.land.height(o.x, o.z) + 0.1) gone = true;
+      if (o.back) {
+        if (far < 1.3 && o.from.mood !== "gone") {
+          gone = true;
+          const at: V = [o.x - o.vx, o.y, o.z - o.vz];
+          this.hurt(o.door, o.from, { damage: 30, breaks: 1, push: 5, heavy: true }, at, true, fires);
+        }
+      } else {
+        const px = p.x - o.x,
+          py = clamp(o.y, p.y + 0.3, p.y + 1.7) - o.y,
+          pz = p.z - o.z,
+          near = Math.hypot(px, py, pz),
+          ahead = -(px * c.dir[0] + pz * c.dir[2]);
+        if (c.cutting && near < 3.4 && ahead > near * 0.35) this.turn(o, fires);
+        else if (near < 0.72) {
+          const h = Math.hypot(o.vx, o.vz) || 1,
+            how = c.defend(o.vx / h, o.vz / h);
+          this.onClash(how, o.vx / h, o.vz / h);
+          if (how === "parry") this.turn(o, fires);
+          else if (how !== "slip") gone = true;
+          else o.prey = { x: o.x + o.vx * 9, y: o.y, z: o.z + o.vz * 9 };
+        }
+      }
+      if (gone) {
+        fires.burst(o.x, o.y, o.z, 46, 3.2, o.back ? gold : shot, 6);
+        this.orbs.splice(i, 1);
+        continue;
+      }
+      const main = o.back ? gold : shot,
+        beat = 0.85 + 0.15 * Math.sin(this.age * 31);
+      this.glints.push({ x: o.x, y: o.y, z: o.z, size: 1.9 * beat, colour: main, level: 1.5 });
+      this.glints.push({ x: o.x, y: o.y, z: o.z, size: 0.85, colour: o.back ? white : violet, level: 2.2 });
+      this.fires.push({ x: o.x, y: o.y, z: o.z, size: 1, level: -1.5 * beat, tint: main, reach: 9 });
+      for (let k = Math.random() < (dt * 90) % 1 ? Math.ceil(dt * 90) : Math.floor(dt * 90); k > 0; k--) {
+        const u = Math.random();
+        fires.spark(
+          o.x - o.vx * dt * u + (Math.random() - 0.5) * 0.34,
+          o.y - o.vy * dt * u + (Math.random() - 0.5) * 0.34,
+          o.z - o.vz * dt * u + (Math.random() - 0.5) * 0.34,
+          o.vx * 0.12 + (Math.random() - 0.5),
+          o.vy * 0.12 + (Math.random() - 0.5),
+          o.vz * 0.12 + (Math.random() - 0.5),
+          0.35 + Math.random() * 0.5,
+          0.03 + Math.random() * 0.04,
+          Math.random() < 0.6 ? main : o.back ? white : violet,
+          5,
+          0.2,
+        );
+      }
+    }
+  }
+  // Riding the flame straight through one of them.
+  private ram(c: RiftContext) {
+    const { ride } = c.magic,
+      { player: p, fires } = c;
+    if (!ride) return;
+    let met = this.rammed.get(ride);
+    if (!met) this.rammed.set(ride, (met = new Set()));
+    for (const d of this.doors.values())
+      if (d.awake)
+        for (const s of d.stalkers) {
+          if (s.mood === "gone" || s.form < 0.4 || met.has(s)) continue;
+          if (Math.hypot(s.x - p.x, s.z - p.z) > 2.7 || Math.abs(s.y - p.y) > 3) continue;
+          met.add(s);
+          const exposed = s.mood === "stagger" || s.shadow < 0.72,
+            from: V = [p.x, p.y + 1, p.z];
+          fires.burst(s.x, s.y + 1.3, s.z, 90, 5.5, blaze, 9);
+          this.onRam([s.x, s.y + 1.3, s.z]);
+          this.hurt(d, s, { damage: 22, breaks: exposed ? 1 : 0.35, push: 4, heavy: true }, from, true, fires);
+          // One already on its knees stays there for longer.
+          if (s.mood === "stagger") s.until = this.age + reeling;
+        }
+  }
+
   private show(s: Stalker) {
     const here = s.form > 0.01;
     s.mesh.visible = here;
     s.cloak.visible = here && s.shadow > 0.02;
     if (!here) return;
-    s.mesh.position.set(s.x - this.ox, s.y + s.leap * 0.75, s.z - this.oz);
-    s.mesh.rotation.y = s.yaw;
+    // Rearing turns it about its hind feet, and kneeling about its front ones.
+    s.mesh.position.set(s.x - this.ox, s.y + s.leap * 0.75 + Math.sin(Math.abs(s.tilt)) * 0.7, s.z - this.oz);
+    s.mesh.rotation.set(s.tilt, s.yaw, s.mood === "stagger" ? Math.sin(this.age * 3.1) * 0.05 : 0);
     s.cloak.position.copy(s.mesh.position);
-    s.cloak.rotation.y = s.yaw;
+    s.cloak.rotation.copy(s.mesh.rotation);
     s.pose.set(s.phase, s.pace, s.low, s.leap);
     s.shape.set(s.form, s.shadow, s.flash, s.shape.w);
   }
@@ -1884,7 +2320,7 @@ export class Rifts {
     if (mine) {
       d.owed += eased;
       if (d.owed > 0.06 || d.open < 0.08) {
-        this.onEvent({ kind: "seal", id: d.spot.id, amount: d.owed });
+        this.tell({ kind: "seal", id: d.spot.id, amount: d.owed }, d.open < 0.08);
         d.owed = 0;
       }
     }
@@ -1941,30 +2377,41 @@ export class Rifts {
 
   // ---- what the player and everybody else can do
 
-  // Light let go all at once. Strips shadow, hurts what is left bare, and leans on doors.
+  // Light let go all at once. Strips shadow, burns what is left bare, and leans on doors.
   applyLightPulse(x: number, y: number, z: number, radius: number, power: number, fires: FireShow | null = null) {
     let hits = 0;
     for (const d of this.doors.values()) {
       if (!d.awake) continue;
       for (const s of d.stalkers) {
         const far = Math.hypot(s.x - x, s.y + 1.2 - y, s.z - z);
-        if (s.mood === "gone" || far > radius) continue;
-        const f = power * (1 - (far / radius) * 0.7);
-        s.shadow = clamp(s.shadow - f);
+        if (s.mood === "gone" || s.form < 0.4 || far > radius) continue;
+        const f = power * (1 - (far / radius) * 0.7) * (this.age < s.wary ? 0.45 : 1);
         hits++;
-        if (s.shadow < bare) this.hurt(d, s, 46 * f, [x, y, z], true, fires);
+        this.hurt(d, s, { damage: 14 * f, breaks: f, push: 2.4 * f, heavy: false }, [x, y, z], true, fires);
       }
       const far = Math.hypot(d.spot.x - x, d.spot.y + 1 - y, d.spot.z - z);
       if (far < radius) this.lean(d, 0.24 * power * (1 - (far / radius) * 0.6), true);
     }
+    // Loose shadow in the air does not survive it.
+    for (const o of this.orbs)
+      if (!o.back && Math.hypot(o.x - x, o.y - y, o.z - z) < radius) o.age = 9;
     return hits;
   }
   // Everything within reach of a blade, `width` radians to either side of `dir`.
-  cleaveArc(origin: V, dir: V, range: number, width: number, damage = 36, fires: FireShow | null = null): Cleave {
-    const done: Cleave = { hits: 0, kills: 0, at: null };
+  // Nothing in `spared` is touched, and whatever is touched is added to it.
+  cleaveArc(
+    origin: V,
+    dir: V,
+    range: number,
+    width: number,
+    blow: Blow,
+    fires: FireShow | null = null,
+    spared: Set<string> | null = null,
+  ): Cleave {
+    const done: Cleave = { hits: 0, open: 0, kills: 0, at: null };
     for (const d of this.doors.values())
       for (const s of d.stalkers) {
-        if (s.mood === "gone") continue;
+        if (s.mood === "gone" || spared?.has(s.key)) continue;
         const dx = s.x - origin[0],
           dz = s.z - origin[2],
           far = Math.hypot(dx, dz);
@@ -1972,12 +2419,44 @@ export class Rifts {
         if (far > range + 0.9 || Math.abs(s.y + 1.2 - origin[1]) > 2.4) continue;
         const off = Math.abs(Math.atan2(dx * dir[2] - dz * dir[0], dx * dir[0] + dz * dir[2]));
         if (far > 1.2 && off > width) continue;
-        if (!this.hurt(d, s, damage, origin, true, fires)) continue;
+        const open = s.mood === "stagger";
+        if (!this.hurt(d, s, blow, origin, true, fires)) continue;
+        spared?.add(s.key);
         done.hits++;
+        if (open) done.open++;
         if (s.hp <= 0) done.kills++;
         done.at ??= [s.x, s.y + 1.3, s.z];
       }
     return done;
+  }
+  foeWithin(x: number, z: number, radius: number) {
+    for (const d of this.doors.values())
+      if (d.awake && d.stalkers.some((s) => s.mood !== "gone" && Math.hypot(s.x - x, s.z - z) < radius)) return true;
+    return false;
+  }
+  // Whichever of them the player is fighting, if any.
+  foe(eye: V, dir: V): Foe | null {
+    let best = 1e9,
+      found: Stalker | null = null;
+    for (const d of this.doors.values())
+      if (d.awake)
+        for (const s of d.stalkers) {
+          if (s.mood === "gone" || s.form < 0.4 || Math.abs(s.y - eye[1]) > 6) continue;
+          const dx = s.x - eye[0],
+            dz = s.z - eye[2],
+            far = Math.hypot(dx, dz) || 1,
+            ahead = (dx * dir[0] + dz * dir[2]) / far;
+          if (far > 13 || far - ahead * 7 > best) continue;
+          best = far - ahead * 7;
+          found = s;
+        }
+    if (!found) return null;
+    const s = found;
+    return {
+      shadow: clamp((s.shadow - bare) / (1 - bare)),
+      strength: clamp(s.hp / 100),
+      stagger: s.mood === "stagger" ? clamp((s.until - this.age) / reeling) : 0,
+    };
   }
   // A stalker close to where somebody is looking, for a flame thrown at it.
   mark(eye: V, dir: V, wide: number, range: number): V | null {
@@ -2043,10 +2522,14 @@ export class Rifts {
       if (d.open < 0.08) this.seal(d);
       return;
     }
-    const s = d.stalkers.find((q) => q.key === e.id);
+    const broken = e.id.endsWith("!"),
+      s = d.stalkers.find((q) => q.key === (broken ? e.id.slice(0, -1) : e.id));
     if (!s || s.mood === "gone") return;
+    // Somebody else has opened it up, for everybody.
+    if (broken) return this.stagger(s, false, fires);
     s.hp -= Math.min(e.amount, 100);
-    s.shadow = Math.max(0, s.shadow - 0.13);
+    // Whether that breaks it is for them to say.
+    if (s.mood !== "stagger") s.shadow = Math.max(bare + 0.02, s.shadow - 0.1);
     s.flash = 1;
     fires?.burst(s.x, s.y + 1.3, s.z, 18, 2.6, gold, 6, true);
     if (s.hp <= 0) this.banish(d, s, fires);
@@ -2077,6 +2560,9 @@ export class Rifts {
     const { player: p, fires } = c,
       lights = this.lights(c);
     this.settle(p.x, p.z, p.y);
+    this.post(dt);
+    this.ram(c);
+    this.fly(dt, c);
     for (const d of this.doors.values()) {
       const { spot } = d,
         rift = spot.kind === "rift",
@@ -2179,7 +2665,7 @@ export class Rifts {
         1.2,
       );
     }
-    let busy = d.stalkers.some((s) => s.mood === "gather" || s.mood === "leap");
+    let busy = d.stalkers.some(committed);
     for (const s of d.stalkers) busy = this.hunt(dt, d, s, c, lights, busy) || busy;
 
     // Everybody whose hands or light are on the door.
@@ -2199,7 +2685,7 @@ export class Rifts {
     }
     if (hands) force += 0.21;
     if (flame) force += 0.15;
-    if (beam) force += 0.32;
+    if (beam) force += 0.5;
     for (const o of c.company) {
       if (o.echo) continue;
       const lit = !!(o.state & bits.out) && reaching(o.fx, o.fy, o.fz, 4.5);
@@ -2208,7 +2694,7 @@ export class Rifts {
       const swing = !!(o.state & bits.strike);
       if (!this.told && swing && !this.swung.get(o))
         for (const s of d.stalkers)
-          if (Math.hypot(s.x - o.x, s.z - o.z) < 3.2) this.hurt(d, s, 36, [o.x, o.y, o.z], false, fires);
+          if (Math.hypot(s.x - o.x, s.z - o.z) < 3.2) this.hurt(d, s, byWord, [o.x, o.y, o.z], false, fires);
       this.swung.set(o, swing);
     }
     d.helpers = others + (force ? 1 : 0);
@@ -2259,14 +2745,44 @@ export class Rifts {
         colour: crimson,
         level: s.form * (0.5 + s.low * 0.7),
       });
+    // The warning: a star between its horns, from crimson to gold as it comes.
+    if (s.omen > 0.02 && s.mood !== "stagger") {
+      const o = s.omen,
+        flash = smooth(0.62, 0.74, o) * smooth(1, 0.8, o),
+        up = s.mood === "rear" ? 2.75 : 1.85 - s.low * 0.45,
+        ahead = s.mood === "rear" ? 0.75 : 1.4;
+      omen.copy(s.mood === "rear" ? shot : crimson).lerp(blaze, s.mood === "rear" ? 0 : smooth(0.35, 0.72, o));
+      const at = { x: s.x + nx * ahead, y: s.y + up + s.leap * 0.75, z: s.z + nz * ahead };
+      this.glints.push({ ...at, size: 0.6 + o * 0.7 + flash * 1.6, colour: omen.clone(), level: 0.5 + o * 0.6 + flash * 1.1 });
+      this.fires.push({ ...at, size: 1, level: -(0.25 + o * 0.35 + flash * 0.5), tint: omen.clone(), reach: 8 });
+      if (Math.random() < 0.5) {
+        const a = Math.random() * 6.283,
+          b = Math.random() * 2 - 1,
+          w = 0.9 + Math.random() * 0.5;
+        // Drawn in towards it.
+        c.fires.spark(
+          at.x + Math.cos(a) * w,
+          at.y + b * w,
+          at.z + Math.sin(a) * w,
+          -Math.cos(a) * w * 3.4,
+          -b * w * 3.4,
+          -Math.sin(a) * w * 3.4,
+          0.34,
+          0.03,
+          omen.clone(),
+          7,
+          0,
+        );
+      }
+    }
     if (shown > 0.05)
       this.glints.push({
         x: s.x + nx * 0.5,
-        y: s.y + 1.42 + s.leap * 0.75,
+        y: s.y + 1.42 - s.low * 0.25 + s.leap * 0.75,
         z: s.z + nz * 0.5,
-        size: 0.7,
+        size: s.mood === "stagger" ? 1.25 : 0.7,
         colour: gold,
-        level: shown * beat * s.form * 0.75,
+        level: shown * beat * s.form * (s.mood === "stagger" ? 1.7 : 0.75),
       });
   }
 

@@ -1,3 +1,4 @@
+import { quick } from "./combat";
 import type { Ground } from "./ground";
 import { clamp, ease, mix, smooth } from "./noise";
 
@@ -43,6 +44,9 @@ export class Player {
   eye = 1.7;
   bob = 0;
   speed = 0;
+  // How much of the usual pace is allowed, as with a guard held up.
+  pace = 1;
+  private quickstep: { x: number; z: number; t: number } | null = null;
   private stride = 0;
   private pressed = 0;
   private air = 0;
@@ -58,14 +62,28 @@ export class Player {
     if (this.y < float) this.y = float;
     this.eye = this.y + 1.7;
     this.vx = this.vy = this.vz = 0;
-    this.climbing = null;
+    this.climbing = this.quickstep = null;
     this.flying = false;
     this.gliding = false;
   }
 
+  // Both feet under you, or near enough to push off.
+  get sure() {
+    return (this.onGround || this.air < 0.18) && !this.swimming && !this.flying && !this.climbing;
+  }
+  // A short dash along the ground, in a direction of length one.
+  dash(x: number, z: number) {
+    this.quickstep = { x, z, t: 0 };
+  }
+  // The weight of a blow carries the body with it.
+  shove(x: number, z: number) {
+    this.vx += x;
+    this.vz += z;
+  }
+
   // Launch smoothly into the air (used by vertical flame flight and Gale Ascent).
   launch(vx: number, vy: number, vz: number, startFlight = false) {
-    this.climbing = null;
+    this.climbing = this.quickstep = null;
     this.onGround = false;
     this.swimming = false;
     this.vx = vx;
@@ -148,7 +166,7 @@ export class Player {
       }
     }
 
-    let top = wish.run ? 7.6 : 4.1;
+    let top = (wish.run && this.pace === 1 ? 7.6 : 4.1) * this.pace;
     if (this.gliding && !this.onGround) top = wish.run ? 11.5 : 8.4;
     if (this.swimming) top *= 0.52;
     else if (this.y < -0.35) top *= mix(1, 0.6, smooth(-0.35, -1, this.y));
@@ -158,8 +176,17 @@ export class Player {
       top *= clamp(1.12 - Math.max(0, slope) * 0.62, 0.3, 1);
     }
     const grip = this.onGround || this.swimming ? 11 : this.gliding ? 4.2 : 2.2;
-    this.vx = ease(this.vx, wx * top, grip, dt);
-    this.vz = ease(this.vz, wz * top, grip, dt);
+    const q = this.quickstep;
+    if (q) {
+      // Off hard, and already slowing by the time it can be steered again.
+      const v = mix(14, 5, smooth(0.25, 1, q.t));
+      this.vx = q.x * v;
+      this.vz = q.z * v;
+      if ((q.t += dt / quick) >= 1 || this.swimming) this.quickstep = null;
+    } else {
+      this.vx = ease(this.vx, wx * top, grip, dt);
+      this.vz = ease(this.vz, wz * top, grip, dt);
+    }
 
     const before = { x: this.x, z: this.z };
     // Short steps, so that running never skips through a wall.

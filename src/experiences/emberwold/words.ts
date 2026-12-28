@@ -70,8 +70,10 @@ export const meeting: Lesson = {
 export const doors: Record<"rift" | "portal", Lesson> = {
   rift: {
     title: "Something has forced this door",
-    mouse: "Light burns the shadow off them. Then use the sword, F. Hold E to push the door shut.",
-    touch: "Light burns the shadow off them. Then use the sword. Rest your flame by the door to shut it.",
+    mouse:
+      "When one crouches and glints, parry with R or step aside with C. Light and parries break its shadow: then cut it down with the sword, F, and your spells. Hold E to push the door shut.",
+    touch:
+      "When one crouches and glints, raise your guard to parry or step aside. Light and parries break its shadow: then cut it down. Rest your flame by the door to shut it.",
   },
   portal: {
     title: "A door with another sky behind it",

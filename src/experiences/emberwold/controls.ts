@@ -9,7 +9,12 @@ export interface Commands {
   // Lean on whatever is close at hand, or else send the flame.
   use(): void;
   recall(): void;
-  sword(): void;
+  // Pressing starts a cut, and letting go looses one that was held back.
+  sword(down: boolean): void;
+  guard(down: boolean): void;
+  dodge(): void;
+  // Whatever was being held has been let go without meaning anything by it.
+  drop(): void;
   hail(): void;
   spell(index: number): void;
   chat(): void;
@@ -76,6 +81,7 @@ export class Controls {
         if (e.altKey || e.metaKey || e.ctrlKey) {
           // Clear held movement keys whenever modifier shortcuts (e.g. Cmd+Tab / Ctrl+Tab) fire.
           this.held.clear();
+          on.drop();
           return;
         }
         if (e.target instanceof HTMLElement && e.target.closest("button, input") && e.code === "Space")
@@ -94,7 +100,10 @@ export class Controls {
           Tab: () => this.free(() => on.map()),
           KeyE: () => on.use(),
           KeyQ: () => on.recall(),
-          KeyF: () => on.sword(),
+          KeyF: () => on.sword(true),
+          KeyR: () => on.guard(true),
+          KeyC: () => on.dodge(),
+          KeyV: () => on.dodge(),
           KeyH: () => on.hail(),
           KeyN: () => on.sound(),
           KeyG: () => on.fullscreen(),
@@ -112,7 +121,27 @@ export class Controls {
       },
       { signal },
     );
-    window.addEventListener("keyup", (e) => this.held.delete(e.code), { signal });
+    window.addEventListener(
+      "keyup",
+      (e) => {
+        this.held.delete(e.code);
+        if (e.code === "KeyF") on.sword(false);
+        else if (e.code === "KeyR") on.guard(false);
+      },
+      { signal },
+    );
+    // Pointer events only tell of the first button down and the last one up, and
+    // the sword is often swung while another is held.
+    canvas.addEventListener(
+      "mousedown",
+      (e) => {
+        if (e.button !== 2 || !on.playing()) return;
+        on.hand("mouse");
+        on.sword(true);
+      },
+      { signal },
+    );
+    window.addEventListener("mouseup", (e) => e.button === 2 && on.sword(false), { signal });
     window.addEventListener("blur", () => this.release(), { signal });
     window.addEventListener("focus", () => this.release(), { signal });
     window.addEventListener("pagehide", () => this.release(), { signal });
@@ -160,11 +189,9 @@ export class Controls {
         on.hand(touch ? "touch" : "mouse");
         if (this.locked) {
           if (e.button === 0) on.flame();
-          else if (e.button === 2) on.sword();
           else if (e.button === 1) on.recall();
           return;
         }
-        if (!touch && e.button === 2) return on.sword();
         if (e.button !== 0) return;
         const r = canvas.getBoundingClientRect(),
           stick =
@@ -300,11 +327,12 @@ export class Controls {
         rx * Math.abs(rx) * dt * 3.3 * this.sensitivity,
         ry * Math.abs(ry) * dt * 2.4 * this.sensitivity,
       );
-    const now = [0, 1, 2, 3, 5, 7, 8, 9, 10, 12].reduce<boolean[]>(
+    const now = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12].reduce<boolean[]>(
         (list, i) => ((list[i] = down(i)), list),
         [],
       ),
-      hit = (i: number) => now[i] && !this.pad[i];
+      hit = (i: number) => now[i] && !this.pad[i],
+      left = (i: number) => !now[i] && !!this.pad[i];
     if (Math.hypot(lx, ly) < 0.3) this.padRun = false;
     if (hit(10)) this.padRun = !this.padRun;
     w.run ||= this.padRun;
@@ -312,6 +340,10 @@ export class Controls {
     w.hours ||= down(6);
     const casts = hit(7) || hit(5),
       strikes = hit(2),
+      looses = left(2),
+      guards = hit(4),
+      lowers = left(4),
+      steps = hit(11),
       back = hit(1),
       call = hit(12),
       map = hit(8) || hit(3),
@@ -319,7 +351,11 @@ export class Controls {
     this.pad = now;
     w.push ||= now[7] || now[5];
     if (casts) on.use();
-    if (strikes) on.sword();
+    if (strikes) on.sword(true);
+    if (looses) on.sword(false);
+    if (guards) on.guard(true);
+    if (lowers) on.guard(false);
+    if (steps) on.dodge();
     if (back) on.recall();
     if (call) on.hail();
     if (map) this.free(() => on.map());
@@ -329,6 +365,7 @@ export class Controls {
     this.held.clear();
     this.fingers.clear();
     this.buttons.clear();
+    this.on.drop();
   }
   dispose() {
     this.events.abort();

@@ -28,9 +28,9 @@ export interface SpellMeta {
 export const spellBook: readonly SpellMeta[] = [
   { id: 0, key: "1", name: "Ember Flight", hint: "Send flame anywhere (even skyward), cast again to ride", cooldown: 0 },
   { id: 1, key: "2", name: "Gale Ascent", hint: "Soar freely through the sky (Space climbs, Shift boosts)", cooldown: 1.2 },
-  { id: 2, key: "3", name: "Sunblade Cleave", hint: "Blazing solar arc that fells trees and cleaves shadow", cooldown: 1.4 },
+  { id: 2, key: "3", name: "Sunblade Cleave", hint: "Blazing solar arc. On a staggered stalker it shatters onto the rest", cooldown: 1.4 },
   { id: 3, key: "4", name: "Starfall Nova", hint: "Radiant pillar & shockwave that strips darkness", cooldown: 4.5 },
-  { id: 4, key: "5", name: "Sanctuary Beam", hint: "Focused beam of light to expose monsters & seal doors", cooldown: 2.2 },
+  { id: 4, key: "5", name: "Sanctuary Beam", hint: "Focused beam that slows and exposes stalkers & seals doors", cooldown: 2.2 },
 ];
 
 const solarGold = new Color(1, 0.72, 0.24);
@@ -53,6 +53,8 @@ interface SlashWave {
   life: number;
   speed: number;
   radius: number;
+  // Whatever it has already cut.
+  met: Set<string>;
 }
 
 interface NovaPulse {
@@ -290,6 +292,7 @@ void main() {
       life: 0.62 + power * 0.04,
       speed: 32,
       radius: 3.1 + power * 0.25,
+      met: new Set(),
     };
     fires.burst(this.wave.x, this.wave.y, this.wave.z, 34, 3.2, solarGold, 7);
     return true;
@@ -372,8 +375,7 @@ void main() {
     fires: FireShow,
     lamps: (Fire & { d: number })[],
     onTreeFelled?: (count: number) => void,
-    onBeamTick?: (origin: V, dir: V, length: number, dt: number) => void,
-    onWaveTick?: (at: V, radius: number) => void,
+    onWaveTick?: (at: V, dir: V, radius: number, met: Set<string>) => void,
   ) {
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] = Math.max(0, this.cooldowns[i] - dt);
 
@@ -463,7 +465,7 @@ void main() {
             }
           }
         }
-        onWaveTick?.([w.x, w.y, w.z], w.radius + 1.4);
+        onWaveTick?.([w.x, w.y, w.z], [w.dx, w.dy, w.dz], w.radius + 1.4, w.met);
       }
     } else {
       this.slashMesh.visible = false;
@@ -533,7 +535,6 @@ void main() {
         this.beamMat.uniforms.uAlpha.value = Math.min(1, u * 3) * 0.85;
         this.beamMat.uniforms.uTime.value = age;
         if (dt > 0) {
-          onBeamTick?.([b.ox, b.oy, b.oz], [b.dx, b.dy, b.dz], b.length, dt);
           if (Math.random() < dt * 28) {
             const dist = 2 + Math.random() * (b.length - 3);
             fires.spark(

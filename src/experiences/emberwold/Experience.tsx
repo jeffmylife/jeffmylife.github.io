@@ -10,11 +10,13 @@ import {
   Map as MapIcon,
   Minimize,
   Pause,
+  Shield,
   Shuffle,
   Sun,
   Swords,
   Volume2,
   VolumeX,
+  Wind,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -23,6 +25,7 @@ import { tintOf } from "./company";
 import type { Hand } from "./controls";
 import type { Game, Graphics } from "./game";
 import { kinds, type Site } from "./land";
+import type { Foe } from "./rifts";
 import {
   invent,
   invited,
@@ -66,7 +69,9 @@ const keys: Record<Hand, [string, string][]> = {
     ["Click or E", "Cast selected spell / follow flame"],
     ["1 – 5", "Switch spell (Flight, Gale, Sunblade, Nova, Beam)"],
     ["Q", "Retract flame early (also auto-returns)"],
-    ["Right click or F", "Swing the sword"],
+    ["Right click or F", "Sword: tap three times for a combo, hold for a heavy cut"],
+    ["R", "Guard. Raise it just before a blow lands to parry"],
+    ["C or V", "Quickstep dodge, the way you are walking"],
     ["T", "Hurry the hours, once learned"],
     ["H", "Call to other travellers"],
     ["Enter", "Whisper to who meets your gaze"],
@@ -77,6 +82,8 @@ const keys: Record<Hand, [string, string][]> = {
     ["Right thumb", "Look around"],
     ["Tap", "Send the flame, then follow it"],
     ["Arrow button", "Jump and climb"],
+    ["Swords button", "Tap for a combo, hold for a heavy cut"],
+    ["Shield, wind", "Guard or parry, and dodge, in a fight"],
     ["Sun button", "Hurry the hours, once learned"],
     ["Flame button", "Call to other travellers"],
   ],
@@ -86,7 +93,9 @@ const keys: Record<Hand, [string, string][]> = {
     ["Right trigger", "Send the flame, then follow it"],
     ["B or circle", "Call the flame back"],
     ["A or cross", "Jump and climb"],
-    ["X or square", "Swing the sword"],
+    ["X or square", "Sword: tap three times for a combo, hold for a heavy cut"],
+    ["Left bumper", "Guard. Raise it just before a blow lands to parry"],
+    ["Press right stick", "Quickstep dodge"],
     ["Left trigger", "Hurry the hours, once learned"],
     ["Y or triangle", "Map"],
   ],
@@ -122,6 +131,8 @@ function lessonText(lesson: Lesson, hand: Hand): string {
       .replace("Hold T", "Hold the left trigger")
       .replace("Hold E", "Hold the right trigger")
       .replace("the sword, F", "the sword, X")
+      .replace("parry with R", "parry with the left bumper")
+      .replace("aside with C", "aside with the right stick pressed")
       .replace("Press H", "Press up on the pad");
   return lesson.mouse;
 }
@@ -189,6 +200,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
   const [flight, setFlight] = useState(1);
   const [rest, setRest] = useState(0);
   const [gazeNear, setGazeNear] = useState(false);
+  const [foe, setFoe] = useState<Foe | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState("");
   const [whisper, setWhisper] = useState<{ key: number; text: string } | null>(null);
@@ -492,6 +504,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
               setFlight(s.flight);
               setRest(s.rest);
               setGazeNear(s.gazeNear);
+              setFoe(s.foe);
             },
             people: (count) => onPeople(count),
             say: (line, lesson) => onSay(line, lesson),
@@ -652,6 +665,12 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
             </p>
           )}
           {hand !== "touch" && <i className={css.dot} data-near={near} data-away={away} />}
+          {foe && (
+            <div className={css.foe} data-open={foe.stagger > 0} aria-hidden="true">
+              <i style={{ transform: `scaleX(${foe.stagger || foe.shadow})` }} />
+              <b style={{ transform: `scaleX(${foe.strength})` }} />
+            </div>
+          )}
           <div
             className={css.notice}
             key={`notice${notice.key}`}
@@ -749,9 +768,19 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                   <Flame size={22} />
                 </button>
               )}
-              <button type="button" aria-label="Swing the sword" onClick={() => engine.current?.sword()}>
+              {foe && (
+                <>
+                  <Hold label="Guard and parry" press={(down) => engine.current?.guard(down)}>
+                    <Shield size={22} />
+                  </Hold>
+                  <button type="button" aria-label="Dodge" onPointerDown={() => engine.current?.dodge()}>
+                    <Wind size={22} />
+                  </button>
+                </>
+              )}
+              <Hold label="Swing the sword" press={(down) => engine.current?.sword(down)}>
                 <Swords size={22} />
-              </button>
+              </Hold>
               <Hold label="Jump and climb" press={(down) => press("jump", down)}>
                 <ArrowUp size={25} />
               </Hold>

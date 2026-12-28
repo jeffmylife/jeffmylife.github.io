@@ -327,11 +327,94 @@ class Instrument {
       this.tone(hz(n), t + i * 0.16, 1.7, 0.03 * near, { attack: 0.03, pan });
     });
   }
-  sword() {
-    const r = this.random();
-    this.tone(340 + r * 40, 0, 0.24, 0.02, { glide: 0.5, attack: 0.06, send: 0 });
+  // Steel through the air. Each cut of a combination has a voice of its own.
+  sword(cut: "sweep" | "back" | "cleave" | "heavy" = "sweep") {
+    const r = this.random(),
+      t = this.c.currentTime + 0.008,
+      [f, long, level, pan] = {
+        sweep: [340, 0.24, 0.026, 0.25],
+        back: [410, 0.22, 0.026, -0.25],
+        cleave: [250, 0.36, 0.042, 0],
+        heavy: [215, 0.42, 0.05, 0.2],
+      }[cut];
+    this.tone(f + r * 40, t, long, level, { glide: 0.42, attack: long * 0.28, pan, send: 0 });
+    this.tone((f + r * 40) * 0.5, t, long * 1.2, level * 0.9, { glide: 0.5, attack: long * 0.3, pan: -pan, send: 0 });
     for (const n of [1, 2.32, 3.77])
-      this.tone(1240 * n, this.c.currentTime + 0.07, 0.5 / n, 0.0045 / n, { attack: 0.02 });
+      this.tone((cut === "back" ? 1390 : 1240) * n, t + 0.05, 0.5 / n, 0.0045 / n, { attack: 0.02, pan: -pan });
+  }
+  // The blade lands on something made of shadow, or on what the shadow hid.
+  bite(open: boolean, heavy: boolean) {
+    const t = this.c.currentTime + 0.004,
+      f = heavy ? 392 : 523,
+      power = heavy ? 1.5 : 1;
+    this.tone(heavy ? 74 : 96, t, heavy ? 0.34 : 0.18, 0.15 * power, { glide: 0.45, attack: 0.003, send: 0 });
+    if (!open) {
+      // Muffled: most of it goes into the smoke.
+      this.tone(196, t, 0.2, 0.05, { glide: 0.55, attack: 0.004, wave: true });
+      this.tone(f * 1.5, t, 0.22, 0.008, { attack: 0.003 });
+      return;
+    }
+    for (const [n, level] of [
+      [1, 1],
+      [1.51, 0.6],
+      [2.74, 0.42],
+      [4.1, 0.2],
+    ])
+      this.tone(f * n, t, (heavy ? 1.1 : 0.6) / n ** 0.6, 0.024 * level * power, { attack: 0.002 });
+    this.glass(heavy ? 81 : 86, t + 0.02, 0.012 * power, 0.2);
+  }
+  // A blow turned aside at the last moment. It rings.
+  parry() {
+    const t = this.c.currentTime + 0.003;
+    this.tone(82, t, 0.4, 0.2, { glide: 0.45, attack: 0.002, send: 0 });
+    for (const [n, level, long] of [
+      [1, 1, 2.4],
+      [1.003, 0.7, 2.2],
+      [2.01, 0.6, 1.5],
+      [2.76, 0.5, 1],
+      [4.07, 0.34, 0.6],
+      [5.4, 0.22, 0.4],
+    ])
+      this.tone(1046 * n, t, long, 0.05 * level, { attack: 0.002, pan: (n - 2.5) * 0.12 });
+    this.glass(93, t + 0.05, 0.016, 0.3);
+  }
+  block() {
+    const t = this.c.currentTime + 0.003,
+      r = this.random() * 30;
+    this.tone(104, t, 0.2, 0.15, { glide: 0.55, attack: 0.003, send: 0 });
+    for (const n of [1, 1.47, 2.56, 3.9]) this.tone((520 + r) * n, t, 0.42 / n ** 0.5, 0.022 / n, { attack: 0.002 });
+  }
+  // Its shadow breaks and falls away.
+  shatter() {
+    const t = this.c.currentTime + 0.01;
+    this.tone(220, t, 0.7, 0.07, { glide: 0.32, attack: 0.006, wave: true });
+    [98, 93, 90, 86, 81, 78, 74].forEach((n, i) => this.glass(n, t + i * 0.032, 0.013, Math.sin(i * 2.3) * 0.7));
+    this.tone(hz(50), t + 0.06, 1.5, 0.05, { attack: 0.03, wave: true });
+  }
+  // What it is about to do can be heard before it does it.
+  tell(kind: "lunge" | "gore" | "orb", long: number, pan = 0) {
+    const t = this.c.currentTime + 0.008,
+      [f, up, level] = { lunge: [116, 3.1, 0.06], gore: [175, 2.1, 0.05], orb: [262, 2.6, 0.032] }[kind];
+    this.tone(f, t, long * 1.15, level, { glide: up, attack: long * 0.8, wave: true, pan });
+    this.tone(f * 1.5, t, long * 1.15, level * 0.5, { glide: up, attack: long * 0.85, pan });
+    // One bright note as it goes past the point of turning back.
+    if (kind !== "orb") this.tone(1480, t + long * 0.68, 0.22, 0.014, { attack: 0.006, pan });
+  }
+  orb(pan = 0) {
+    const t = this.c.currentTime + 0.006;
+    this.tone(330, t, 0.6, 0.05, { glide: 0.4, attack: 0.015, wave: true, pan });
+    this.tone(660, t, 0.4, 0.014, { glide: 0.5, attack: 0.01, pan });
+  }
+  dash() {
+    const t = this.c.currentTime + 0.004;
+    this.tone(300, t, 0.24, 0.05, { glide: 0.36, attack: 0.05, send: 0 });
+    this.tone(150, t, 0.28, 0.05, { glide: 0.5, attack: 0.04, wave: true, send: 0 });
+  }
+  // A held blade has all the fire it can carry.
+  ready() {
+    const t = this.c.currentTime + 0.004;
+    this.glass(86, t, 0.014);
+    this.tone(147, t, 0.5, 0.04, { glide: 1.5, attack: 0.04, wave: true });
   }
   strike(stone: boolean) {
     if (stone)
