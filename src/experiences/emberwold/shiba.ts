@@ -1,4 +1,5 @@
 import {
+  Color,
   Data3DTexture,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -10,10 +11,12 @@ import {
 } from "three";
 import { copiesOf, grain, Poses, Skeleton, skinning, type Bodies, type Copies } from "./bodies";
 import type { Company } from "./company";
+import type { FireShow } from "./fire";
 import type { Ground } from "./ground";
 import type { Land } from "./land";
-import { clamp, ease, mix, smooth } from "./noise";
+import { chance, clamp, ease, mix, smooth } from "./noise";
 import { indexOf, shiba as bones, shibaEye, shibaHead, shibaHeadSize, type V } from "./rig";
+import { haunt } from "./shiba-haunts";
 import { surface, type Surface, type Uniforms } from "./surfaces";
 import { shibaCoats } from "./wire";
 
@@ -26,7 +29,7 @@ export const shibaCoatTints: Record<(typeof shibaCoats)[number], string> = {
 };
 
 const maxShibas = 48;
-const wildTarget = 14;
+const amber = new Color(1, 0.48, 0.12);
 const shortAngle = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 // ---- how a shiba moves
@@ -112,11 +115,11 @@ function pose(s: Skeleton, d: Stance, time: number) {
 
   // The head stays level and looks where it likes while the body works below.
   const nod = Math.sin(t * 2 + 1.1) * 0.03 * go * (1 - leap),
-    tilt = sit * Math.sin(time * 0.43 + d.seed * 31) ** 3 * 0.3,
+    tilt = sit * Math.sin(time * 0.43 + d.seed * 31) ** 5 * 0.16,
     glance = Math.sin(time * 0.37 + d.seed * 11) * Math.sin(time * 0.83 + d.seed * 5) * 0.55 * (1 - go) * (1 - d.excited),
-    lookX = clamp(d.lookX + glance * (1 - Math.min(1, Math.abs(d.lookX) * 2 + d.lookY * 3)), -1.05, 1.05),
+    lookX = clamp(d.lookX + glance * (1 - Math.min(1, Math.abs(d.lookX) * 2 + Math.abs(d.lookY) * 3)), -1.05, 1.05),
     lookY = d.lookY + Math.sin(time * 0.61 + d.seed * 3) * 0.05 * idle;
-  s.bend(b.neck, sit * -0.42 - pitch * 0.35 - leap * 0.22 - trot * 0.06 + lookY * 0.25 + nod, lookX * 0.4, 0);
+  s.bend(b.neck, sit * -0.42 - pitch * 0.35 - leap * 0.22 - trot * 0.06 + lookY * (lookY < 0 ? 0.85 : 0.25) + nod, lookX * 0.4, 0);
   s.face(b.head, lookY * 0.75 - leap * 0.06 + nod * 0.6 - 0.02, lookX * 0.95, tilt);
   const pant = clamp(sit * 0.55 + leap * 0.8 + d.excited * 0.8 + trot * 0.25) * smooth(0.25, 0.6, d.seed + sit * 0.5 + d.excited);
   s.bend(b.jaw, -pant * (0.36 + Math.sin(time * 15 + d.seed * 8) * 0.045));
@@ -201,6 +204,10 @@ const colours = /* glsl */ `
 varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec4 vFlow; varying vec3 vL; varying vec4 vOwn; varying vec3 vCombed;
 uniform highp sampler3D tWool;
 ${grain}
+// Dissolve in small tufts, including in the shadow pass.
+void cut() {
+  if (vOwn.y >= 0. && vOwn.y < 1. && soft3(vL * 62.) > vOwn.y) discard;
+}
 float wool(vec3 p, float fine) { return texture(tWool, p * fine / 32.).r - .5; }
 // Hairs lie along \`lie\`, so the noise is drawn out that way.
 float strands(vec3 p, vec3 lie, float fine) {
@@ -253,22 +260,21 @@ vec3 hairs(vec3 p, float up, float grain) {
   // Paler hair rings each eye.
   vec3 eye = vec3(abs(h.x), h.yz) - EYE;
   float ringed = smoothstep(.021, .009, length(eye));
-  float brow = smoothstep(1.45, coat == 2 ? .7 : .1, length(spot / vec2(.0102, .0072)) + grain * .5) * step(h.z, -.02);
+  float brow = (1. - smoothstep(.25, 1.52, length(spot / vec2(.0102, .0066)) + grain * .55 + patchy * .32)) * step(h.z, -.02);
   // The plume is gold at the root and pale at the tip.
   if (vData.w > .8) pale *= mix(.55, 1.2, up + grain * .5);
   float edge = smoothstep(.28, .8, pale + grain * .35 + patchy * .14), buff = smoothstep(.02, .5, pale + grain * .3 + patchy * .2);
   vec3 main_, cream = vec3(.8, .71, .57);
   if (coat == 2) {
-    // Black and tan: tan brows, cheeks and lower legs, with cream beyond them.
-    main_ = mix(vec3(.012, .0105, .011), vec3(.026, .02, .018), up * .6 + grain * .5);
-    vec3 tan_ = mix(vec3(.27, .112, .034), vec3(.4, .19, .068), up);
-    // The white of the chest is a bow tie, wide at the sides and tied in the middle.
-    float front = smoothstep(-.17, -.215, p.z) * smoothstep(.44, .42, p.y) * smoothstep(.2, .24, p.y);
-    float bow = smoothstep(.018, -.018, abs(p.y - .33) - .026 - abs(p.x) * .7 + patchy * .022 + grain * .012);
-    pale *= mix(1., bow, front);
-    float warm = max(points, brow * 1.2);
-    main_ = mix(main_, tan_, smoothstep(.35, .75, max(warm, smoothstep(.1, .5, pale) * .72) + grain * .22));
-    edge = smoothstep(.42, .85, pale + grain * .3);
+    // Charcoal guard hairs over rust. Let the buff undercoat show through
+    // well before the ivory tips, even where the fur shells end in the distance.
+    main_ = mix(vec3(.011, .010, .012), vec3(.038, .030, .029), up * .65 + grain * .55);
+    vec3 tan_ = mix(vec3(.22, .075, .024), vec3(.49, .235, .080), up);
+    float feather = grain * .21 + patchy * .13;
+    float warm = max(max(points, brow), smoothstep(.0, .55, pale));
+    main_ = mix(main_, tan_, smoothstep(.08, .98, warm + feather));
+    cream = vec3(.71, .573, .405);
+    edge = smoothstep(.34, 1.02, pale + feather);
   } else if (coat == 3) {
     main_ = mix(vec3(.72, .59, .4), vec3(.6, .4, .21), clamp(deep * .85 + smoothstep(.035, .06, h.y) * .4, 0., 1.)); cream = vec3(.84, .78, .68);
   } else {
@@ -293,7 +299,7 @@ vec3 hairs(vec3 p, float up, float grain) {
 
 const moved = /* glsl */ `
 ${skinning}
-attribute vec4 aOwn; // coat, seed, shell height, how much fur is shown
+attribute vec4 aOwn; // coat, spirit visibility (-1 for companions), shell height, how much fur is shown
 varying vec3 vP; varying vec3 vN; varying vec4 vData; varying vec4 vFlow; varying vec3 vL; varying vec4 vOwn; varying vec3 vCombed;
 void main() {
   vec3 p = rested(), n = normal;
@@ -331,7 +337,12 @@ vec3 downy(vec3 col, vec3 n, vec3 v, float ao, float plush) {
   vec3 t = normalize(vCombed + n * .4);
   float th = dot(t, normalize(uLightDir + v)), rim = pow(1. - max(dot(normalize(vN), v), 0.), 3.);
   lit += uLightCol * col * pow(max(1. - th * th, 0.), 18.) * .14 * ao * max(dot(n, uLightDir) + .3, 0.) * sun;
-  return lit + (uHorizon * .3 + uLightCol * .1 * max(dot(-v, uLightDir) + .5, 0.)) * rim * col * ao * plush;
+  // Grazing light catches even the dark guard hairs. A wild spirit keeps
+  // the last amber light in the outer curl of its tail after sunset.
+  vec3 velvet = (uHorizon * .46 + uLightCol * .13 * sun * max(dot(-v, uLightDir) + .5, 0.)) * sqrt(max(col, vec3(.06)));
+  float curl = smoothstep(.77, .96, vData.w) * smoothstep(.42, .54, vL.y) * step(.08, vL.z);
+  float warmth = max(vOwn.y, 0.) * uNight * (.9 + .1 * sin(uTime * 1.8));
+  return lit + (velvet * rim + vec3(1., .39, .09) * warmth * (.085 * rim + .095 * curl + .018 * col)) * ao * plush;
 }
 `;
 
@@ -340,7 +351,6 @@ const hide = (shared: Uniforms, own: Uniforms) =>
     shared,
     moved,
     /* glsl */ `${colours}
-void cut() {}
 #ifndef DEPTH
 ${downy}
 vec3 paint(inout float a) {
@@ -401,7 +411,6 @@ function plush(shared: Uniforms, own: Uniforms) {
     shared,
     moved,
     /* glsl */ `${colours}
-void cut() {}
 #ifndef DEPTH
 ${downy}
 vec3 paint(inout float a) {
@@ -430,31 +439,31 @@ vec3 paint(inout float a) {
   return s;
 }
 
-interface ShibaAgent {
+interface Walker {
   x: number;
   y: number;
   z: number;
   yaw: number;
   speed: number;
-  phase: number;
-  sit: number;
+}
+interface Surroundings extends Walker {
+  sword: boolean;
+  night: number;
+  flame: { x: number; z: number } | null;
+  asleep: (key: string) => boolean;
+}
+interface ShibaAgent extends Walker, Stance {
   coat: number;
-  scale: number;
-  seed: number;
   idleTime: number;
-  excited: number;
-  // Wild behavior fields
-  homeX: number;
-  homeZ: number;
+  lastYaw: number;
+  spirit: number;
+}
+interface Guardian extends ShibaAgent {
+  home: NonNullable<ReturnType<typeof haunt>>;
   targetX: number;
   targetZ: number;
-  goalUntil: number;
-  wantSit: boolean;
-  curious: boolean;
-  lookX: number;
-  lookY: number;
-  turning: number;
-  lastYaw: number;
+  timer: number;
+  mood: "rest" | "watch" | "lead" | "wait" | "arrived" | "flee";
 }
 
 // Metres at which each level of detail takes over, and where the fur ends.
@@ -473,8 +482,10 @@ export class Shibas {
   private companion: ShibaAgent | null = null;
   private companionCoat = 1;
   private readonly remoteCompanions = new Map<number, ShibaAgent>();
-  private readonly wild: ShibaAgent[] = [];
-  private spawned = false;
+  private readonly wild: Guardian[] = [];
+  private readonly visited = new Set<string>();
+  private lastX = Infinity;
+  private lastZ = Infinity;
 
   constructor(
     private readonly land: Land,
@@ -508,261 +519,296 @@ export class Shibas {
     else if (this.companion) this.companion.coat = coat;
   }
 
-  // Call when player hails or wakes a shrine — nearby Shibas hop and wag happily!
+  // Hailing and waking are the only times a companion leaves ember dust.
   excite(x: number, z: number) {
     if (this.companion) this.companion.excited = 1;
-    for (const w of this.wild) {
-      if (Math.hypot(w.x - x, w.z - z) < 42) {
-        w.excited = 0.9;
-        w.curious = true;
-        w.wantSit = false;
-        w.goalUntil = 0;
-      }
-    }
+    for (const w of this.wild) if (w.mood !== "flee" && Math.hypot(w.x - x, w.z - z) < 24) w.excited = 0.65;
   }
 
   private spawnAt(x: number, z: number, yaw: number, coat: number, scale: number, seed: number): ShibaAgent {
-    const h = Math.max(-0.45, this.ground.floor(x, z, this.land.height(x, z) + 2));
+    const y = Math.max(-0.45, this.ground.floor(x, z, this.land.height(x, z) + 2));
     return {
       x,
-      y: h,
+      y,
       z,
       yaw,
-      speed: 0,
-      phase: seed,
-      sit: 0,
       coat,
       scale,
       seed,
+      speed: 0,
+      phase: seed,
+      sit: 0,
       idleTime: 0,
       excited: 0,
-      homeX: x,
-      homeZ: z,
-      targetX: x,
-      targetZ: z,
-      goalUntil: 0,
-      wantSit: false,
-      curious: false,
       lookX: 0,
       lookY: 0,
       turning: 0,
       lastYaw: yaw,
+      spirit: -1,
     };
   }
 
-  private populateWild(px: number, pz: number, yaw: number, initial: boolean) {
-    const forwardX = -Math.sin(yaw),
-      forwardZ = -Math.cos(yaw);
-    let tries = 0;
-    while (this.wild.length < wildTarget && tries++ < 90) {
-      const idx = this.wild.length;
-      const seed = Math.random();
-      let wx: number, wz: number;
-      if (initial && idx < 3) {
-        // Place 3 friendly wild Shibas in scenic spots 12–34 m ahead of the starting view
-        const dist = 12 + idx * 9 + Math.random() * 5;
-        const spread = (idx - 1) * 8 + (Math.random() - 0.5) * 4;
-        wx = px + forwardX * dist - forwardZ * spread;
-        wz = pz + forwardZ * dist + forwardX * spread;
-      } else {
-        const ang = Math.random() * Math.PI * 2;
-        const dist = (initial ? 28 : 58) + Math.random() * 82;
-        wx = px + Math.cos(ang) * dist;
-        wz = pz + Math.sin(ang) * dist;
+  private settle(px: number, pz: number) {
+    if (Math.hypot(px - this.lastX, pz - this.lastZ) < 18) return;
+    this.lastX = px;
+    this.lastZ = pz;
+    // A startled spirit stays away until we leave its part of the land.
+    const nearby = this.land.around(px, pz, 390);
+    for (const key of this.visited) if (!nearby.some((site) => site.key === key)) this.visited.delete(key);
+    for (const site of nearby) {
+      if (this.wild.length >= 2) break;
+      if (this.visited.has(site.key)) continue;
+      const home = haunt(this.land, site);
+      if (!home) {
+        this.visited.add(site.key);
+        continue;
       }
-      const h = this.land.height(wx, wz);
-      if (h < 0.35 || h > 95) continue;
-      // Weighted authentic coat mix: mostly Red (1), plus Black & Tan (2), Cream (3), Sesame (4)
-      const r = Math.random();
-      const coat = r < 0.52 ? 1 : r < 0.72 ? 2 : r < 0.87 ? 3 : 4;
-      const scale = 1.05 + Math.random() * 0.22;
-      const shiba = this.spawnAt(wx, wz, Math.random() * Math.PI * 2, coat, scale, seed);
-      shiba.wantSit = Math.random() < 0.35;
-      shiba.sit = shiba.wantSit ? 1 : 0;
-      shiba.goalUntil = 2 + Math.random() * 7;
-      this.wild.push(shiba);
+      const d = Math.hypot(home.x - px, home.z - pz);
+      if (d > 245 || d < 55) continue;
+      this.visited.add(site.key);
+      const seed = chance(site.i, site.j, this.land.seed + 492),
+        r = chance(site.i, site.j, this.land.seed + 493),
+        coat = r < 0.48 ? 1 : r < 0.71 ? 2 : r < 0.86 ? 3 : 4;
+      this.wild.push({
+        ...this.spawnAt(home.x, home.z, home.yaw, coat, 1.1 + seed * 0.12, seed),
+        home,
+        sit: 1,
+        spirit: 1,
+        mood: "rest",
+        timer: 8 + seed * 13,
+        targetX: home.x,
+        targetZ: home.z,
+      });
     }
   }
 
-  private stepFollower(
-    dog: ShibaAgent,
-    ownerX: number,
-    ownerY: number,
-    ownerZ: number,
-    ownerYaw: number,
-    ownerSpeed: number,
-    dt: number,
-    sideSign: number,
-  ) {
-    // Companion likes to trot happily slightly ahead-right (or beside) so you actually see them!
-    const fx = -Math.sin(ownerYaw),
-      fz = -Math.cos(ownerYaw),
-      rx = Math.cos(ownerYaw),
-      rz = -Math.sin(ownerYaw);
-    const lead = ownerSpeed > 0.6 ? 1.8 : 2.3;
-    const tx = ownerX + fx * lead + rx * (1.35 * sideSign);
-    const tz = ownerZ + fz * lead + rz * (1.35 * sideSign);
-
-    const dx = tx - dog.x,
-      dz = tz - dog.z,
-      dist = Math.hypot(dx, dz),
-      ownerDist = Math.hypot(ownerX - dog.x, ownerZ - dog.z);
-
-    if (ownerDist > 42) {
-      // Teleport seamlessly after flame flight or fast-travel
-      dog.x = tx;
-      dog.z = tz;
-      dog.y = Math.max(-0.45, this.ground.floor(tx, tz, ownerY + 2));
-      dog.speed = 0;
-      dog.sit = 0;
-      return;
+  private move(dog: ShibaAgent, yaw: number, speed: number, sit: boolean, dt: number) {
+    const turn = shortAngle(dog.yaw, yaw);
+    dog.yaw += turn * Math.min(1, dt * (speed ? 5 : 2.4));
+    dog.speed = ease(dog.speed, speed * smooth(1.65, 0.35, Math.abs(turn)), 6, dt);
+    dog.sit = ease(dog.sit, sit && dog.speed < 0.16 && dog.excited < 0.25 && dog.y > -0.1 ? 1 : 0, 5, dt);
+    dog.excited = Math.max(0, dog.excited - dt * 0.58);
+    const beforeX = dog.x,
+      beforeZ = dog.z;
+    if (dog.speed > 0.04) {
+      const step = dog.speed * dt * (1 - dog.sit),
+        x = dog.x - Math.sin(dog.yaw) * step,
+        z = dog.z - Math.cos(dog.yaw) * step;
+      if (dog.spirit < 0 || this.land.height(x, z) > 0.16) {
+        dog.x = x;
+        dog.z = z;
+      } else dog.speed = 0;
     }
-
-    let wantSpeed = 0;
-    if (dist > 1.25 || ownerDist > 4.6) {
-      wantSpeed = clamp((dist - 0.6) * 2.1, 1.4, Math.max(6.2, ownerSpeed * 1.25));
-      const wantYaw = Math.atan2(-dx, -dz);
-      dog.yaw += shortAngle(dog.yaw, wantYaw) * Math.min(1, dt * 6.5);
-      dog.idleTime = 0;
-    } else {
-      dog.idleTime += dt;
-      // Turn gently to look back at their human when settled
-      const toOwner = Math.atan2(-(ownerX - dog.x), -(ownerZ - dog.z));
-      dog.yaw += shortAngle(dog.yaw, toOwner) * Math.min(1, dt * 2.4);
+    const pushed = this.ground.push(dog, dog.y, 0.26, 0.38, 0.72);
+    // If a paw meets a trunk, turn along its edge instead of running in place.
+    if (pushed && dog.speed > 0.4 && Math.hypot(dog.x - beforeX, dog.z - beforeZ) < dog.speed * dt * 0.4) {
+      dog.yaw += (dog.seed < 0.5 ? -1 : 1) * dt * 5;
     }
-
-    dog.speed = ease(dog.speed, wantSpeed, 7, dt);
-    if (dog.speed > 0.06) {
-      dog.x -= Math.sin(dog.yaw) * dog.speed * dt;
-      dog.z -= Math.cos(dog.yaw) * dog.speed * dt;
-      this.ground.push(dog, dog.y, 0.32, 0.55, 0.75);
-    }
-    const targetY = Math.max(-0.42, this.ground.floor(dog.x, dog.z, dog.y + 1.1));
-    dog.y = ease(dog.y, targetY, 14, dt);
-
-    const shouldSit = dog.idleTime > 2.2 && dog.speed < 0.15 && dog.y > -0.1 && dog.excited < 0.25;
-    dog.sit = ease(dog.sit, shouldSit ? 1 : 0, 5, dt);
-    dog.excited = Math.max(0, dog.excited - dt * 0.45);
-    this.watch(dog, ownerX, ownerY + 1.6, ownerZ, dt);
+    const floor = this.ground.floor(dog.x, dog.z, dog.y + 1.1);
+    dog.y = ease(dog.y, Math.max(-0.42, floor), 16, dt);
     this.carryOn(dog, dt);
   }
 
-  private stepWild(dog: ShibaAgent, px: number, pz: number, dt: number, age: number) {
-    const toPlayerX = px - dog.x,
-      toPlayerZ = pz - dog.z,
-      distP = Math.hypot(toPlayerX, toPlayerZ);
+  private stepFollower(dog: ShibaAgent, owner: Walker, dt: number, fires: FireShow) {
+    // Stay just behind the right shoulder. Once settled, looking around
+    // shouldn't send the dog orbiting the traveller.
+    const dx = owner.x - dog.x,
+      dz = owner.z - dog.z,
+      d = Math.hypot(dx, dz),
+      c = Math.cos(owner.yaw),
+      s = Math.sin(owner.yaw),
+      // Allow for the distance the traveller covers while the dog eases in.
+      behind = 0.35 - Math.min(owner.speed, 7.6) * 0.25,
+      tx = dx + c * 1.52 + s * behind,
+      tz = dz - s * 1.52 + c * behind,
+      gap = Math.hypot(tx, tz);
+    if (d > 42) {
+      dog.x += tx;
+      dog.z += tz;
+      dog.y = Math.max(-0.42, this.ground.floor(dog.x, dog.z, owner.y + 2));
+      dog.speed = dog.sit = 0;
+      dog.yaw = dog.lastYaw = owner.yaw;
+      return;
+    }
+    const settled = owner.speed < 0.24 && d > 0.85 && d < 2.4;
+    dog.idleTime = settled ? dog.idleTime + dt : 0;
+    const speed = settled ? 0 : clamp((gap - 0.16) * 3.2, 0, Math.max(3.2, owner.speed * 1.27)),
+      yaw = speed > 0.15 ? Math.atan2(-tx, -tz) : dog.yaw;
+    const phase = dog.phase,
+      excited = dog.excited;
+    this.move(dog, yaw, speed, dog.idleTime > 2, dt);
+    this.watch(dog, owner.x, owner.y + 1.55, owner.z, dt);
+    const landed = excited > 0.45 && dog.excited <= 0.45;
+    if (landed || (dog.excited > 0 && Math.floor(phase * 2) !== Math.floor(dog.phase * 2))) {
+      const side = dog.phase < 0.5 ? 0.08 : -0.08,
+        c = Math.cos(dog.yaw),
+        s = Math.sin(dog.yaw);
+      fires.spark(dog.x + c * side, dog.y + 0.055, dog.z - s * side, 0, 0.21, 0, 1.2, 0.015, amber, 1.3, 0.14);
+    }
+  }
 
-    dog.excited = Math.max(0, dog.excited - dt * 0.35);
-
-    // Friendly wild Shibas notice you within 24 m and curiously trot closer (stopping politely ~3.5 m away)
-    if (distP < 24 && distP > 3.8 && (dog.curious || dog.seed < 0.65)) {
-      dog.curious = true;
-      dog.wantSit = false;
-      dog.targetX = px - (toPlayerX / distP) * 3.4;
-      dog.targetZ = pz - (toPlayerZ / distP) * 3.4;
-    } else if (distP <= 3.8) {
-      // Politely sit and wag tail while looking up at the traveller!
-      dog.wantSit = true;
-      dog.targetX = dog.x;
-      dog.targetZ = dog.z;
-      const toPlayerYaw = Math.atan2(-toPlayerX, -toPlayerZ);
-      dog.yaw += shortAngle(dog.yaw, toPlayerYaw) * Math.min(1, dt * 3.5);
-    } else {
-      dog.curious = false;
-      if (age >= dog.goalUntil) {
-        if (Math.random() < 0.38) {
-          dog.wantSit = true;
-          dog.targetX = dog.x;
-          dog.targetZ = dog.z;
-          dog.goalUntil = age + 4 + Math.random() * 6;
-        } else {
-          dog.wantSit = false;
-          const a = Math.random() * Math.PI * 2,
-            r = 5 + Math.random() * 16;
-          const nx = dog.homeX + Math.cos(a) * r,
-            nz = dog.homeZ + Math.sin(a) * r;
-          if (this.land.height(nx, nz) > 0.35) {
-            dog.targetX = nx;
-            dog.targetZ = nz;
-          }
-          dog.goalUntil = age + 5 + Math.random() * 8;
+  private stepWild(dog: Guardian, s: Surroundings, dt: number, age: number, fires: FireShow) {
+    const dx = s.x - dog.x,
+      dz = s.z - dog.z,
+      d = Math.hypot(dx, dz),
+      back = Math.atan2(-dx, -dz),
+      { home } = dog,
+      { site } = home,
+      left = Math.hypot(site.door.x - dog.x, site.door.z - dog.z),
+      toward = Math.atan2(dog.x - site.door.x, dog.z - site.door.z),
+      flame = s.flame,
+      lure = flame && Math.hypot(flame.x - dog.x, flame.z - dog.z) < 18;
+    dog.timer -= dt;
+    let yaw = dog.yaw,
+      speed = 0,
+      sit = false,
+      sniff = false;
+    if (dog.mood !== "flee" && ((s.sword && d < 13) || (s.speed > 5.2 && d < 7))) {
+      dog.mood = "flee";
+      dog.timer = 2.1;
+      dog.excited = 0;
+      // Break away on the more wooded side of the path.
+      let best = -Infinity;
+      for (const turn of [0, 0.65, -0.65, 1.2, -1.2]) {
+        const a = back + Math.PI + turn,
+          x = dog.x - Math.sin(a) * 11,
+          z = dog.z - Math.cos(a) * 11,
+          h = this.land.height(x, z),
+          score = this.land.wood(x, z, h) - Math.abs(turn) * 0.12 - (h < 0.3 ? 2 : 0);
+        if (score > best) {
+          best = score;
+          dog.targetX = x;
+          dog.targetZ = z;
         }
       }
     }
+    if (dog.mood === "flee") {
+      speed = 5.6;
+      yaw = Math.atan2(dog.x - dog.targetX, dog.z - dog.targetZ);
+      dog.spirit = smooth(0, 1.3, dog.timer);
+    } else if (lure) {
+      const gap = Math.hypot(flame.x - dog.x, flame.z - dog.z);
+      yaw = Math.atan2(dog.x - flame.x, dog.z - flame.z);
+      speed = clamp((gap - 0.86) * 2, 0, 2.45);
+      sniff = gap < 1.35;
+    } else {
+      const leading = dog.mood === "lead" || dog.mood === "wait";
+      // For drowned ruins the shore itself is the threshold. Wait for
+      // the traveller before greeting them there, even on the last short leg.
+      const threshold =
+        left < site.pad + 4 ||
+        (site.kind === "valley" && this.land.height(dog.x - Math.sin(toward), dog.z - Math.cos(toward)) < 0.3);
+      if (leading && (threshold || !s.asleep(site.key) || d > 48)) {
+        if (d < 7 || d > 48 || !s.asleep(site.key)) {
+          dog.mood = "arrived";
+          dog.timer = 10;
+          if (d < 7) dog.excited = 0.58;
+        } else dog.mood = "wait";
+      }
+      if (dog.mood === "rest" && d < 11) {
+        dog.mood = "watch";
+        dog.timer = 1.2;
+      }
+      if (
+        dog.mood === "watch" &&
+        d < 7 &&
+        dog.timer <= 0 &&
+        s.speed < 4.8 &&
+        left > site.pad + 6 &&
+        left < 180 &&
+        s.asleep(site.key)
+      )
+        dog.mood = "lead";
+      if (dog.mood === "lead" && d > 14) dog.mood = "wait";
+      if (dog.mood === "wait" && d < 5.5) dog.mood = "lead";
+      if (dog.mood === "lead") {
+        yaw = toward;
+        speed = Math.max(d < 7 ? 4.65 : 3.15, Math.min(s.speed + 0.75, 4.9));
+      } else if (dog.mood === "wait" || dog.mood === "watch" || dog.mood === "arrived") {
+        yaw = dog.mood === "wait" ? back + 0.86 : back;
+        sit = dog.mood !== "watch" || dog.timer < -1;
+        if (d > 18 && dog.mood !== "wait" && dog.timer < 0) {
+          dog.mood = "rest";
+          dog.timer = 0;
+        }
+      } else {
+        if (dog.timer <= 0) {
+          const a = home.yaw + Math.PI * 0.5,
+            r = 3.8 * Math.sin(age * 0.41 + dog.seed * 19),
+            x = home.x + Math.sin(a) * r,
+            z = home.z + Math.cos(a) * r;
+          dog.targetX = x;
+          dog.targetZ = z;
+          dog.timer = 18 + dog.seed * 12;
+        }
+        const gap = Math.hypot(dog.targetX - dog.x, dog.targetZ - dog.z);
+        if (gap > 0.48) {
+          yaw = Math.atan2(dog.x - dog.targetX, dog.z - dog.targetZ);
+          speed = Math.min(1.8, gap);
+        } else {
+          yaw = home.yaw;
+          sniff = dog.timer < 3.6;
+          sit = !sniff;
+        }
+      }
+    }
+    this.move(dog, yaw, speed, sit, dt);
+    if (sniff) {
+      dog.lookY = ease(dog.lookY, -0.82 + 0.09 * Math.sin(age * 6), 4, dt);
+      dog.lookX = ease(dog.lookX, Math.sin(age * 3) * 0.15, 4, dt);
+    } else this.watch(dog, s.x, s.y + 1.55, s.z, dt, dog.mood === "wait" ? 22 : 12);
 
-    const dx = dog.targetX - dog.x,
-      dz = dog.targetZ - dog.z,
-      dist = Math.hypot(dx, dz);
-    let wantSpeed = 0;
-    if (!dog.wantSit && dist > 0.7) {
-      wantSpeed = dog.curious ? clamp(dist * 0.65, 1.6, 3.8) : 1.7;
-      const wantYaw = Math.atan2(-dx, -dz);
-      dog.yaw += shortAngle(dog.yaw, wantYaw) * Math.min(1, dt * 4.2);
+    // A few sparks lift out of the grass. As the spirit leaves, the last
+    // ones turn up around its shoulders and linger in its place.
+    const leaving = dog.mood === "flee",
+      moving = dog.speed > 0.3,
+      rate = leaving ? 27 : (moving ? 3.5 : 1.65) * (0.4 + s.night);
+    if (d > 48) return;
+    for (let n = dt * rate; n > Math.random(); n--) {
+      const a = age * 4 + Math.random() * 6.28,
+        r = moving && !leaving ? 0.13 : 0.23 + Math.random() * 0.31,
+        c = Math.cos(a),
+        u = Math.sin(a);
+      fires.spark(
+        dog.x + c * r,
+        dog.y + 0.08 + Math.random() * (moving && !leaving ? 0.12 : 0.53),
+        dog.z + u * r,
+        -u * r,
+        0.23 + Math.random() * 0.43,
+        c * r,
+        2.1 + Math.random(),
+        0.012 + Math.random() * 0.008,
+        amber,
+        (leaving ? 1.65 : 0.48) + s.night * 2.1,
+        0.21,
+      );
     }
-    dog.speed = ease(dog.speed, wantSpeed, 6, dt);
-    if (dog.speed > 0.06) {
-      dog.x -= Math.sin(dog.yaw) * dog.speed * dt;
-      dog.z -= Math.cos(dog.yaw) * dog.speed * dt;
-      this.ground.push(dog, dog.y, 0.32, 0.55, 0.75);
-    }
-    const targetY = Math.max(-0.42, this.ground.floor(dog.x, dog.z, dog.y + 1.1));
-    dog.y = ease(dog.y, targetY, 12, dt);
-    dog.sit = ease(dog.sit, dog.wantSit && dog.speed < 0.15 && dog.y > -0.1 ? 1 : 0, 4.5, dt);
-    this.carryOn(dog, dt);
   }
 
-  update(
-    dt: number,
-    age: number,
-    player: { x: number; y: number; z: number; yaw: number; speed: number },
-    company: Company | null,
-    ox: number,
-    oz: number,
-  ) {
-    // 1. Player's own loyal companion Shiba Inu
+  update(dt: number, age: number, player: Surroundings, company: Company | null, fires: FireShow) {
     if (this.companionCoat > 0) {
-      if (!this.companion) {
-        const fx = -Math.sin(player.yaw),
-          fz = -Math.cos(player.yaw),
-          rx = Math.cos(player.yaw),
-          rz = -Math.sin(player.yaw);
-        this.companion = this.spawnAt(
-          player.x + fx * 3.1 + rx * 1.4,
-          player.z + fz * 3.1 + rz * 1.4,
-          player.yaw + Math.PI * 0.85,
-          this.companionCoat,
-          1.18,
-          0.42,
-        );
-      }
-      if (dt > 0)
-        this.stepFollower(
-          this.companion,
-          player.x,
-          player.y,
-          player.z,
-          player.yaw,
-          player.speed,
-          dt,
-          1,
-        );
+      this.companion ??= this.spawnAt(
+        player.x + Math.cos(player.yaw) * 1.52,
+        player.z - Math.sin(player.yaw) * 1.52,
+        player.yaw,
+        this.companionCoat,
+        1.18,
+        0.42,
+      );
+      this.stepFollower(this.companion, player, dt, fires);
     }
 
-    // 2. Wild Shiba Inus roaming nature
     for (let i = this.wild.length - 1; i >= 0; i--) {
-      if (Math.hypot(this.wild[i].x - player.x, this.wild[i].z - player.z) > 155) this.wild.splice(i, 1);
+      const dog = this.wild[i],
+        d = Math.hypot(dog.x - player.x, dog.z - player.z);
+      if (d > 285 || dog.spirit <= 0) {
+        if (dog.spirit > 0) this.visited.delete(dog.home.site.key);
+        this.wild.splice(i, 1);
+      } else if (d < 95 || dog.mood === "flee") this.stepWild(dog, player, dt, age, fires);
     }
-    if (!this.spawned || this.wild.length < wildTarget) {
-      this.populateWild(player.x, player.z, player.yaw, !this.spawned);
-      this.spawned = true;
-    }
-    if (dt > 0)
-      for (const w of this.wild) {
-        this.stepWild(w, player.x, player.z, dt, age);
-        this.watch(w, player.x, player.y + 1.6, player.z, dt);
-      }
+    this.settle(player.x, player.z);
 
-    // 3. Other multiplayer travellers' companion Shibas (zero extra network bytes!)
+    // Remote companions follow the same rules using the existing traveller pose.
     const seen = new Set<number>();
     if (company) {
       for (const o of company.others.values()) {
@@ -786,12 +832,10 @@ export class Shibas {
         }
         dog.coat = coat;
         if (performance.now() - (o.hailAt ?? -9e9) < 1600) dog.excited = 0.9;
-        if (dt > 0) this.stepFollower(dog, o.x, o.y, o.z, o.yaw, o.speed, dt, -1);
+        this.stepFollower(dog, o, dt, fires);
       }
     }
     for (const id of this.remoteCompanions.keys()) if (!seen.has(id)) this.remoteCompanions.delete(id);
-
-    this.draw(player, age, ox, oz);
   }
 
   // Legs keep time with the ground, and the body follows through turns.
@@ -801,17 +845,17 @@ export class Shibas {
     dog.lastYaw = dog.yaw;
   }
   // Friendly dogs look up at whoever stands beside them.
-  private watch(dog: ShibaAgent, x: number, y: number, z: number, dt: number) {
+  private watch(dog: ShibaAgent, x: number, y: number, z: number, dt: number, range = 9) {
     const dx = x - dog.x,
       dz = z - dog.z,
       d = Math.hypot(dx, dz),
       side = shortAngle(dog.yaw, Math.atan2(-dx, -dz)),
-      keen = smooth(9, 6, d) * smooth(2.1, 1.5, Math.abs(side)) * (1 - 0.7 * smooth(1.5, 4, dog.speed));
+      keen = smooth(range, range * 0.72, d) * smooth(2.1, 1.5, Math.abs(side)) * (1 - 0.7 * smooth(1.5, 4, dog.speed));
     dog.lookX = ease(dog.lookX, clamp(side, -1.05, 1.05) * keen, 4.5, dt);
     dog.lookY = ease(dog.lookY, clamp(Math.atan2(y - dog.y - 0.53 * dog.scale, d), -0.3, 0.75) * keen, 4.5, dt);
   }
 
-  private draw(player: { x: number; y: number; z: number }, age: number, ox: number, oz: number) {
+  draw(player: { x: number; y: number; z: number }, age: number, ox: number, oz: number) {
     const { levels, shells, poses, skeleton } = this,
       all = [...(this.companion ? [this.companion] : []), ...this.remoteCompanions.values(), ...this.wild]
         .map((dog) => ({ dog, d: Math.hypot(dog.x - player.x, dog.y - player.y, dog.z - player.z) }))
@@ -824,11 +868,11 @@ export class Shibas {
       const c = levels[d < nearer[0] ? 0 : d < nearer[1] ? 1 : 2],
         fur = smooth(furry, furry * 0.62, d);
       c.row.setX(c.count, row);
-      c.own.setXYZW(c.count++, dog.coat, dog.seed, 0, fur);
+      c.own.setXYZW(c.count++, dog.coat, dog.spirit, 0, fur);
       if (fur > 0.02 && shells.count + layers <= shells.row.count)
         for (let i = 1; i <= layers; i++) {
           shells.row.setX(shells.count, row);
-          shells.own.setXYZW(shells.count++, dog.coat, dog.seed, i / layers, fur);
+          shells.own.setXYZW(shells.count++, dog.coat, dog.spirit, i / layers, fur);
         }
     });
     if (all.length) poses.picture.needsUpdate = true;

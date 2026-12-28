@@ -70,12 +70,12 @@ const mane = blend(
 
 const skull = blend(
   0.028,
-  egg([0, 0.007, 0.006], [0.065, 0.041, 0.066]),
+  egg([0, 0.007, 0.006], [0.065, 0.045, 0.066]),
   // A broad flat brow with a shallow furrow down the middle.
   mirror(egg([0.025, 0.016, -0.03], [0.031, 0.0235, 0.028])),
   // Full round cheeks, widest below the eyes.
-  mirror(egg([0.043, -0.025, -0.004], [0.034, 0.037, 0.042], [0, 0.35, 0.1])),
-  mirror(egg([0.05, -0.026, 0.024], [0.027, 0.04, 0.036], [0, 0.2, 0.12])),
+  mirror(egg([0.043, -0.025, -0.004], [0.032, 0.035, 0.042], [0, 0.35, 0.1])),
+  mirror(egg([0.05, -0.026, 0.024], [0.025, 0.038, 0.036], [0, 0.2, 0.12])),
 );
 const snout = blend(
   0.016,
@@ -96,7 +96,7 @@ const snout = blend(
         [0.0112, -0.0345, -0.0811],
         [0.0086, -0.0352, -0.106],
       ],
-      [0.0255, 0.0208, 0.0166],
+      [0.0255, 0.0203, 0.0154],
       0.012,
     ),
   ),
@@ -114,7 +114,7 @@ const earOut = unit([0.36, 0.17, -0.92]),
 const earShape: [number, number][] = [
   [-0.0225, 0.002],
   [0.0215, -0.026],
-  [0.0085, 0.0495],
+  [0.0055, 0.044],
 ];
 function onEar([x, y, z]: V) {
   const d = sub([Math.abs(x), y, z], earAt);
@@ -143,7 +143,7 @@ const cup = (u: number, v: number) => {
 };
 function ear(x: number, y: number, z: number) {
   const { u, v, w } = onEar([x, y, z]),
-    rim = triangle(u, v) - 0.0098,
+    rim = triangle(u, v) - 0.0106,
     thick = mix(0.0062, 0.0038, clamp(v / 0.05)),
     a = rim + thick,
     b = Math.abs(w - cup(u, v)) * 0.86;
@@ -170,11 +170,11 @@ const foreleg = (s: number) =>
 function paw(x: number, z: number, wide: number): Field {
   const toes = [-1.5, -0.5, 0.5, 1.5].map((k) =>
     egg(
-      [x + k * wide * 0.44, 0.0165, z - 0.01 - (Math.abs(k) < 1 ? 0.0075 : 0)],
-      [wide * 0.31, 0.0165, 0.0185],
+      [x + k * wide * 0.44, 0.0175, z - 0.01 - (Math.abs(k) < 1 ? 0.0075 : 0)],
+      [wide * 0.32, 0.0175, 0.0185],
     ),
   );
-  return blend(0.0065, egg([x, 0.024, z + 0.006], [wide * 0.88, 0.0225, 0.029]), ...toes);
+  return blend(0.0065, egg([x, 0.024, z + 0.006], [wide * 0.92, 0.0235, 0.029]), ...toes);
 }
 const hindleg = (s: number) =>
   blend(
@@ -307,9 +307,20 @@ function cream(p: V, n: V) {
     [, hy, hz] = onHead(p),
     wisp = noise(x * 55, y * 55, z * 55) * 0.012 + noise(x * 120, y * 120, z * 120) * 0.006,
     q = y + wisp;
-  const belly = smooth(0.3, 0.225, q) * smooth(0.35, -0.5, n[1]) * smooth(0.19, 0.22, y),
-    chest = smooth(-0.19, -0.235, z + wisp + ax * 0.35) * smooth(0.44, 0.365, q) * smooth(0.085, 0.045, ax + wisp),
-    throat = smooth(-0.225, -0.262, z + wisp) * smooth(0.475, 0.455, q) * smooth(0.38, 0.42, y) * smooth(0.085, 0.045, ax) * 0.52;
+  // Keep the belly between the forelegs. Across the outer shoulders it
+  // would read as a second pale band underneath the point of the bib.
+  const belly =
+      smooth(0.3, 0.225, q) *
+      smooth(0.35, -0.5, n[1]) *
+      smooth(0.19, 0.22, y) *
+      mix(1, smooth(0.059, 0.012, ax + wisp), smooth(-0.065, -0.135, z)),
+    // A continuous bib from the jaw down to a point between the forelegs.
+    width = 0.014 + 0.046 * smooth(0.215, 0.392, q) + 0.01 * smooth(0.41, 0.48, q),
+    chest =
+      smooth(-0.153, -0.217, z + wisp + ax * 0.32) *
+      smooth(width + 0.025, width - 0.023, ax + wisp) *
+      smooth(0.195, 0.252, q) *
+      smooth(0.488, 0.451, q);
   // The red runs down the bridge of the nose, and everything beside it is pale.
   const bridge = mix(0.008, 0.0225, smooth(-0.112, -0.054, hz)),
     muzzle =
@@ -325,12 +336,15 @@ function cream(p: V, n: V) {
   const inner = smooth(0.1, 0.6, -Math.sign(x) * n[0]) * smooth(0.27, 0.2, y),
     socks = smooth(0.075, 0.025, q) * 0.9,
     shank = smooth(0.26, 0.19, y) * smooth(0.2, 0.7, z > 0 ? -n[2] * 0.6 : n[2]) * 0.4,
-    breech = smooth(0.165, 0.24, z + wisp) * smooth(0.385, 0.33, q) * smooth(0.13, 0.19, y) * smooth(0.15, 0.7, n[2]),
+    breech =
+      smooth(0.165, 0.24, z + wisp) * smooth(0.385, 0.33, q) * smooth(0.13, 0.19, y) * smooth(0.15, 0.7, n[2]),
     on = onTail(p),
     // Pale where the underside of the tail turns outward over the curl.
     out = unit([0, y - tailMiddle[1], z - tailMiddle[2]]),
     plume = on * smooth(-0.3, 0.95, n[1] * out[1] + n[2] * out[2] + wisp * 14) * smooth(0.41, 0.5, y) * 0.85;
-  return clamp(Math.max((1 - on) * Math.max(belly, chest, throat, cheeks, muzzle, jaw, inner, socks, shank, breech), plume));
+  return clamp(
+    Math.max((1 - on) * Math.max(belly, chest, cheeks, muzzle, jaw, inner, socks, shank, breech), plume),
+  );
 }
 // Where a black shiba is tan: cheeks and lower legs. The shader adds the brows.
 function tan(p: V, n: V) {
@@ -338,9 +352,18 @@ function tan(p: V, n: V) {
     ax = Math.abs(x),
     [, hy, hz] = onHead(p),
     wisp = noise(x * 60, y * 60, z * 60) * 0.012,
-    cheek = smooth(0.012, -0.012, hy - (ax - 0.04) * 0.42 + wisp) * smooth(0.05, 0.03, hz) * smooth(-0.09, -0.07, hy) * smooth(0.02, 0.04, ax),
-    leg = smooth(0.2, 0.15, y + wisp * 2 + (z > 0 ? n[2] * 0.03 : -n[2] * 0.02));
-  return clamp(Math.max(cheek * 0.8, leg));
+    cheek =
+      smooth(0.009, -0.018, hy - (ax - 0.04) * 0.3 + wisp) *
+      smooth(0.061, 0.012, hz) *
+      smooth(-0.13, -0.07, hy) *
+      smooth(0.014, 0.036, ax),
+    ruff =
+      smooth(-0.146, -0.234, z + ax * 0.28 + wisp) *
+      smooth(0.235, 0.39, y) *
+      smooth(0.5, 0.46, y) *
+      smooth(0.1, 0.069, ax + wisp),
+    leg = smooth(0.256, 0.145, y + wisp * 2 + (z > 0 ? n[2] * 0.03 : -n[2] * 0.02));
+  return clamp(Math.max(cheek, ruff, leg));
 }
 // The bare hollow of the ear, inside its furry rim.
 function hollow(p: V, n: V) {

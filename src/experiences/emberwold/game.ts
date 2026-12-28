@@ -986,27 +986,24 @@ export class Game {
       );
     } else if (d > ring + 60 && this.place === site.key) this.place = "";
 
-    creatures.update(
-      dt,
-      this.age,
-      {
-        x: p.x,
-        y: p.y,
-        z: p.z,
-        yaw: p.yaw,
-        speed: p.speed,
-        sword: this.arms.striking,
-        night: this.view.hours.night,
-        wood: this.cover,
-        inside: this.inside,
-        ox: w.ox,
-        oz: w.oz,
-        flame: magic.stage === "resting" ? magic : null,
-        asleep: (key) => !w.woken.has(key),
-        lead: w.played > 20,
-      },
-      this.fires,
-    );
+    const surroundings = {
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      yaw: p.yaw,
+      speed: p.speed,
+      sword: this.arms.striking,
+      night: this.view.hours.night,
+      wood: this.cover,
+      inside: this.inside,
+      ox: w.ox,
+      oz: w.oz,
+      flame: magic.stage === "resting" ? magic : null,
+      asleep: (key: string) => !w.woken.has(key),
+      lead: w.played > 20,
+    };
+    creatures.update(dt, this.age, surroundings, this.fires);
+    w.shibas.update(dt, this.age, surroundings, this.company, this.fires);
     if (this.age - this.told > 0.25) {
       this.told = this.age;
       const s = {
@@ -1143,7 +1140,7 @@ export class Game {
         level: clamp(magic.strength / 15) * 0.95,
       });
     this.company?.update(dt);
-    w.shibas.update(this.mode === "walk" ? dt : 0, age, p, this.company, ox, oz);
+    w.shibas.draw(p, age, ox, oz);
     const eye = { x: this.eye[0], y: this.eye[1], z: this.eye[2] };
     this.travellers.update(
       dt,
