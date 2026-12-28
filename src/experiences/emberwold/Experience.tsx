@@ -409,6 +409,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
       (e.code === "Escape" || (!typing && screen === "map" && (e.code === "KeyM" || e.code === "Tab")))
     ) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       resume();
     } else if (
       screen === "title" &&

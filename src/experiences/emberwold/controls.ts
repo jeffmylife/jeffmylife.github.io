@@ -72,7 +72,7 @@ export class Controls {
     window.addEventListener(
       "keydown",
       (e) => {
-        if (!on.playing() || e.isComposing) return;
+        if (!on.playing() || e.isComposing || e.defaultPrevented) return;
         if (e.altKey || e.metaKey || e.ctrlKey) {
           // Clear held movement keys whenever modifier shortcuts (e.g. Cmd+Tab / Ctrl+Tab) fire.
           this.held.clear();
