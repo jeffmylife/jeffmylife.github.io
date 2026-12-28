@@ -273,6 +273,7 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
       const res = game.sendWhisper(text);
       if (!res.ok && res.reason) setWhisper((w) => ({ key: (w?.key ?? 0) + 1, text: res.reason! }));
     }
+    game?.closeChat();
     game?.enter();
   }
   function mute() {
@@ -396,8 +397,10 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
     if (chatOpen) {
       if (e.code === "Escape") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         setChatOpen(false);
         setChatDraft("");
+        engine.current?.closeChat();
         engine.current?.enter();
       }
       return;
@@ -686,6 +689,13 @@ export default function Emberwold({ fullViewport = false }: { fullViewport?: boo
                 ref={chatInput}
                 value={chatDraft}
                 onChange={(e) => setChatDraft(e.target.value)}
+                onBlur={() => {
+                  if (chatOpen) {
+                    setChatOpen(false);
+                    setChatDraft("");
+                    engine.current?.closeChat();
+                  }
+                }}
                 maxLength={80}
                 placeholder={gazeNear ? "Whisper quietly…" : "Look toward someone nearby to whisper…"}
                 aria-label="Anonymous proximity whisper"

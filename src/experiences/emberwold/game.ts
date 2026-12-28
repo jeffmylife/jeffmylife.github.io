@@ -349,6 +349,7 @@ export class Game {
   private readonly still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   private resolution = new Resolution("auto");
   private mode: "title" | "walk" | "paused" = "title";
+  private chatting = false;
   private muted = false;
   private hidden = false;
   private frame = 0;
@@ -399,7 +400,7 @@ export class Game {
     this.frames = new FrameQueue(view.renderer.getContext() as WebGL2RenderingContext);
     this.raise(name);
     this.controls = new Controls(canvas, {
-      playing: () => this.mode === "walk" && !this.hidden,
+      playing: () => this.mode === "walk" && !this.hidden && !this.chatting,
       look: (x, y) => {
         this.world.player.look(x, y);
         this.turnX += x;
@@ -842,9 +843,13 @@ export class Game {
     return false;
   }
   openChat() {
-    if (this.mode !== "walk") return;
+    if (this.mode !== "walk" || this.chatting) return;
+    this.chatting = true;
     this.controls.release();
     this.on.chat();
+  }
+  closeChat() {
+    this.chatting = false;
   }
   sendWhisper(raw: string): { ok: boolean; reason?: string } {
     const text = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
@@ -975,6 +980,7 @@ export class Game {
 
   enter() {
     this.mode = "walk";
+    this.chatting = false;
     this.controls.release();
     this.last = 0;
     this.canvas.focus({ preventScroll: true });
@@ -989,6 +995,7 @@ export class Game {
   private stop() {
     if (this.mode !== "walk") return;
     this.mode = "paused";
+    this.chatting = false;
     this.controls.release();
     this.sound.play(false);
     this.keep();
